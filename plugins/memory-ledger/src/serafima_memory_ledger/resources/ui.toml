@@ -1,0 +1,250 @@
+manifest_version = 2
+
+[[contributions]]
+local_id = "status"
+kind = "ui.query"
+contract_version = "v1"
+
+[contributions.payload.service]
+contract = "memory.ledger.status.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+properties = {}
+required = []
+additionalProperties = false
+
+[[contributions]]
+local_id = "list_units"
+kind = "ui.query"
+contract_version = "v1"
+
+[contributions.payload.service]
+contract = "memory.ledger.list.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+required = []
+additionalProperties = false
+
+[contributions.payload.input_schema.properties.scope]
+type = "string"
+minLength = 1
+maxLength = 128
+
+[contributions.payload.input_schema.properties.kind]
+type = "string"
+enum = ["observation", "correction", "rule", "tombstone"]
+
+[contributions.payload.input_schema.properties.entity]
+type = "string"
+minLength = 1
+maxLength = 256
+
+[contributions.payload.input_schema.properties.query]
+type = "string"
+minLength = 1
+maxLength = 500
+
+[contributions.payload.input_schema.properties.include_revoked]
+type = "boolean"
+
+[contributions.payload.input_schema.properties.include_redacted]
+type = "boolean"
+
+[contributions.payload.input_schema.properties.before_seq]
+type = "integer"
+minimum = 1
+
+[contributions.payload.input_schema.properties.limit]
+type = "integer"
+minimum = 1
+maximum = 100
+
+[[contributions]]
+local_id = "get_unit"
+kind = "ui.query"
+contract_version = "v1"
+
+[contributions.payload.service]
+contract = "memory.ledger.get.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+required = ["unit_id"]
+additionalProperties = false
+
+[contributions.payload.input_schema.properties.unit_id]
+type = "string"
+minLength = 1
+maxLength = 128
+
+[[contributions]]
+local_id = "record_owner_unit"
+kind = "command"
+contract_version = "v0"
+
+[contributions.payload]
+title = "Записать правило или поправку в память"
+requires_resource_revision = false
+replay = "same_request_id"
+
+[contributions.payload.handler]
+contract = "memory.ledger.append_owner.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+required = ["unit_type", "body_raw"]
+additionalProperties = false
+
+[contributions.payload.input_schema.properties.unit_type]
+type = "string"
+enum = ["rule", "correction", "observation", "tombstone"]
+
+[contributions.payload.input_schema.properties.body_raw]
+type = "string"
+minLength = 1
+maxLength = 32000
+
+[contributions.payload.input_schema.properties.source_uri]
+type = "string"
+minLength = 1
+maxLength = 1024
+
+[contributions.payload.input_schema.properties.external_id]
+type = "string"
+minLength = 1
+maxLength = 256
+
+[contributions.payload.input_schema.properties.target_unit_id]
+type = "string"
+minLength = 1
+maxLength = 128
+
+[contributions.payload.input_schema.properties.supersedes_key]
+type = "string"
+minLength = 1
+maxLength = 256
+
+[contributions.payload.input_schema.properties.valid_until]
+type = "integer"
+minimum = 0
+
+[contributions.payload.input_schema.properties.author_id]
+type = "string"
+minLength = 1
+maxLength = 256
+
+[contributions.payload.request_query]
+id = "record_owner_unit_request"
+
+[contributions.payload.request_query.service]
+contract = "memory.ledger.command.request.v1"
+
+[contributions.payload.request_query.input_schema]
+type = "object"
+required = ["request_id"]
+additionalProperties = false
+
+[contributions.payload.request_query.input_schema.properties.request_id]
+type = "string"
+minLength = 1
+maxLength = 128
+
+[[contributions]]
+local_id = "revoke_unit"
+kind = "command"
+contract_version = "v0"
+
+[contributions.payload]
+title = "Отозвать запись памяти по unit_id"
+requires_resource_revision = false
+replay = "same_request_id"
+
+[contributions.payload.handler]
+contract = "memory.ledger.revoke.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+required = ["unit_id"]
+additionalProperties = false
+
+[contributions.payload.input_schema.properties.unit_id]
+type = "string"
+minLength = 1
+maxLength = 128
+
+[contributions.payload.input_schema.properties.reason]
+type = "string"
+minLength = 1
+maxLength = 500
+
+[contributions.payload.input_schema.properties.author_id]
+type = "string"
+minLength = 1
+maxLength = 256
+
+[contributions.payload.request_query]
+id = "revoke_unit_request"
+
+[contributions.payload.request_query.service]
+contract = "memory.ledger.command.request.v1"
+
+[contributions.payload.request_query.input_schema]
+type = "object"
+required = ["request_id"]
+additionalProperties = false
+
+[contributions.payload.request_query.input_schema.properties.request_id]
+type = "string"
+minLength = 1
+maxLength = 128
+
+[[contributions]]
+local_id = "redact_unit"
+kind = "command"
+contract_version = "v0"
+
+[contributions.payload]
+title = "Затереть чувствительную запись и отозвать её"
+requires_resource_revision = false
+replay = "same_request_id"
+
+[contributions.payload.handler]
+contract = "memory.ledger.redact.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+required = ["target_unit_id", "reason"]
+additionalProperties = false
+
+[contributions.payload.input_schema.properties.target_unit_id]
+type = "string"
+minLength = 1
+maxLength = 128
+
+[contributions.payload.input_schema.properties.reason]
+type = "string"
+minLength = 1
+maxLength = 500
+
+[contributions.payload.input_schema.properties.author_id]
+type = "string"
+minLength = 1
+maxLength = 256
+
+[contributions.payload.request_query]
+id = "redact_unit_request"
+
+[contributions.payload.request_query.service]
+contract = "memory.ledger.command.request.v1"
+
+[contributions.payload.request_query.input_schema]
+type = "object"
+required = ["request_id"]
+additionalProperties = false
+
+[contributions.payload.request_query.input_schema.properties.request_id]
+type = "string"
+minLength = 1
+maxLength = 128

@@ -1,0 +1,557 @@
+// @vitest-environment happy-dom
+import {flushPromises, mount} from '@vue/test-utils';
+import DOMPurify from 'dompurify';
+import {describe, expect, it, vi} from 'vitest';
+import {nextTick} from 'vue';
+import ActionDraftCard from '../../front/src/tray/ActionDraftCard.vue';
+import ReplyCard from '../../front/src/tray/ReplyCard.vue';
+import SettingsWindow from '../../front/src/tray/SettingsWindow.vue';
+import SuggestionCard from '../../front/src/tray/SuggestionCard.vue';
+import TrayPopover from '../../front/src/tray/TrayPopover.vue';
+import TraySettings from '../../front/src/tray/TraySettings.vue';
+import WidgetView from '../../front/src/tray/WidgetView.vue';
+import {DEFAULT_HOTKEY, TrayController} from '../../front/src/tray/client';
+import type {
+  ActionGateResponse,
+  SourcesStatus,
+  SuggestionCard as SuggestionCardModel,
+  TrayTransport,
+} from '../../front/src/tray/types';
+
+function makeSources(): SourcesStatus {
+  return {
+    gitlab: {
+      available: true,
+      configured: true,
+      instance_url: 'https://git.example',
+      resource_revision: 'g1',
+      watch: {available: true, enabled: false, url: null, resource_revision: 'gw1'},
+      error: null,
+    },
+    jira: {
+      available: true,
+      managed: true,
+      configured: true,
+      token_configured: true,
+      base_url: 'https://jira.example',
+      ca_file: null,
+      poll_jql: 'assignee = currentUser()',
+      poll_interval_seconds: 300,
+      token_revision: 'j1',
+      settings_revision: 's1',
+      error: null,
+    },
+    confluence: {
+      available: true,
+      managed: true,
+      configured: false,
+      token_configured: false,
+      base_url: 'https://conf.example',
+      ca_file: null,
+      default_space: 'DEV',
+      token_revision: 'c1',
+      settings_revision: 's1',
+      error: null,
+    },
+    voice: {
+      available: true,
+      managed: true,
+      stt_configured: true,
+      tts_configured: false,
+      stt_token_configured: false,
+      stt_url: 'http://127.0.0.1:8791/v1/audio/transcriptions',
+      stt_model: 'tiny',
+      stt_language: 'ru',
+      tts_url: null,
+      tts_model: 'tts-1',
+      tts_voice: 'alloy',
+      ws_enabled: false,
+      listening: false,
+      port: 0,
+      ws_path: '/stackchan/v1/ws',
+      persona_name: 'Серафима',
+      connected_clients: 0,
+      token_revision: 'v1',
+      settings_revision: 's1',
+      error: null,
+    },
+  };
+}
+
+describe('tray DOM components', () => {
+  it('SuggestionCard emits previewComment and previewReact for Action Gate without bare confirmed flag', async () => {
+    const jiraCard: SuggestionCardModel = {
+      suggestion_id: 's-jira-1',
+      title: 'SIG-1692: миграция базы',
+      summary: 'Высокий приоритет',
+      why_now: 'Блокер',
+      urgency: 'urgent',
+      source_kind: 'jira',
+      project_key: 'SIG',
+      evidence_links: [{label: 'SIG-1692', url: 'https://jira.example/browse/SIG-1692'}],
+      actions: [{kind: 'open_url', label: 'Открыть', url: 'https://jira.example/browse/SIG-1692'}],
+    };
+
+    const wrapper = mount(SuggestionCard, {props: {card: jiraCard}});
+    await wrapper.find('button[title="Отложить на 1 час"]').trigger('click');
+    await wrapper.find('button[title="Отметить выполненным"]').trigger('click');
+    expect(wrapper.emitted('act')).toEqual([
+      ['s-jira-1', 'snooze'],
+      ['s-jira-1', 'mark_acted'],
+    ]);
+
+    const replyBtn = wrapper.findAll('button').find(b => b.text() === 'Ответить');
+    expect(replyBtn).toBeDefined();
+    await replyBtn!.trigger('click');
+
+    await wrapper.find('textarea').setValue('Проверю утром');
+    await wrapper.find('form').trigger('submit');
+    expect(wrapper.emitted('previewComment')).toEqual([[jiraCard, 'Проверю утром']]);
+
+    const mrCard: SuggestionCardModel = {
+      suggestion_id: 's-gl-1',
+      title: 'MR !755',
+      summary: 'Готово к проверке',
+      why_now: 'Новый пуш',
+      urgency: 'normal',
+      source_kind: 'gitlab',
+      evidence_links: [
+        {label: 'MR !755', url: 'https://git.example/team/app/-/merge_requests/755'},
+      ],
+    };
+    const glWrapper = mount(SuggestionCard, {props: {card: mrCard}});
+    await glWrapper.findAll('button').find(b => b.text() === 'Ответить')!.trigger('click');
+    await glWrapper.findAll('button').find(b => b.text().includes('+1'))!.trigger('click');
+    expect(glWrapper.emitted('previewReact')).toEqual([[mrCard, 'thumbsup']]);
+  });
+
+  it('ActionDraftCard renders 2-second preview, escalation note, 1-line rewrite, and explicit Send/Cancel', async () => {
+    const response: ActionGateResponse = {
+      status: 'escalated',
+      policy_mode: 'auto',
+      executed: false,
+      draft: {
+        preview_token: 'ag_prev_99',
+        content_hash: 'c'.repeat(64),
+        revision: 2,
+        source_kind: 'gitlab',
+        action_kind: 'mr_comment',
+        project_key: 'sample-web',
+        target: 'https://git.example/team/app/-/merge_requests/758',
+        target_label: 'MR !758 (sample-web)',
+        action_label: 'Комментарий в MR',
+        preview_text: 'Нужно добавить индекс CONCURRENTLY, чтобы не блокировать таблицу.',
+        payload: {body: 'Нужно добавить индекс CONCURRENTLY, чтобы не блокировать таблицу.'},
+        created_at: '2026-11-28T10:00:00Z',
+        expires_at: '2026-11-28T10:05:00Z',
+        ttl_seconds: 300,
+      },
+      critic: {
+        rounds: 2,
+        max_rounds: 2,
+        verdict: 'escalate',
+        issues: ['Уточни тон замечания'],
+        applied_rule_ids: ['rule-1'],
+      },
+      escalation_reason: 'Критик просит проверить тон перед публикацией',
+      receipt: null,
+    };
+
+    const wrapper = mount(ActionDraftCard, {props: {response, busy: false, error: null}});
+    expect(wrapper.text()).toContain('GitLab');
+    expect(wrapper.text()).toContain('MR !758 (sample-web)');
+    expect(wrapper.text()).toContain('Комментарий в MR');
+    expect(wrapper.text()).toContain('CONCURRENTLY');
+    expect(wrapper.text()).toContain('Критик просит проверить тон перед публикацией');
+
+    const rewriteInput = wrapper.find('input[aria-label="Правка черновика"]');
+    await rewriteInput.setValue('мягче тон и короче');
+    await wrapper.find('form.tray-draft-rewrite').trigger('submit');
+    expect(wrapper.emitted('rewrite')).toEqual([['мягче тон и короче']]);
+    expect((rewriteInput.element as HTMLInputElement).value).toBe('');
+
+    const sendBtn = wrapper.findAll('button').find(b => b.text() === 'Отправить');
+    const cancelBtn = wrapper.findAll('button').find(b => b.text() === 'Отменить');
+    expect(sendBtn).toBeDefined();
+    expect(cancelBtn).toBeDefined();
+
+    await sendBtn!.trigger('click');
+    expect(wrapper.emitted('confirm')).toEqual([
+      [{preview_token: 'ag_prev_99', content_hash: 'c'.repeat(64)}],
+    ]);
+
+    await cancelBtn!.trigger('click');
+    expect(wrapper.emitted('cancel')).toEqual([[]]);
+  });
+
+  it('TrayPopover applies live tray://feed push, has no embedded settings, and guards rapid mic tap cancel', async () => {
+    const callbacks: Array<(name: string, payload: unknown) => void> = [];
+    let resolveMicStart!: () => void;
+    const micCancel = vi.fn(async () => {});
+
+    const transport: TrayTransport = {
+      getState: async () => ({
+        server_id: 'srv-1',
+        app_version: '0.3.0-beta.3',
+        presence: 'idle',
+        connected: true,
+        prefs: {
+          hotkey: DEFAULT_HOTKEY,
+          sound_enabled: false,
+          autostart: false,
+          theme: 'light',
+          quiet_until: null,
+          widget_enabled: false,
+          mic_device: null,
+        },
+        hotkey: {requested: DEFAULT_HOTKEY, active: DEFAULT_HOTKEY, conflict: null},
+        autostart_enabled: false,
+      }),
+      getFeed: async () => ({
+        presence_state: 'idle',
+        quiet_until: null,
+        total_open: 0,
+        active_tasks: [],
+        cards: [],
+      }),
+      getSources: async () => makeSources(),
+      saveGitLab: vi.fn(),
+      removeGitLab: vi.fn(),
+      checkGitLab: vi.fn(),
+      configureGitLabWatch: vi.fn(),
+      saveJira: vi.fn(),
+      removeJiraToken: vi.fn(),
+      checkJira: vi.fn(),
+      pollJiraNow: vi.fn(),
+      mutateCard: vi.fn(),
+      sendFeedback: vi.fn(),
+      setQuiet: vi.fn(),
+      listRules: async () => [],
+      toggleRule: vi.fn(),
+      upsertRule: vi.fn(),
+      savePrefs: vi.fn(),
+      micDevices: async () => ['MacBook Mic'],
+      micStart: () => new Promise<void>(resolve => { resolveMicStart = resolve; }),
+      micCancel,
+      micStopAndTranscribe: async () => ({status: 'ok', text: ''}),
+      openSettings: vi.fn(async () => {}),
+      openUrl: vi.fn(),
+      hide: vi.fn(),
+      setPinned: vi.fn(),
+      textSnapshot: async () => ({connected: true, default_conversation_id: 'default'}),
+      textSubmit: vi.fn(),
+      textCancel: vi.fn(),
+      textReadHistory: async () => [],
+      textReadTurn: async () => null,
+      onEvent: async cb => {
+        callbacks.push(cb);
+        return () => {
+          callbacks.length = 0;
+        };
+      },
+    };
+
+    const controller = new TrayController(transport);
+    const wrapper = mount(TrayPopover, {props: {controller}});
+    await flushPromises();
+
+    // No embedded Settings toggle in header
+    expect(wrapper.find('header').text()).not.toContain('Настройки');
+
+    for (const cb of callbacks) {
+      cb('tray://feed', {
+        presence_state: 'degraded',
+        degraded_reason: 'Jira недоступна',
+        quiet_until: null,
+        total_open: 1,
+        active_tasks: [],
+        cards: [
+          {
+            suggestion_id: 'push-1',
+            title: 'MR !901 по push',
+            summary: 'Доставлено мгновенно',
+            why_now: 'Новый коммит',
+            urgency: 'urgent',
+            source_kind: 'gitlab',
+          },
+        ],
+      });
+    }
+    await nextTick();
+    expect(wrapper.text()).toContain('Проблема с источником: Jira недоступна');
+    expect(wrapper.text()).toContain('MR !901 по push');
+
+    // Simulate rapid tap: pointerdown starts async micStart, pointerup arrives before it resolves
+    const micBtn = wrapper.find('.tray-mic-btn');
+    await micBtn.trigger('pointerdown');
+    window.dispatchEvent(new Event('pointerup'));
+    resolveMicStart();
+    await flushPromises();
+    expect(micCancel).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
+
+  it('SettingsWindow renders standalone settings with diagnostics and closes via Готово', async () => {
+    const closeSettings = vi.fn(async () => {});
+    const clearDiagnostics = vi.fn(async () => {});
+    const transport: TrayTransport = {
+      getState: async () => ({
+        server_id: 'pi-personal',
+        app_version: '0.3.0-beta.3',
+        presence: 'idle',
+        connected: true,
+        prefs: {
+          hotkey: DEFAULT_HOTKEY,
+          sound_enabled: false,
+          autostart: false,
+          theme: 'light',
+          quiet_until: null,
+          widget_enabled: false,
+          mic_device: null,
+        },
+        hotkey: {requested: DEFAULT_HOTKEY, active: DEFAULT_HOTKEY, conflict: null},
+        autostart_enabled: false,
+      }),
+      getFeed: async () => ({
+        presence_state: 'idle',
+        quiet_until: null,
+        total_open: 0,
+        cards: [],
+      }),
+      getSources: async () => makeSources(),
+      saveGitLab: vi.fn(),
+      removeGitLab: vi.fn(),
+      checkGitLab: vi.fn(),
+      configureGitLabWatch: vi.fn(),
+      saveJira: vi.fn(),
+      removeJiraToken: vi.fn(),
+      checkJira: vi.fn(),
+      pollJiraNow: vi.fn(),
+      mutateCard: vi.fn(),
+      sendFeedback: vi.fn(),
+      setQuiet: vi.fn(),
+      listRules: async () => [],
+      toggleRule: vi.fn(),
+      upsertRule: vi.fn(),
+      savePrefs: vi.fn(),
+      micDevices: async () => ['Built-in Mic'],
+      closeSettings,
+      getDiagnostics: async () => [
+        {ts_ms: 1700000000000, source: 'feed', code: 'hello_rejected', detail: 'server_id mismatch'},
+      ],
+      clearDiagnostics,
+      openUrl: vi.fn(),
+      hide: vi.fn(),
+      setPinned: vi.fn(),
+      textSnapshot: async () => ({connected: true, default_conversation_id: 'default'}),
+      textSubmit: vi.fn(),
+      textCancel: vi.fn(),
+      textReadHistory: async () => [],
+      textReadTurn: async () => null,
+      onEvent: async () => () => {},
+    };
+
+    const controller = new TrayController(transport);
+    const wrapper = mount(SettingsWindow, {props: {controller, initialTab: 'general'}});
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('Настройки Серафимы');
+    const diagBtn = wrapper.findAll('button').find(b => b.text().includes('Диагностика связи'));
+    expect(diagBtn).toBeDefined();
+    await diagBtn!.trigger('click');
+    expect(wrapper.text()).toContain('pi-personal');
+    expect(wrapper.text()).toContain('hello_rejected');
+
+    const clearBtn = wrapper.findAll('button').find(b => b.text() === 'Очистить журнал');
+    await clearBtn!.trigger('click');
+    await flushPromises();
+    expect(clearDiagnostics).toHaveBeenCalledTimes(1);
+
+    const doneBtn = wrapper.find('header button');
+    await doneBtn.trigger('click');
+    expect(closeSettings).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
+
+  it('WidgetView opens popover on click and reflects feed events', async () => {
+    const invoked: Array<{cmd: string; args?: Record<string, unknown>}> = [];
+    const listeners = new Map<string, (ev: {payload: unknown}) => void>();
+    (window as unknown as {__TAURI__?: unknown}).__TAURI__ = {
+      core: {
+        invoke: async (cmd: string, args?: Record<string, unknown>) => {
+          invoked.push({cmd, args});
+          if (cmd === 'ui_tray_state') {
+            return {connected: true, presence: 'idle', prefs: {theme: 'light'}};
+          }
+          if (cmd === 'ui_tray_feed') {
+            return {
+              presence_state: 'attention',
+              cards: [{suggestion_id: 'c1', source_kind: 'jira', title: 'SIG-1', why_now: 'Блокер'}],
+            };
+          }
+          return null;
+        },
+      },
+      event: {
+        listen: async (name: string, cb: (ev: {payload: unknown}) => void) => {
+          listeners.set(name, cb);
+          return () => listeners.delete(name);
+        },
+      },
+    };
+    const wrapper = mount(WidgetView);
+    await flushPromises();
+    expect(wrapper.text()).toContain('[Jira] SIG-1');
+    await wrapper.find('.tray-widget-body').trigger('click');
+    expect(invoked.some(item => item.cmd === 'ui_tray_show_popover')).toBe(true);
+    wrapper.unmount();
+    delete (window as unknown as {__TAURI__?: unknown}).__TAURI__;
+  });
+
+  it('TraySettings protects dirty Confluence and Voice inputs from refresh', async () => {
+    const sources = makeSources();
+    const wrapper = mount(TraySettings, {
+      props: {
+        tab: 'sources',
+        prefs: {
+          hotkey: DEFAULT_HOTKEY,
+          sound_enabled: false,
+          autostart: false,
+          theme: 'auto',
+          quiet_until: null,
+          widget_enabled: false,
+          mic_device: null,
+        },
+        hotkey: {requested: DEFAULT_HOTKEY, active: DEFAULT_HOTKEY, conflict: null},
+        autostartEnabled: false,
+        quietUntil: null,
+        rules: [],
+        sources,
+        saveGitLab: vi.fn(),
+        removeGitLab: vi.fn(),
+        checkGitLab: vi.fn(),
+        configureGitLabWatch: vi.fn(),
+        saveJira: vi.fn(),
+        removeJiraToken: vi.fn(),
+        checkJira: vi.fn(),
+        pollJiraNow: vi.fn(),
+        saveConfluence: vi.fn(),
+        removeConfluenceToken: vi.fn(),
+        checkConfluence: vi.fn(),
+        saveVoice: vi.fn(),
+        removeVoiceToken: vi.fn(),
+        checkVoice: vi.fn(),
+        addRule: vi.fn(),
+      },
+    });
+    expect(wrapper.text()).toContain('Confluence');
+    expect(wrapper.text()).toContain('Голос (STT/TTS) и Стакчан');
+
+    const confInput = wrapper.find('input[placeholder="https://confluence.company.ru"]');
+    await confInput.setValue('https://dirty-conf.local');
+    await wrapper.setProps({
+      sources: {
+        ...sources,
+        confluence: {...sources.confluence!, base_url: 'https://server-conf.local'},
+      },
+    });
+    expect((confInput.element as HTMLInputElement).value).toBe('https://dirty-conf.local');
+  });
+
+  it('ReplyCard strips script tags and javascript links', () => {
+    const wrapper = mount(ReplyCard, {
+      props: {
+        prompt: 'Тест',
+        text: 'Опасный <script>alert(1)</script> [плохая](javascript:alert(1)) и [нормальная](https://example.com)',
+      },
+    });
+    const html = wrapper.find('.tray-reply-body').html();
+    expect(html).not.toContain('<script');
+    expect(html.toLowerCase()).not.toContain('javascript:');
+    expect(html).toContain('https://example.com');
+  });
+
+  it('ReplyCard non-DOMPurify fallback strips all HTML tags and escapes angle brackets', () => {
+    const origSupported = DOMPurify.isSupported;
+    (DOMPurify as {isSupported: boolean}).isSupported = false;
+    try {
+      const wrapper = mount(ReplyCard, {
+        props: {
+          prompt: 'Тест',
+          text: '**Жирный** и <img src=x onerror=alert(1)> и [ссылка](https://example.com)',
+        },
+      });
+      const body = wrapper.find('.tray-reply-body');
+      const html = body.html();
+      expect(body.find('strong').exists()).toBe(false);
+      expect(body.find('a').exists()).toBe(false);
+      expect(body.find('img').exists()).toBe(false);
+      expect(html).not.toContain('<strong');
+      expect(html).not.toContain('<a ');
+      expect(html).not.toContain('<img');
+      expect(html).toContain('&lt;img');
+      expect(html).toContain('Жирный');
+      expect(html).toContain('ссылка');
+    } finally {
+      (DOMPurify as {isSupported: boolean}).isSupported = origSupported;
+    }
+  });
+
+  it('TraySettings defaults Stackchan WS port to 8788 on enable and blocks saving port 0', async () => {
+    const sources = makeSources();
+    const saveVoice = vi.fn(async () => sources.voice);
+    const wrapper = mount(TraySettings, {
+      props: {
+        tab: 'sources',
+        prefs: {
+          hotkey: DEFAULT_HOTKEY,
+          sound_enabled: false,
+          autostart: false,
+          theme: 'auto',
+          quiet_until: null,
+          widget_enabled: false,
+          mic_device: null,
+        },
+        hotkey: {requested: DEFAULT_HOTKEY, active: DEFAULT_HOTKEY, conflict: null},
+        autostartEnabled: false,
+        quietUntil: null,
+        rules: [],
+        sources,
+        saveGitLab: vi.fn(),
+        removeGitLab: vi.fn(),
+        checkGitLab: vi.fn(),
+        configureGitLabWatch: vi.fn(),
+        saveJira: vi.fn(),
+        removeJiraToken: vi.fn(),
+        checkJira: vi.fn(),
+        pollJiraNow: vi.fn(),
+        saveConfluence: vi.fn(),
+        removeConfluenceToken: vi.fn(),
+        checkConfluence: vi.fn(),
+        saveVoice,
+        removeVoiceToken: vi.fn(),
+        checkVoice: vi.fn(),
+        addRule: vi.fn(),
+      },
+    });
+
+    const wsLabel = wrapper.findAll('label').find(l => l.text().includes('WebSocket Стакчана'));
+    expect(wsLabel).toBeDefined();
+    const wsCheckbox = wsLabel!.find('input[type="checkbox"]');
+    await wsCheckbox.setValue(true);
+
+    const portLabel = wrapper.findAll('label').find(l => l.text().includes('Порт WS'));
+    expect(portLabel).toBeDefined();
+    const portInput = portLabel!.find('input[type="number"]');
+    expect((portInput.element as HTMLInputElement).value).toBe('8788');
+
+    await portInput.setValue('0');
+    const voiceCard = wrapper.findAll('.tray-source-card').find(c => c.text().includes('Голос (STT/TTS)'));
+    const saveBtn = voiceCard!.findAll('button').find(b => b.text() === 'Сохранить');
+    await saveBtn!.trigger('click');
+    await flushPromises();
+
+    expect(saveVoice).not.toHaveBeenCalled();
+    expect(voiceCard!.text()).toContain('8788');
+  });
+});

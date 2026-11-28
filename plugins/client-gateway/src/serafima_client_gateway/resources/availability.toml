@@ -1,0 +1,7 @@
+manifest_version = 2
+
+[[contributions]]
+local_id = "availability"
+kind = "ui.query"
+contract_version = "v1"
+payload = {service = {contract = "client.availability.read.v1"}, input_schema = {type = "object", properties = {}, required = [], additionalProperties = false}}

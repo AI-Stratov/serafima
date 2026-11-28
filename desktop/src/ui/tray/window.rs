@@ -1,0 +1,385 @@
+//! Popover, settings, and mini-widget window positioning, activation, and blur guards.
+
+use std::sync::atomic::Ordering;
+
+use serde_json::json;
+use tauri::{AppHandle, Emitter, LogicalPosition, Manager, Monitor, WebviewWindow};
+
+use super::prefs::{TrayPrefs, save_prefs};
+use super::{TrayRuntime, debug_log, emit_surfaces, now_millis};
+use crate::ui::UiError;
+
+pub(crate) const POPOVER_LABEL: &str = "popover";
+pub(crate) const WIDGET_LABEL: &str = "widget";
+pub(crate) const SETTINGS_LABEL: &str = "settings";
+const POPOVER_WIDTH: i32 = 404;
+const POPOVER_HEIGHT: i32 = 540;
+const SETTINGS_WIDTH: i32 = 520;
+const SETTINGS_HEIGHT: i32 = 640;
+const WIDGET_WIDTH: i32 = 280;
+const WIDGET_HEIGHT: i32 = 108;
+const BLUR_GUARD_MS: u64 = 280;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayAnchor {
+    Physical(i32, i32),
+    Logical(i32, i32),
+}
+
+pub fn should_hide_on_blur(now_ms: u64, last_shown_ms: u64, pinned: bool) -> bool {
+    !pinned && now_ms.saturating_sub(last_shown_ms) >= BLUR_GUARD_MS
+}
+
+pub fn should_ignore_click_after_blur(now_ms: u64, last_hidden_ms: u64) -> bool {
+    last_hidden_ms > 0 && now_ms.saturating_sub(last_hidden_ms) < 250
+}
+
+pub fn resolve_popover_anchor(
+    explicit_anchor: Option<TrayAnchor>,
+    last_tray_anchor: Option<TrayAnchor>,
+) -> Option<TrayAnchor> {
+    explicit_anchor.or(last_tray_anchor)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MonitorRect {
+    pub origin: (i32, i32),
+    pub size: (i32, i32),
+}
+
+pub fn select_monitor_index_for_point(monitors: &[MonitorRect], point: (i32, i32)) -> Option<usize> {
+    let (px, py) = point;
+    monitors.iter().position(|rect| {
+        let (mx, my) = rect.origin;
+        let (mw, mh) = rect.size;
+        mw > 0 && mh > 0 && px >= mx && px < mx + mw && py >= my && py < my + mh
+    })
+}
+
+pub fn rect_to_anchor(rect: &tauri::Rect) -> Option<TrayAnchor> {
+    match (rect.position, rect.size) {
+        (tauri::Position::Physical(pos), tauri::Size::Physical(size)) => {
+            if size.width == 0 || size.height == 0 {
+                return None;
+            }
+            Some(TrayAnchor::Physical(
+                pos.x + (size.width as i32) / 2,
+                pos.y + (size.height as i32) * 3 / 4,
+            ))
+        }
+        (tauri::Position::Logical(pos), tauri::Size::Logical(size)) => {
+            if size.width <= 0.0 || size.height <= 0.0 {
+                return None;
+            }
+            Some(TrayAnchor::Logical(
+                (pos.x + size.width * 0.5).round() as i32,
+                (pos.y + size.height * 0.75).round() as i32,
+            ))
+        }
+        _ => None,
+    }
+}
+
+pub fn clamp_popover_origin(
+    anchor: Option<(i32, i32)>,
+    monitor_origin: (i32, i32),
+    monitor_size: (i32, i32),
+    popover_size: (i32, i32),
+) -> (i32, i32) {
+    let margin = 12;
+    let (mx, my) = monitor_origin;
+    let (mw, mh) = monitor_size;
+    let (pw, ph) = popover_size;
+    let min_x = mx + margin;
+    let max_x = (mx + mw - pw - margin).max(min_x);
+    let min_y = my + margin;
+    let max_y = (my + mh - ph - margin).max(min_y);
+    let (raw_x, raw_y) = match anchor {
+        Some((ax, ay)) => {
+            let x = ax - pw / 2;
+            let y = if ay < my + mh / 2 { ay + 12 } else { ay - ph - 12 };
+            (x, y)
+        }
+        None => (mx + (mw - pw) / 2, my + (mh / 6).max(48)),
+    };
+    (raw_x.clamp(min_x, max_x), raw_y.clamp(min_y, max_y))
+}
+
+#[cfg(target_os = "macos")]
+fn activate_macos_window(window: &WebviewWindow, floating_status_level: bool) {
+    if let Some(mtm) = objc2::MainThreadMarker::new() {
+        let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+        app.activate();
+        #[allow(deprecated)]
+        app.activateIgnoringOtherApps(true);
+
+        let running = objc2_app_kit::NSRunningApplication::currentApplication();
+        #[allow(deprecated)]
+        let opts = objc2_app_kit::NSApplicationActivationOptions::ActivateAllWindows
+            | objc2_app_kit::NSApplicationActivationOptions::ActivateIgnoringOtherApps;
+        running.activateWithOptions(opts);
+
+        if let Ok(ptr) = window.ns_window()
+            && let Some(nn) = std::ptr::NonNull::new(ptr.cast::<objc2_app_kit::NSWindow>())
+        {
+            // SAFETY: executed on macOS main thread (`mtm`) for a live Tauri NSWindow.
+            let ns_win = unsafe { nn.as_ref() };
+            if floating_status_level {
+                let behavior = ns_win.collectionBehavior()
+                    | objc2_app_kit::NSWindowCollectionBehavior::CanJoinAllSpaces
+                    | objc2_app_kit::NSWindowCollectionBehavior::FullScreenAuxiliary;
+                ns_win.setCollectionBehavior(behavior);
+                ns_win.setLevel(objc2_app_kit::NSStatusWindowLevel);
+                ns_win.orderFrontRegardless();
+            }
+            ns_win.makeKeyAndOrderFront(None);
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn activate_macos_window(_window: &WebviewWindow, _floating_status_level: bool) {}
+
+fn find_active_monitor(window: &WebviewWindow, app: &AppHandle) -> Option<Monitor> {
+    if let Ok(cursor) = app.cursor_position() {
+        if let Ok(Some(mon)) = app.monitor_from_point(cursor.x, cursor.y) {
+            return Some(mon);
+        }
+        if let Ok(monitors) = app.available_monitors() {
+            let rects: Vec<MonitorRect> = monitors
+                .iter()
+                .map(|m| {
+                    let p = m.position();
+                    let s = m.size();
+                    MonitorRect {
+                        origin: (p.x, p.y),
+                        size: (s.width as i32, s.height as i32),
+                    }
+                })
+                .collect();
+            if let Some(idx) = select_monitor_index_for_point(&rects, (cursor.x.round() as i32, cursor.y.round() as i32))
+            {
+                return monitors.into_iter().nth(idx);
+            }
+        }
+    }
+    window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| app.primary_monitor().ok().flatten())
+}
+
+fn position_popover(window: &WebviewWindow, app: &AppHandle, anchor: Option<TrayAnchor>) {
+    let anchor_monitor = anchor.and_then(|anc| {
+        app.available_monitors().ok().and_then(|monitors| {
+            monitors.into_iter().find(|m| {
+                let scale = m.scale_factor().max(1.0);
+                let p = m.position();
+                let s = m.size();
+                match anc {
+                    TrayAnchor::Physical(ax, ay) => {
+                        ax >= p.x && ax < p.x + s.width as i32 && ay >= p.y && ay < p.y + s.height as i32
+                    }
+                    TrayAnchor::Logical(lx, ly) => {
+                        let mx = (p.x as f64 / scale).round() as i32;
+                        let my = (p.y as f64 / scale).round() as i32;
+                        let mw = (s.width as f64 / scale).round() as i32;
+                        let mh = (s.height as f64 / scale).round() as i32;
+                        lx >= mx && lx < mx + mw && ly >= my && ly < my + mh
+                    }
+                }
+            })
+        })
+    });
+    let monitor = anchor_monitor.or_else(|| find_active_monitor(window, app));
+    if let Some(m) = monitor {
+        let scale = m.scale_factor().max(1.0);
+        let area = m.work_area();
+        let logical_anchor = anchor.map(|anc| match anc {
+            TrayAnchor::Physical(ax, ay) => ((ax as f64 / scale).round() as i32, (ay as f64 / scale).round() as i32),
+            TrayAnchor::Logical(lx, ly) => (lx, ly),
+        });
+        let (x, y) = clamp_popover_origin(
+            logical_anchor,
+            (
+                (area.position.x as f64 / scale).round() as i32,
+                (area.position.y as f64 / scale).round() as i32,
+            ),
+            (
+                (area.size.width as f64 / scale).round() as i32,
+                (area.size.height as f64 / scale).round() as i32,
+            ),
+            (POPOVER_WIDTH, POPOVER_HEIGHT),
+        );
+        let set_res = window.set_position(LogicalPosition::new(x as f64, y as f64));
+        debug_log(&format!(
+            "position_popover scale={scale} anchor={logical_anchor:?} area=({},{},{}x{}) target=({x},{y}) set_res={set_res:?}",
+            area.position.x, area.position.y, area.size.width, area.size.height
+        ));
+    } else {
+        debug_log("position_popover monitor=None");
+    }
+}
+
+pub fn show_popover(app: &AppHandle, anchor: Option<TrayAnchor>) {
+    let runtime = app.state::<TrayRuntime>();
+    let cached_anchor = *runtime.last_tray_anchor.lock().unwrap();
+    let resolved_anchor = resolve_popover_anchor(anchor, cached_anchor);
+    debug_log(&format!(
+        "show_popover requested anchor={anchor:?} cached={cached_anchor:?} resolved={resolved_anchor:?}"
+    ));
+    let handle = app.clone();
+    let dispatch = app.run_on_main_thread(move || {
+        let Some(window) = handle.get_webview_window(POPOVER_LABEL) else {
+            debug_log("show_popover missing popover window");
+            return;
+        };
+        let rt = handle.state::<TrayRuntime>();
+        rt.last_shown_ms.store(now_millis(), Ordering::Relaxed);
+        let ws_res = window.set_visible_on_all_workspaces(true);
+        position_popover(&window, &handle, resolved_anchor);
+        activate_macos_window(&window, true);
+        let show_res = window.show();
+        let focus_res = window.set_focus();
+        activate_macos_window(&window, true);
+        rt.last_shown_ms.store(now_millis(), Ordering::Relaxed);
+        let vis = window.is_visible();
+        debug_log(&format!(
+            "show_popover applied ws={ws_res:?} show={show_res:?} focus={focus_res:?} is_visible={vis:?}"
+        ));
+        let _ = window.emit("tray://opened", json!({ "ts": now_millis() }));
+    });
+    if let Err(err) = dispatch {
+        debug_log(&format!("show_popover run_on_main_thread err={err:?}"));
+    }
+}
+
+pub fn hide_popover(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(window) = handle.get_webview_window(POPOVER_LABEL) {
+            let _ = window.hide();
+        }
+    });
+}
+
+pub fn toggle_popover(app: &AppHandle, anchor: Option<TrayAnchor>) {
+    let Some(window) = app.get_webview_window(POPOVER_LABEL) else {
+        return;
+    };
+    if window.is_visible().unwrap_or(false) {
+        hide_popover(app);
+    } else {
+        show_popover(app, anchor);
+    }
+}
+
+fn position_settings_default(window: &WebviewWindow, app: &AppHandle) {
+    if let Some(monitor) = find_active_monitor(window, app) {
+        let scale = monitor.scale_factor().max(1.0);
+        let area = monitor.work_area();
+        let mx = (area.position.x as f64 / scale).round() as i32;
+        let my = (area.position.y as f64 / scale).round() as i32;
+        let mw = (area.size.width as f64 / scale).round() as i32;
+        let mh = (area.size.height as f64 / scale).round() as i32;
+        let x = mx + ((mw - SETTINGS_WIDTH) / 2).max(12);
+        let y = my + ((mh - SETTINGS_HEIGHT) / 2).max(12);
+        let _ = window.set_position(LogicalPosition::new(x as f64, y as f64));
+    }
+}
+
+pub fn show_settings(app: &AppHandle, tab: Option<&str>) {
+    let tab_owned = tab.map(str::to_string);
+    let handle = app.clone();
+    let dispatch = app.run_on_main_thread(move || {
+        let Some(window) = handle.get_webview_window(SETTINGS_LABEL) else {
+            debug_log("show_settings missing settings window");
+            return;
+        };
+        let rt = handle.state::<TrayRuntime>();
+        if !rt.settings_positioned.swap(true, Ordering::Relaxed) {
+            position_settings_default(&window, &handle);
+        }
+        let _ = window.unminimize();
+        let _ = window.show();
+        activate_macos_window(&window, false);
+        let _ = window.set_focus();
+        let payload = match tab_owned.as_deref() {
+            Some("general") => json!({ "tab": "general" }),
+            _ => json!({ "tab": "sources" }),
+        };
+        let _ = window.emit("tray://settings-tab", payload);
+    });
+    if let Err(err) = dispatch {
+        debug_log(&format!("show_settings run_on_main_thread err={err:?}"));
+    }
+}
+
+pub fn hide_settings(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(window) = handle.get_webview_window(SETTINGS_LABEL) {
+            let _ = window.hide();
+        }
+    });
+}
+
+fn position_widget_default(window: &WebviewWindow, app: &AppHandle) {
+    if let Some(monitor) = window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| app.primary_monitor().ok().flatten())
+    {
+        let scale = monitor.scale_factor().max(1.0);
+        let area = monitor.work_area();
+        let mx = (area.position.x as f64 / scale).round() as i32;
+        let my = (area.position.y as f64 / scale).round() as i32;
+        let mw = (area.size.width as f64 / scale).round() as i32;
+        let mh = (area.size.height as f64 / scale).round() as i32;
+        let x = (mx + mw - WIDGET_WIDTH - 20).max(mx + 12);
+        let y = (my + mh - WIDGET_HEIGHT - 20).max(my + 12);
+        let _ = window.set_position(LogicalPosition::new(x as f64, y as f64));
+    }
+}
+
+pub fn show_widget(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(window) = handle.get_webview_window(WIDGET_LABEL) else {
+            return;
+        };
+        let _ = window.set_visible_on_all_workspaces(true);
+        let runtime = handle.state::<TrayRuntime>();
+        if !runtime.widget_positioned.swap(true, Ordering::Relaxed) {
+            position_widget_default(&window, &handle);
+        }
+        let _ = window.show();
+    });
+}
+
+pub fn hide_widget(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(window) = handle.get_webview_window(WIDGET_LABEL) {
+            let _ = window.hide();
+        }
+    });
+}
+
+pub(crate) fn set_widget_enabled(app: &AppHandle, runtime: &TrayRuntime, enabled: bool) -> Result<TrayPrefs, UiError> {
+    let updated = {
+        let mut prefs = runtime.prefs.lock().unwrap();
+        prefs.widget_enabled = enabled;
+        save_prefs(&runtime.data_dir, &prefs)?;
+        prefs.clone()
+    };
+    if enabled {
+        show_widget(app);
+    } else {
+        hide_widget(app);
+    }
+    emit_surfaces(app, "tray://prefs", json!(updated));
+    Ok(updated)
+}

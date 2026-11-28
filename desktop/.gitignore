@@ -1,0 +1,13 @@
+/target
+/gen
+.DS_Store
+/.target-*
+/node_modules
+/dist
+/ui/tokens.css
+/.vitest
+/tests/text-driver-harness/target
+
+/tests/*-harness/target
+/test-results
+/playwright-report

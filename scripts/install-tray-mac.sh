@@ -1,0 +1,1 @@
+../desktop/scripts/install-tray-mac.sh

@@ -1,0 +1,1030 @@
+{
+  "positive": {
+    "scope": {
+      "assistant_provider_instance_id": "assistant",
+      "default_conversation_id": "main",
+      "issuer_instance_id": "workspace",
+      "reader_instance_id": "ui_gateway",
+      "scope_version": 1,
+      "server_id": "server-a"
+    },
+    "snapshot_body": {
+      "assistant_generation": "22222222-2222-4222-8222-222222222222",
+      "directory": {
+        "conversations": [
+          {
+            "archived": true,
+            "conversation_ref": {
+              "conversation_id": "chat-a",
+              "provider_instance_id": "assistant"
+            },
+            "title": "Saved"
+          },
+          {
+            "archived": false,
+            "conversation_ref": {
+              "conversation_id": "main",
+              "provider_instance_id": "assistant"
+            },
+            "title": "Сима"
+          }
+        ],
+        "default_conversation_id": "main",
+        "provider_instance_id": "assistant",
+        "resource_revision": "ws2"
+      },
+      "format": "confirmed-conversations/1",
+      "scope": {
+        "assistant_provider_instance_id": "assistant",
+        "default_conversation_id": "main",
+        "issuer_instance_id": "workspace",
+        "reader_instance_id": "ui_gateway",
+        "scope_version": 1,
+        "server_id": "server-a"
+      },
+      "scope_sha256": "7cb455fc7cc7d31a278f840c95e3b29e1b380193d4c3330c5e396bfa9234ae7e",
+      "workspace_generation": "11111111-1111-4111-8111-111111111111"
+    },
+    "snapshot_output": {
+      "snapshot_json": "{\"assistant_generation\":\"22222222-2222-4222-8222-222222222222\",\"directory\":{\"conversations\":[{\"archived\":true,\"conversation_ref\":{\"conversation_id\":\"chat-a\",\"provider_instance_id\":\"assistant\"},\"title\":\"Saved\"},{\"archived\":false,\"conversation_ref\":{\"conversation_id\":\"main\",\"provider_instance_id\":\"assistant\"},\"title\":\"Сима\"}],\"default_conversation_id\":\"main\",\"provider_instance_id\":\"assistant\",\"resource_revision\":\"ws2\"},\"format\":\"confirmed-conversations/1\",\"scope\":{\"assistant_provider_instance_id\":\"assistant\",\"default_conversation_id\":\"main\",\"issuer_instance_id\":\"workspace\",\"reader_instance_id\":\"ui_gateway\",\"scope_version\":1,\"server_id\":\"server-a\"},\"scope_sha256\":\"7cb455fc7cc7d31a278f840c95e3b29e1b380193d4c3330c5e396bfa9234ae7e\",\"workspace_generation\":\"11111111-1111-4111-8111-111111111111\"}",
+      "snapshot_sha256": "431e035cca6e9aed693c69339a66678c7b163e03e1a2395f683f41c86d47eea9"
+    },
+    "ack": {
+      "assistant_generation": "22222222-2222-4222-8222-222222222222",
+      "resource_revision": "ws2",
+      "scope_sha256": "7cb455fc7cc7d31a278f840c95e3b29e1b380193d4c3330c5e396bfa9234ae7e",
+      "snapshot_sha256": "431e035cca6e9aed693c69339a66678c7b163e03e1a2395f683f41c86d47eea9",
+      "status": "confirmed",
+      "workspace_generation": "11111111-1111-4111-8111-111111111111"
+    },
+    "check_input": {
+      "conversation_refs": [
+        {
+          "provider_instance_id": "assistant",
+          "conversation_id": "chat-a"
+        },
+        {
+          "provider_instance_id": "assistant",
+          "conversation_id": "main"
+        }
+      ]
+    },
+    "check_output": {
+      "scope_sha256": "7cb455fc7cc7d31a278f840c95e3b29e1b380193d4c3330c5e396bfa9234ae7e",
+      "provider_instance_id": "assistant",
+      "assistant_generation": "22222222-2222-4222-8222-222222222222",
+      "missing_conversation_ids": []
+    },
+    "enrich": {
+      "status": "available",
+      "blocks": [
+        {
+          "source_ref": "workspace:task:task-a",
+          "text": "Saved task"
+        }
+      ],
+      "error": null
+    },
+    "tools": {
+      "tools": [
+        {
+          "name": "gitlab_mr_analyze",
+          "description": "Read MR",
+          "input_schema": {
+            "type": "object"
+          }
+        }
+      ],
+      "providers": [
+        {
+          "provider_instance_id": "tools_report",
+          "tool_names": [
+            "work_report_start",
+            "work_report_propose"
+          ],
+          "status": "unavailable",
+          "reason": {
+            "code": "area_unavailable",
+            "area_id": "works"
+          }
+        },
+        {
+          "provider_instance_id": "gitlab",
+          "tool_names": [
+            "gitlab_mr_analyze"
+          ],
+          "status": "available",
+          "reason": null
+        }
+      ]
+    }
+  },
+  "negative": [
+    {
+      "name": "scope_bool_version",
+      "validator": "scope",
+      "value": {
+        "assistant_provider_instance_id": "assistant",
+        "default_conversation_id": "main",
+        "issuer_instance_id": "workspace",
+        "reader_instance_id": "ui_gateway",
+        "scope_version": true,
+        "server_id": "server-a"
+      }
+    },
+    {
+      "name": "scope_extra",
+      "validator": "scope",
+      "value": {
+        "assistant_provider_instance_id": "assistant",
+        "default_conversation_id": "main",
+        "issuer_instance_id": "workspace",
+        "reader_instance_id": "ui_gateway",
+        "scope_version": 1,
+        "server_id": "server-a",
+        "caller": "workspace"
+      }
+    },
+    {
+      "name": "scope_invalid_server",
+      "validator": "scope",
+      "value": {
+        "assistant_provider_instance_id": "assistant",
+        "default_conversation_id": "main",
+        "issuer_instance_id": "workspace",
+        "reader_instance_id": "ui_gateway",
+        "scope_version": 1,
+        "server_id": "../foreign"
+      }
+    },
+    {
+      "name": "body_unknown_format",
+      "validator": "snapshot_body",
+      "value": {
+        "assistant_generation": "22222222-2222-4222-8222-222222222222",
+        "directory": {
+          "conversations": [
+            {
+              "archived": true,
+              "conversation_ref": {
+                "conversation_id": "chat-a",
+                "provider_instance_id": "assistant"
+              },
+              "title": "Saved"
+            },
+            {
+              "archived": false,
+              "conversation_ref": {
+                "conversation_id": "main",
+                "provider_instance_id": "assistant"
+              },
+              "title": "Сима"
+            }
+          ],
+          "default_conversation_id": "main",
+          "provider_instance_id": "assistant",
+          "resource_revision": "ws2"
+        },
+        "format": "confirmed-conversations/2",
+        "scope": {
+          "assistant_provider_instance_id": "assistant",
+          "default_conversation_id": "main",
+          "issuer_instance_id": "workspace",
+          "reader_instance_id": "ui_gateway",
+          "scope_version": 1,
+          "server_id": "server-a"
+        },
+        "scope_sha256": "7cb455fc7cc7d31a278f840c95e3b29e1b380193d4c3330c5e396bfa9234ae7e",
+        "workspace_generation": "11111111-1111-4111-8111-111111111111"
+      }
+    },
+    {
+      "name": "body_wrong_scope_hash",
+      "validator": "snapshot_body",
+      "value": {
+        "assistant_generation": "22222222-2222-4222-8222-222222222222",
+        "directory": {
+          "conversations": [
+            {
+              "archived": true,
+              "conversation_ref": {
+                "conversation_id": "chat-a",
+                "provider_instance_id": "assistant"
+              },
+              "title": "Saved"
+            },
+            {
+              "archived": false,
+              "conversation_ref": {
+                "conversation_id": "main",
+                "provider_instance_id": "assistant"
+              },
+              "title": "Сима"
+            }
+          ],
+          "default_conversation_id": "main",
+          "provider_instance_id": "assistant",
+          "resource_revision": "ws2"
+        },
+        "format": "confirmed-conversations/1",
+        "scope": {
+          "assistant_provider_instance_id": "assistant",
+          "default_conversation_id": "main",
+          "issuer_instance_id": "workspace",
+          "reader_instance_id": "ui_gateway",
+          "scope_version": 1,
+          "server_id": "server-a"
+        },
+        "scope_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "workspace_generation": "11111111-1111-4111-8111-111111111111"
+      }
+    },
+    {
+      "name": "body_foreign_provider",
+      "validator": "snapshot_body",
+      "value": {
+        "assistant_generation": "22222222-2222-4222-8222-222222222222",
+        "directory": {
+          "conversations": [
+            {
+              "archived": true,
+              "conversation_ref": {
+                "conversation_id": "chat-a",
+                "provider_instance_id": "assistant"
+              },
+              "title": "Saved"
+            },
+            {
+              "archived": false,
+              "conversation_ref": {
+                "conversation_id": "main",
+                "provider_instance_id": "assistant"
+              },
+              "title": "Сима"
+            }
+          ],
+          "default_conversation_id": "main",
+          "provider_instance_id": "foreign",
+          "resource_revision": "ws2"
+        },
+        "format": "confirmed-conversations/1",
+        "scope": {
+          "assistant_provider_instance_id": "assistant",
+          "default_conversation_id": "main",
+          "issuer_instance_id": "workspace",
+          "reader_instance_id": "ui_gateway",
+          "scope_version": 1,
+          "server_id": "server-a"
+        },
+        "scope_sha256": "7cb455fc7cc7d31a278f840c95e3b29e1b380193d4c3330c5e396bfa9234ae7e",
+        "workspace_generation": "11111111-1111-4111-8111-111111111111"
+      }
+    },
+    {
+      "name": "body_other_default",
+      "validator": "snapshot_body",
+      "value": {
+        "assistant_generation": "22222222-2222-4222-8222-222222222222",
+        "directory": {
+          "conversations": [
+            {
+              "archived": true,
+              "conversation_ref": {
+                "conversation_id": "chat-a",
+                "provider_instance_id": "assistant"
+              },
+              "title": "Saved"
+            },
+            {
+              "archived": false,
+              "conversation_ref": {
+                "conversation_id": "main",
+                "provider_instance_id": "assistant"
+              },
+              "title": "Сима"
+            }
+          ],
+          "default_conversation_id": "chat-a",
+          "provider_instance_id": "assistant",
+          "resource_revision": "ws2"
+        },
+        "format": "confirmed-conversations/1",
+        "scope": {
+          "assistant_provider_instance_id": "assistant",
+          "default_conversation_id": "main",
+          "issuer_instance_id": "workspace",
+          "reader_instance_id": "ui_gateway",
+          "scope_version": 1,
+          "server_id": "server-a"
+        },
+        "scope_sha256": "7cb455fc7cc7d31a278f840c95e3b29e1b380193d4c3330c5e396bfa9234ae7e",
+        "workspace_generation": "11111111-1111-4111-8111-111111111111"
+      }
+    },
+    {
+      "name": "body_noncanonical_uuid",
+      "validator": "snapshot_body",
+      "value": {
+        "assistant_generation": "ABCDEFAB-1234-4123-8123-123456789ABC",
+        "directory": {
+          "conversations": [
+            {
+              "archived": true,
+              "conversation_ref": {
+                "conversation_id": "chat-a",
+                "provider_instance_id": "assistant"
+              },
+              "title": "Saved"
+            },
+            {
+              "archived": false,
+              "conversation_ref": {
+                "conversation_id": "main",
+                "provider_instance_id": "assistant"
+              },
+              "title": "Сима"
+            }
+          ],
+          "default_conversation_id": "main",
+          "provider_instance_id": "assistant",
+          "resource_revision": "ws2"
+        },
+        "format": "confirmed-conversations/1",
+        "scope": {
+          "assistant_provider_instance_id": "assistant",
+          "default_conversation_id": "main",
+          "issuer_instance_id": "workspace",
+          "reader_instance_id": "ui_gateway",
+          "scope_version": 1,
+          "server_id": "server-a"
+        },
+        "scope_sha256": "7cb455fc7cc7d31a278f840c95e3b29e1b380193d4c3330c5e396bfa9234ae7e",
+        "workspace_generation": "11111111-1111-4111-8111-111111111111"
+      }
+    },
+    {
+      "name": "body_uuid_not_v4",
+      "validator": "snapshot_body",
+      "value": {
+        "assistant_generation": "22222222-2222-4222-8222-222222222222",
+        "directory": {
+          "conversations": [
+            {
+              "archived": true,
+              "conversation_ref": {
+                "conversation_id": "chat-a",
+                "provider_instance_id": "assistant"
+              },
+              "title": "Saved"
+            },
+            {
+              "archived": false,
+              "conversation_ref": {
+                "conversation_id": "main",
+                "provider_instance_id": "assistant"
+              },
+              "title": "Сима"
+            }
+          ],
+          "default_conversation_id": "main",
+          "provider_instance_id": "assistant",
+          "resource_revision": "ws2"
+        },
+        "format": "confirmed-conversations/1",
+        "scope": {
+          "assistant_provider_instance_id": "assistant",
+          "default_conversation_id": "main",
+          "issuer_instance_id": "workspace",
+          "reader_instance_id": "ui_gateway",
+          "scope_version": 1,
+          "server_id": "server-a"
+        },
+        "scope_sha256": "7cb455fc7cc7d31a278f840c95e3b29e1b380193d4c3330c5e396bfa9234ae7e",
+        "workspace_generation": "11111111-1111-1111-8111-111111111111"
+      }
+    },
+    {
+      "name": "body_revision_overflow",
+      "validator": "snapshot_body",
+      "value": {
+        "assistant_generation": "22222222-2222-4222-8222-222222222222",
+        "directory": {
+          "conversations": [
+            {
+              "archived": true,
+              "conversation_ref": {
+                "conversation_id": "chat-a",
+                "provider_instance_id": "assistant"
+              },
+              "title": "Saved"
+            },
+            {
+              "archived": false,
+              "conversation_ref": {
+                "conversation_id": "main",
+                "provider_instance_id": "assistant"
+              },
+              "title": "Сима"
+            }
+          ],
+          "default_conversation_id": "main",
+          "provider_instance_id": "assistant",
+          "resource_revision": "ws9223372036854775808"
+        },
+        "format": "confirmed-conversations/1",
+        "scope": {
+          "assistant_provider_instance_id": "assistant",
+          "default_conversation_id": "main",
+          "issuer_instance_id": "workspace",
+          "reader_instance_id": "ui_gateway",
+          "scope_version": 1,
+          "server_id": "server-a"
+        },
+        "scope_sha256": "7cb455fc7cc7d31a278f840c95e3b29e1b380193d4c3330c5e396bfa9234ae7e",
+        "workspace_generation": "11111111-1111-4111-8111-111111111111"
+      }
+    },
+    {
+      "name": "body_revision_zero",
+      "validator": "snapshot_body",
+      "value": {
+        "assistant_generation": "22222222-2222-4222-8222-222222222222",
+        "directory": {
+          "conversations": [
+            {
+              "archived": true,
+              "conversation_ref": {
+                "conversation_id": "chat-a",
+                "provider_instance_id": "assistant"
+              },
+              "title": "Saved"
+            },
+            {
+              "archived": false,
+              "conversation_ref": {
+                "conversation_id": "main",
+                "provider_instance_id": "assistant"
+              },
+              "title": "Сима"
+            }
+          ],
+          "default_conversation_id": "main",
+          "provider_instance_id": "assistant",
+          "resource_revision": "ws0"
+        },
+        "format": "confirmed-conversations/1",
+        "scope": {
+          "assistant_provider_instance_id": "assistant",
+          "default_conversation_id": "main",
+          "issuer_instance_id": "workspace",
+          "reader_instance_id": "ui_gateway",
+          "scope_version": 1,
+          "server_id": "server-a"
+        },
+        "scope_sha256": "7cb455fc7cc7d31a278f840c95e3b29e1b380193d4c3330c5e396bfa9234ae7e",
+        "workspace_generation": "11111111-1111-4111-8111-111111111111"
+      }
+    },
+    {
+      "name": "body_unsorted",
+      "validator": "snapshot_body",
+      "value": {
+        "assistant_generation": "22222222-2222-4222-8222-222222222222",
+        "directory": {
+          "conversations": [
+            {
+              "archived": false,
+              "conversation_ref": {
+                "conversation_id": "main",
+                "provider_instance_id": "assistant"
+              },
+              "title": "Сима"
+            },
+            {
+              "archived": true,
+              "conversation_ref": {
+                "conversation_id": "chat-a",
+                "provider_instance_id": "assistant"
+              },
+              "title": "Saved"
+            }
+          ],
+          "default_conversation_id": "main",
+          "provider_instance_id": "assistant",
+          "resource_revision": "ws2"
+        },
+        "format": "confirmed-conversations/1",
+        "scope": {
+          "assistant_provider_instance_id": "assistant",
+          "default_conversation_id": "main",
+          "issuer_instance_id": "workspace",
+          "reader_instance_id": "ui_gateway",
+          "scope_version": 1,
+          "server_id": "server-a"
+        },
+        "scope_sha256": "7cb455fc7cc7d31a278f840c95e3b29e1b380193d4c3330c5e396bfa9234ae7e",
+        "workspace_generation": "11111111-1111-4111-8111-111111111111"
+      }
+    },
+    {
+      "name": "body_duplicate",
+      "validator": "snapshot_body",
+      "value": {
+        "assistant_generation": "22222222-2222-4222-8222-222222222222",
+        "directory": {
+          "conversations": [
+            {
+              "archived": true,
+              "conversation_ref": {
+                "conversation_id": "chat-a",
+                "provider_instance_id": "assistant"
+              },
+              "title": "Saved"
+            },
+            {
+              "archived": false,
+              "conversation_ref": {
+                "conversation_id": "main",
+                "provider_instance_id": "assistant"
+              },
+              "title": "Сима"
+            },
+            {
+              "archived": true,
+              "conversation_ref": {
+                "conversation_id": "chat-a",
+                "provider_instance_id": "assistant"
+              },
+              "title": "Saved"
+            }
+          ],
+          "default_conversation_id": "main",
+          "provider_instance_id": "assistant",
+          "resource_revision": "ws2"
+        },
+        "format": "confirmed-conversations/1",
+        "scope": {
+          "assistant_provider_instance_id": "assistant",
+          "default_conversation_id": "main",
+          "issuer_instance_id": "workspace",
+          "reader_instance_id": "ui_gateway",
+          "scope_version": 1,
+          "server_id": "server-a"
+        },
+        "scope_sha256": "7cb455fc7cc7d31a278f840c95e3b29e1b380193d4c3330c5e396bfa9234ae7e",
+        "workspace_generation": "11111111-1111-4111-8111-111111111111"
+      }
+    },
+    {
+      "name": "body_archived_int",
+      "validator": "snapshot_body",
+      "value": {
+        "assistant_generation": "22222222-2222-4222-8222-222222222222",
+        "directory": {
+          "conversations": [
+            {
+              "archived": 1,
+              "conversation_ref": {
+                "conversation_id": "chat-a",
+                "provider_instance_id": "assistant"
+              },
+              "title": "Saved"
+            },
+            {
+              "archived": false,
+              "conversation_ref": {
+                "conversation_id": "main",
+                "provider_instance_id": "assistant"
+              },
+              "title": "Сима"
+            }
+          ],
+          "default_conversation_id": "main",
+          "provider_instance_id": "assistant",
+          "resource_revision": "ws2"
+        },
+        "format": "confirmed-conversations/1",
+        "scope": {
+          "assistant_provider_instance_id": "assistant",
+          "default_conversation_id": "main",
+          "issuer_instance_id": "workspace",
+          "reader_instance_id": "ui_gateway",
+          "scope_version": 1,
+          "server_id": "server-a"
+        },
+        "scope_sha256": "7cb455fc7cc7d31a278f840c95e3b29e1b380193d4c3330c5e396bfa9234ae7e",
+        "workspace_generation": "11111111-1111-4111-8111-111111111111"
+      }
+    },
+    {
+      "name": "wrapper_hash_mismatch",
+      "validator": "snapshot_output",
+      "value": {
+        "snapshot_json": "{\"assistant_generation\":\"22222222-2222-4222-8222-222222222222\",\"directory\":{\"conversations\":[{\"archived\":true,\"conversation_ref\":{\"conversation_id\":\"chat-a\",\"provider_instance_id\":\"assistant\"},\"title\":\"Saved\"},{\"archived\":false,\"conversation_ref\":{\"conversation_id\":\"main\",\"provider_instance_id\":\"assistant\"},\"title\":\"Сима\"}],\"default_conversation_id\":\"main\",\"provider_instance_id\":\"assistant\",\"resource_revision\":\"ws2\"},\"format\":\"confirmed-conversations/1\",\"scope\":{\"assistant_provider_instance_id\":\"assistant\",\"default_conversation_id\":\"main\",\"issuer_instance_id\":\"workspace\",\"reader_instance_id\":\"ui_gateway\",\"scope_version\":1,\"server_id\":\"server-a\"},\"scope_sha256\":\"7cb455fc7cc7d31a278f840c95e3b29e1b380193d4c3330c5e396bfa9234ae7e\",\"workspace_generation\":\"11111111-1111-4111-8111-111111111111\"}",
+        "snapshot_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "wrapper_extra",
+      "validator": "snapshot_output",
+      "value": {
+        "snapshot_json": "{\"assistant_generation\":\"22222222-2222-4222-8222-222222222222\",\"directory\":{\"conversations\":[{\"archived\":true,\"conversation_ref\":{\"conversation_id\":\"chat-a\",\"provider_instance_id\":\"assistant\"},\"title\":\"Saved\"},{\"archived\":false,\"conversation_ref\":{\"conversation_id\":\"main\",\"provider_instance_id\":\"assistant\"},\"title\":\"Сима\"}],\"default_conversation_id\":\"main\",\"provider_instance_id\":\"assistant\",\"resource_revision\":\"ws2\"},\"format\":\"confirmed-conversations/1\",\"scope\":{\"assistant_provider_instance_id\":\"assistant\",\"default_conversation_id\":\"main\",\"issuer_instance_id\":\"workspace\",\"reader_instance_id\":\"ui_gateway\",\"scope_version\":1,\"server_id\":\"server-a\"},\"scope_sha256\":\"7cb455fc7cc7d31a278f840c95e3b29e1b380193d4c3330c5e396bfa9234ae7e\",\"workspace_generation\":\"11111111-1111-4111-8111-111111111111\"}",
+        "snapshot_sha256": "431e035cca6e9aed693c69339a66678c7b163e03e1a2395f683f41c86d47eea9",
+        "provider": "foreign"
+      }
+    },
+    {
+      "name": "ack_false_status",
+      "validator": "ack",
+      "value": {
+        "assistant_generation": "22222222-2222-4222-8222-222222222222",
+        "resource_revision": "ws2",
+        "scope_sha256": "7cb455fc7cc7d31a278f840c95e3b29e1b380193d4c3330c5e396bfa9234ae7e",
+        "snapshot_sha256": "431e035cca6e9aed693c69339a66678c7b163e03e1a2395f683f41c86d47eea9",
+        "status": true,
+        "workspace_generation": "11111111-1111-4111-8111-111111111111"
+      }
+    },
+    {
+      "name": "ack_uppercase_hash",
+      "validator": "ack",
+      "value": {
+        "assistant_generation": "22222222-2222-4222-8222-222222222222",
+        "resource_revision": "ws2",
+        "scope_sha256": "7cb455fc7cc7d31a278f840c95e3b29e1b380193d4c3330c5e396bfa9234ae7e",
+        "snapshot_sha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "status": "confirmed",
+        "workspace_generation": "11111111-1111-4111-8111-111111111111"
+      }
+    },
+    {
+      "name": "check_mixed_provider",
+      "validator": "check_input",
+      "value": {
+        "conversation_refs": [
+          {
+            "provider_instance_id": "assistant",
+            "conversation_id": "chat-a"
+          },
+          {
+            "provider_instance_id": "foreign",
+            "conversation_id": "main"
+          }
+        ]
+      }
+    },
+    {
+      "name": "check_duplicate",
+      "validator": "check_input",
+      "value": {
+        "conversation_refs": [
+          {
+            "provider_instance_id": "assistant",
+            "conversation_id": "chat-a"
+          },
+          {
+            "provider_instance_id": "assistant",
+            "conversation_id": "main"
+          },
+          {
+            "provider_instance_id": "assistant",
+            "conversation_id": "chat-a"
+          }
+        ]
+      }
+    },
+    {
+      "name": "check_missing_duplicate",
+      "validator": "check_output",
+      "value": {
+        "scope_sha256": "7cb455fc7cc7d31a278f840c95e3b29e1b380193d4c3330c5e396bfa9234ae7e",
+        "provider_instance_id": "assistant",
+        "assistant_generation": "22222222-2222-4222-8222-222222222222",
+        "missing_conversation_ids": [
+          "main",
+          "main"
+        ]
+      }
+    },
+    {
+      "name": "check_bad_generation",
+      "validator": "check_output",
+      "value": {
+        "scope_sha256": "7cb455fc7cc7d31a278f840c95e3b29e1b380193d4c3330c5e396bfa9234ae7e",
+        "provider_instance_id": "assistant",
+        "assistant_generation": "not-a-generation",
+        "missing_conversation_ids": []
+      }
+    },
+    {
+      "name": "enrich_available_empty",
+      "validator": "enrich",
+      "value": {
+        "status": "available",
+        "blocks": [],
+        "error": null
+      }
+    },
+    {
+      "name": "enrich_no_attachment_with_blocks",
+      "validator": "enrich",
+      "value": {
+        "status": "not_applicable",
+        "blocks": [
+          {
+            "source_ref": "workspace:task:task-a",
+            "text": "Saved task"
+          }
+        ],
+        "error": null
+      }
+    },
+    {
+      "name": "enrich_unavailable_with_blocks",
+      "validator": "enrich",
+      "value": {
+        "status": "unavailable",
+        "blocks": [
+          {
+            "source_ref": "workspace:task:task-a",
+            "text": "Saved task"
+          }
+        ],
+        "error": {
+          "code": "unavailable",
+          "message": "Unavailable"
+        }
+      }
+    },
+    {
+      "name": "enrich_extra_block",
+      "validator": "enrich",
+      "value": {
+        "status": "available",
+        "blocks": [
+          {
+            "source_ref": "workspace:task:task-a",
+            "text": "Saved task",
+            "task_id": "task-a"
+          }
+        ],
+        "error": null
+      }
+    },
+    {
+      "name": "tools_hidden_spec",
+      "validator": "tools",
+      "value": {
+        "tools": [
+          {
+            "name": "work_report_start",
+            "description": "Read MR",
+            "input_schema": {
+              "type": "object"
+            }
+          }
+        ],
+        "providers": [
+          {
+            "provider_instance_id": "tools_report",
+            "tool_names": [
+              "work_report_start",
+              "work_report_propose"
+            ],
+            "status": "unavailable",
+            "reason": {
+              "code": "area_unavailable",
+              "area_id": "works"
+            }
+          },
+          {
+            "provider_instance_id": "gitlab",
+            "tool_names": [
+              "gitlab_mr_analyze"
+            ],
+            "status": "available",
+            "reason": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "tools_missing_spec",
+      "validator": "tools",
+      "value": {
+        "tools": [],
+        "providers": [
+          {
+            "provider_instance_id": "tools_report",
+            "tool_names": [
+              "work_report_start",
+              "work_report_propose"
+            ],
+            "status": "unavailable",
+            "reason": {
+              "code": "area_unavailable",
+              "area_id": "works"
+            }
+          },
+          {
+            "provider_instance_id": "gitlab",
+            "tool_names": [
+              "gitlab_mr_analyze"
+            ],
+            "status": "available",
+            "reason": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "tools_duplicate_name_owner",
+      "validator": "tools",
+      "value": {
+        "tools": [
+          {
+            "name": "gitlab_mr_analyze",
+            "description": "Read MR",
+            "input_schema": {
+              "type": "object"
+            }
+          }
+        ],
+        "providers": [
+          {
+            "provider_instance_id": "tools_report",
+            "tool_names": [
+              "work_report_start",
+              "work_report_propose",
+              "gitlab_mr_analyze"
+            ],
+            "status": "unavailable",
+            "reason": {
+              "code": "area_unavailable",
+              "area_id": "works"
+            }
+          },
+          {
+            "provider_instance_id": "gitlab",
+            "tool_names": [
+              "gitlab_mr_analyze"
+            ],
+            "status": "available",
+            "reason": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "tools_unknown_area_reason",
+      "validator": "tools",
+      "value": {
+        "tools": [
+          {
+            "name": "gitlab_mr_analyze",
+            "description": "Read MR",
+            "input_schema": {
+              "type": "object"
+            }
+          }
+        ],
+        "providers": [
+          {
+            "provider_instance_id": "tools_report",
+            "tool_names": [
+              "work_report_start",
+              "work_report_propose"
+            ],
+            "status": "unavailable",
+            "reason": {
+              "code": "failed",
+              "area_id": "works"
+            }
+          },
+          {
+            "provider_instance_id": "gitlab",
+            "tool_names": [
+              "gitlab_mr_analyze"
+            ],
+            "status": "available",
+            "reason": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "tools_read_deadline_has_area",
+      "validator": "tools",
+      "value": {
+        "tools": [
+          {
+            "name": "gitlab_mr_analyze",
+            "description": "Read MR",
+            "input_schema": {
+              "type": "object"
+            }
+          }
+        ],
+        "providers": [
+          {
+            "provider_instance_id": "tools_report",
+            "tool_names": [
+              "work_report_start",
+              "work_report_propose"
+            ],
+            "status": "unavailable",
+            "reason": {
+              "code": "read_deadline",
+              "area_id": "works"
+            }
+          },
+          {
+            "provider_instance_id": "gitlab",
+            "tool_names": [
+              "gitlab_mr_analyze"
+            ],
+            "status": "available",
+            "reason": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "tools_area_reason_without_area",
+      "validator": "tools",
+      "value": {
+        "tools": [
+          {
+            "name": "gitlab_mr_analyze",
+            "description": "Read MR",
+            "input_schema": {
+              "type": "object"
+            }
+          }
+        ],
+        "providers": [
+          {
+            "provider_instance_id": "tools_report",
+            "tool_names": [
+              "work_report_start",
+              "work_report_propose"
+            ],
+            "status": "unavailable",
+            "reason": {
+              "code": "area_unavailable",
+              "area_id": null
+            }
+          },
+          {
+            "provider_instance_id": "gitlab",
+            "tool_names": [
+              "gitlab_mr_analyze"
+            ],
+            "status": "available",
+            "reason": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "tools_available_error",
+      "validator": "tools",
+      "value": {
+        "tools": [
+          {
+            "name": "gitlab_mr_analyze",
+            "description": "Read MR",
+            "input_schema": {
+              "type": "object"
+            }
+          }
+        ],
+        "providers": [
+          {
+            "provider_instance_id": "tools_report",
+            "tool_names": [
+              "work_report_start",
+              "work_report_propose"
+            ],
+            "status": "unavailable",
+            "reason": {
+              "code": "area_unavailable",
+              "area_id": "works"
+            }
+          },
+          {
+            "provider_instance_id": "gitlab",
+            "tool_names": [
+              "gitlab_mr_analyze"
+            ],
+            "status": "available",
+            "reason": {
+              "code": "read_deadline",
+              "area_id": null
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

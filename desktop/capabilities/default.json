@@ -1,0 +1,27 @@
+{
+  "identifier": "default",
+  "windows": [
+    "main",
+    "panel",
+    "cabinet",
+    "shell",
+    "popover",
+    "widget",
+    "settings"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        {
+          "url": "https://*"
+        },
+        {
+          "url": "http://*"
+        }
+      ]
+    }
+  ]
+}

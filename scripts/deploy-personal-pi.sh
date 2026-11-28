@@ -1,0 +1,1 @@
+../product/ops/deploy-personal-pi.sh

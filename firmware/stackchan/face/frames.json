@@ -1,0 +1,2521 @@
+{
+  "background": "#E8F1FA",
+  "width": 344,
+  "height": 264,
+  "pad": 12,
+  "poses": {
+    "hunger1": {
+      "base": "hunger1.png",
+      "motion": {
+        "period": 3400,
+        "steps": [
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            0,
+            -2
+          ],
+          [
+            0,
+            -2
+          ],
+          [
+            0,
+            -2
+          ],
+          [
+            0,
+            -2
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -2
+          ],
+          [
+            0,
+            -2
+          ],
+          [
+            0,
+            -2
+          ],
+          [
+            0,
+            -2
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ]
+        ]
+      },
+      "blink": {
+        "file": "hunger1-blink.png",
+        "x": 112,
+        "y": 143
+      },
+      "front": {
+        "file": "hunger1-front.png",
+        "x": 112,
+        "y": 143
+      },
+      "loops": [
+        {
+          "x": 241,
+          "y": 0,
+          "period": 1200,
+          "frames": [
+            "hunger1-loop0-0.png",
+            "hunger1-loop0-1.png",
+            "hunger1-loop0-2.png",
+            "hunger1-loop0-3.png",
+            "hunger1-loop0-4.png",
+            "hunger1-loop0-5.png",
+            "hunger1-loop0-6.png",
+            "hunger1-loop0-7.png",
+            "hunger1-loop0-8.png",
+            "hunger1-loop0-9.png",
+            "hunger1-loop0-10.png",
+            "hunger1-loop0-11.png"
+          ]
+        }
+      ]
+    },
+    "hunger2": {
+      "base": "hunger2.png",
+      "motion": {
+        "period": 2400,
+        "steps": [
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            0,
+            -2
+          ],
+          [
+            0,
+            -2
+          ],
+          [
+            0,
+            -2
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -2
+          ],
+          [
+            0,
+            -2
+          ],
+          [
+            0,
+            -2
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ]
+        ]
+      },
+      "blink": {
+        "file": "hunger2-blink.png",
+        "x": 119,
+        "y": 147
+      }
+    },
+    "hunger3": {
+      "base": "hunger3.png",
+      "motion": {
+        "period": 560,
+        "steps": [
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            0,
+            -5
+          ],
+          [
+            0,
+            -8
+          ],
+          [
+            0,
+            -8
+          ],
+          [
+            0,
+            -5
+          ],
+          [
+            0,
+            -1
+          ]
+        ]
+      },
+      "blink": {
+        "file": "hunger3-blink.png",
+        "x": 117,
+        "y": 157
+      },
+      "loops": [
+        {
+          "x": 181,
+          "y": 240,
+          "period": 560,
+          "frames": [
+            "hunger3-loop0-0.png",
+            "hunger3-loop0-1.png",
+            "hunger3-loop0-2.png",
+            "hunger3-loop0-3.png",
+            "hunger3-loop0-4.png",
+            "hunger3-loop0-5.png"
+          ]
+        }
+      ]
+    },
+    "think": {
+      "base": "think.png",
+      "motion": {
+        "period": 3000,
+        "steps": [
+          [
+            4,
+            0
+          ],
+          [
+            4,
+            0
+          ],
+          [
+            4,
+            0
+          ],
+          [
+            5,
+            0
+          ],
+          [
+            5,
+            0
+          ],
+          [
+            5,
+            0
+          ],
+          [
+            5,
+            0
+          ],
+          [
+            6,
+            0
+          ],
+          [
+            6,
+            0
+          ],
+          [
+            6,
+            0
+          ],
+          [
+            7,
+            0
+          ],
+          [
+            7,
+            0
+          ],
+          [
+            7,
+            0
+          ],
+          [
+            8,
+            0
+          ],
+          [
+            8,
+            0
+          ],
+          [
+            8,
+            0
+          ],
+          [
+            8,
+            0
+          ],
+          [
+            9,
+            0
+          ],
+          [
+            9,
+            0
+          ],
+          [
+            9,
+            0
+          ],
+          [
+            9,
+            0
+          ],
+          [
+            9,
+            0
+          ],
+          [
+            8,
+            0
+          ],
+          [
+            8,
+            0
+          ],
+          [
+            8,
+            0
+          ],
+          [
+            8,
+            0
+          ],
+          [
+            7,
+            0
+          ],
+          [
+            7,
+            0
+          ],
+          [
+            7,
+            0
+          ],
+          [
+            6,
+            0
+          ],
+          [
+            6,
+            0
+          ],
+          [
+            6,
+            0
+          ],
+          [
+            5,
+            0
+          ],
+          [
+            5,
+            0
+          ],
+          [
+            5,
+            0
+          ],
+          [
+            5,
+            0
+          ],
+          [
+            4,
+            0
+          ],
+          [
+            4,
+            0
+          ]
+        ]
+      },
+      "blink": {
+        "file": "think-blink.png",
+        "x": 119,
+        "y": 147
+      },
+      "front": {
+        "file": "think-front.png",
+        "x": 119,
+        "y": 147
+      }
+    },
+    "cooking": {
+      "base": "cooking.png",
+      "motion": {
+        "period": 550,
+        "steps": [
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            0,
+            -5
+          ],
+          [
+            0,
+            -8
+          ],
+          [
+            0,
+            -8
+          ],
+          [
+            0,
+            -5
+          ],
+          [
+            0,
+            -1
+          ]
+        ]
+      },
+      "blink": {
+        "file": "cooking-blink.png",
+        "x": 119,
+        "y": 147
+      },
+      "front": {
+        "file": "cooking-front.png",
+        "x": 119,
+        "y": 147
+      }
+    },
+    "talk": {
+      "base": "talk.png",
+      "motion": {
+        "period": 1200,
+        "steps": [
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            0,
+            -2
+          ],
+          [
+            0,
+            -2
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -2
+          ],
+          [
+            0,
+            -2
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ]
+        ]
+      },
+      "blink": {
+        "file": "talk-blink.png",
+        "x": 119,
+        "y": 147
+      },
+      "mouth": {
+        "file": "talk-mouth.png",
+        "x": 151,
+        "y": 187
+      },
+      "loops": [
+        {
+          "x": 247,
+          "y": 193,
+          "period": 1000,
+          "frames": [
+            "talk-loop0-0.png",
+            "talk-loop0-1.png",
+            "talk-loop0-2.png",
+            "talk-loop0-3.png",
+            "talk-loop0-4.png",
+            "talk-loop0-5.png",
+            "talk-loop0-6.png",
+            "talk-loop0-7.png",
+            "talk-loop0-8.png",
+            "talk-loop0-9.png"
+          ]
+        }
+      ]
+    },
+    "served": {
+      "base": "served.png",
+      "motion": {
+        "period": 1400,
+        "steps": [
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            0,
+            -2
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -4
+          ],
+          [
+            0,
+            -5
+          ],
+          [
+            0,
+            -6
+          ],
+          [
+            0,
+            -6
+          ],
+          [
+            0,
+            -7
+          ],
+          [
+            0,
+            -6
+          ],
+          [
+            0,
+            -6
+          ],
+          [
+            0,
+            -5
+          ],
+          [
+            0,
+            -4
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -2
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            0,
+            0
+          ]
+        ]
+      },
+      "blink": {
+        "file": "served-blink.png",
+        "x": 119,
+        "y": 147
+      },
+      "loops": [
+        {
+          "x": 260,
+          "y": 212,
+          "period": 1600,
+          "frames": [
+            "served-loop0-0.png",
+            "served-loop0-1.png",
+            "served-loop0-2.png",
+            "served-loop0-3.png",
+            "served-loop0-4.png",
+            "served-loop0-5.png",
+            "served-loop0-6.png",
+            "served-loop0-7.png",
+            "served-loop0-8.png",
+            "served-loop0-9.png",
+            "served-loop0-10.png",
+            "served-loop0-11.png",
+            "served-loop0-12.png",
+            "served-loop0-13.png",
+            "served-loop0-14.png",
+            "served-loop0-15.png"
+          ]
+        },
+        {
+          "x": 40,
+          "y": 216,
+          "period": 1600,
+          "frames": [
+            "served-loop1-0.png",
+            "served-loop1-1.png",
+            "served-loop1-2.png",
+            "served-loop1-3.png",
+            "served-loop1-4.png",
+            "served-loop1-5.png",
+            "served-loop1-6.png",
+            "served-loop1-7.png",
+            "served-loop1-8.png",
+            "served-loop1-9.png",
+            "served-loop1-10.png",
+            "served-loop1-11.png",
+            "served-loop1-12.png",
+            "served-loop1-13.png",
+            "served-loop1-14.png",
+            "served-loop1-15.png"
+          ]
+        },
+        {
+          "x": 41,
+          "y": 146,
+          "period": 1600,
+          "frames": [
+            "served-loop2-0.png",
+            "served-loop2-1.png",
+            "served-loop2-2.png",
+            "served-loop2-3.png",
+            "served-loop2-4.png",
+            "served-loop2-5.png",
+            "served-loop2-6.png",
+            "served-loop2-7.png",
+            "served-loop2-8.png",
+            "served-loop2-9.png",
+            "served-loop2-10.png",
+            "served-loop2-11.png",
+            "served-loop2-12.png",
+            "served-loop2-13.png",
+            "served-loop2-14.png",
+            "served-loop2-15.png"
+          ]
+        }
+      ]
+    },
+    "frown": {
+      "base": "frown.png",
+      "motion": {
+        "period": 2400,
+        "steps": [
+          [
+            0,
+            0
+          ],
+          [
+            -2,
+            0
+          ],
+          [
+            -1,
+            0
+          ],
+          [
+            3,
+            0
+          ],
+          [
+            -1,
+            0
+          ],
+          [
+            -1,
+            0
+          ],
+          [
+            3,
+            0
+          ],
+          [
+            1,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ]
+        ]
+      },
+      "blink": {
+        "file": "frown-blink.png",
+        "x": 119,
+        "y": 147
+      },
+      "loops": [
+        {
+          "x": 263,
+          "y": 111,
+          "period": 3200,
+          "frames": [
+            "frown-loop0-0.png",
+            "frown-loop0-1.png",
+            "frown-loop0-2.png",
+            "frown-loop0-3.png",
+            "frown-loop0-4.png",
+            "frown-loop0-5.png",
+            "frown-loop0-6.png",
+            "frown-loop0-7.png",
+            "frown-loop0-8.png",
+            "frown-loop0-9.png",
+            "frown-loop0-10.png",
+            "frown-loop0-11.png",
+            "frown-loop0-12.png",
+            "frown-loop0-13.png",
+            "frown-loop0-14.png",
+            "frown-loop0-15.png"
+          ]
+        },
+        {
+          "x": 64,
+          "y": 127,
+          "period": 3200,
+          "frames": [
+            "frown-loop1-0.png",
+            "frown-loop1-1.png",
+            "frown-loop1-2.png",
+            "frown-loop1-3.png",
+            "frown-loop1-4.png",
+            "frown-loop1-5.png",
+            "frown-loop1-6.png",
+            "frown-loop1-7.png",
+            "frown-loop1-8.png",
+            "frown-loop1-9.png",
+            "frown-loop1-10.png",
+            "frown-loop1-11.png",
+            "frown-loop1-12.png",
+            "frown-loop1-13.png",
+            "frown-loop1-14.png",
+            "frown-loop1-15.png"
+          ]
+        }
+      ]
+    },
+    "tired": {
+      "base": "tired.png",
+      "motion": {
+        "period": 3600,
+        "steps": [
+          [
+            0,
+            2
+          ],
+          [
+            0,
+            2
+          ],
+          [
+            0,
+            2
+          ],
+          [
+            0,
+            2
+          ],
+          [
+            0,
+            2
+          ],
+          [
+            0,
+            2
+          ],
+          [
+            0,
+            2
+          ],
+          [
+            0,
+            2
+          ],
+          [
+            0,
+            3
+          ],
+          [
+            0,
+            3
+          ],
+          [
+            0,
+            3
+          ],
+          [
+            0,
+            3
+          ],
+          [
+            0,
+            4
+          ],
+          [
+            0,
+            4
+          ],
+          [
+            0,
+            4
+          ],
+          [
+            0,
+            4
+          ],
+          [
+            0,
+            5
+          ],
+          [
+            0,
+            5
+          ],
+          [
+            0,
+            5
+          ],
+          [
+            0,
+            5
+          ],
+          [
+            0,
+            5
+          ],
+          [
+            0,
+            5
+          ],
+          [
+            0,
+            5
+          ],
+          [
+            0,
+            5
+          ],
+          [
+            0,
+            5
+          ],
+          [
+            0,
+            4
+          ],
+          [
+            0,
+            4
+          ],
+          [
+            0,
+            4
+          ],
+          [
+            0,
+            4
+          ],
+          [
+            0,
+            3
+          ],
+          [
+            0,
+            3
+          ],
+          [
+            0,
+            3
+          ],
+          [
+            0,
+            3
+          ],
+          [
+            0,
+            2
+          ],
+          [
+            0,
+            2
+          ],
+          [
+            0,
+            2
+          ],
+          [
+            0,
+            2
+          ],
+          [
+            0,
+            2
+          ],
+          [
+            0,
+            2
+          ],
+          [
+            0,
+            2
+          ]
+        ]
+      },
+      "blink": {
+        "file": "tired-blink.png",
+        "x": 117,
+        "y": 162
+      },
+      "loops": [
+        {
+          "x": 152,
+          "y": 195,
+          "period": 2200,
+          "frames": [
+            "tired-loop0-0.png",
+            "tired-loop0-1.png",
+            "tired-loop0-2.png",
+            "tired-loop0-3.png",
+            "tired-loop0-4.png",
+            "tired-loop0-5.png",
+            "tired-loop0-6.png",
+            "tired-loop0-7.png",
+            "tired-loop0-8.png",
+            "tired-loop0-9.png",
+            "tired-loop0-10.png",
+            "tired-loop0-11.png",
+            "tired-loop0-12.png",
+            "tired-loop0-13.png",
+            "tired-loop0-14.png",
+            "tired-loop0-15.png"
+          ]
+        },
+        {
+          "x": 263,
+          "y": 127,
+          "period": 3200,
+          "frames": [
+            "tired-loop1-0.png",
+            "tired-loop1-1.png",
+            "tired-loop1-2.png",
+            "tired-loop1-3.png",
+            "tired-loop1-4.png",
+            "tired-loop1-5.png",
+            "tired-loop1-6.png",
+            "tired-loop1-7.png",
+            "tired-loop1-8.png",
+            "tired-loop1-9.png",
+            "tired-loop1-10.png",
+            "tired-loop1-11.png",
+            "tired-loop1-12.png",
+            "tired-loop1-13.png",
+            "tired-loop1-14.png",
+            "tired-loop1-15.png"
+          ]
+        }
+      ]
+    },
+    "sleep": {
+      "base": "sleep.png",
+      "motion": {
+        "period": 3200,
+        "steps": [
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            0,
+            -2
+          ],
+          [
+            0,
+            -2
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -4
+          ],
+          [
+            0,
+            -4
+          ],
+          [
+            0,
+            -4
+          ],
+          [
+            0,
+            -4
+          ],
+          [
+            0,
+            -4
+          ],
+          [
+            0,
+            -4
+          ],
+          [
+            0,
+            -4
+          ],
+          [
+            0,
+            -4
+          ],
+          [
+            0,
+            -4
+          ],
+          [
+            0,
+            -4
+          ],
+          [
+            0,
+            -4
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -2
+          ],
+          [
+            0,
+            -2
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ]
+        ]
+      },
+      "loops": [
+        {
+          "x": 160,
+          "y": 175,
+          "period": 2800,
+          "frames": [
+            "sleep-loop0-0.png",
+            "sleep-loop0-1.png",
+            "sleep-loop0-2.png",
+            "sleep-loop0-3.png",
+            "sleep-loop0-4.png",
+            "sleep-loop0-5.png",
+            "sleep-loop0-6.png",
+            "sleep-loop0-7.png",
+            "sleep-loop0-8.png",
+            "sleep-loop0-9.png",
+            "sleep-loop0-10.png",
+            "sleep-loop0-11.png",
+            "sleep-loop0-12.png",
+            "sleep-loop0-13.png",
+            "sleep-loop0-14.png",
+            "sleep-loop0-15.png"
+          ]
+        },
+        {
+          "x": 240,
+          "y": 0,
+          "period": 2400,
+          "frames": [
+            "sleep-loop1-0.png",
+            "sleep-loop1-1.png",
+            "sleep-loop1-2.png",
+            "sleep-loop1-3.png",
+            "sleep-loop1-4.png",
+            "sleep-loop1-5.png",
+            "sleep-loop1-6.png",
+            "sleep-loop1-7.png",
+            "sleep-loop1-8.png",
+            "sleep-loop1-9.png",
+            "sleep-loop1-10.png",
+            "sleep-loop1-11.png",
+            "sleep-loop1-12.png",
+            "sleep-loop1-13.png",
+            "sleep-loop1-14.png",
+            "sleep-loop1-15.png"
+          ]
+        }
+      ]
+    },
+    "listen": {
+      "base": "listen.png",
+      "motion": {
+        "period": 1300,
+        "steps": [
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            1,
+            0
+          ],
+          [
+            2,
+            0
+          ],
+          [
+            3,
+            0
+          ],
+          [
+            4,
+            0
+          ],
+          [
+            5,
+            0
+          ],
+          [
+            6,
+            0
+          ],
+          [
+            6,
+            0
+          ],
+          [
+            6,
+            0
+          ],
+          [
+            5,
+            0
+          ],
+          [
+            4,
+            0
+          ],
+          [
+            3,
+            0
+          ],
+          [
+            2,
+            0
+          ],
+          [
+            1,
+            0
+          ],
+          [
+            0,
+            0
+          ]
+        ]
+      },
+      "blink": {
+        "file": "listen-blink.png",
+        "x": 114,
+        "y": 143
+      },
+      "front": {
+        "file": "listen-front.png",
+        "x": 114,
+        "y": 143
+      }
+    },
+    "poke": {
+      "base": "poke.png",
+      "motion": {
+        "period": 800,
+        "steps": [
+          [
+            0,
+            12
+          ],
+          [
+            0,
+            5
+          ],
+          [
+            0,
+            -7
+          ],
+          [
+            0,
+            -12
+          ],
+          [
+            0,
+            -5
+          ],
+          [
+            0,
+            1
+          ],
+          [
+            0,
+            3
+          ],
+          [
+            0,
+            2
+          ],
+          [
+            0,
+            1
+          ],
+          [
+            0,
+            0
+          ]
+        ]
+      }
+    },
+    "reach": {
+      "base": "reach.png",
+      "blink": {
+        "file": "reach-blink.png",
+        "x": 119,
+        "y": 147
+      }
+    },
+    "ask": {
+      "base": "ask.png",
+      "blink": {
+        "file": "ask-blink.png",
+        "x": 125,
+        "y": 142
+      }
+    },
+    "pleased": {
+      "base": "pleased.png",
+      "motion": {
+        "period": 1400,
+        "steps": [
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            0,
+            -2
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -4
+          ],
+          [
+            0,
+            -5
+          ],
+          [
+            0,
+            -6
+          ],
+          [
+            0,
+            -6
+          ],
+          [
+            0,
+            -7
+          ],
+          [
+            0,
+            -6
+          ],
+          [
+            0,
+            -6
+          ],
+          [
+            0,
+            -5
+          ],
+          [
+            0,
+            -4
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -2
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            0,
+            0
+          ]
+        ]
+      },
+      "loops": [
+        {
+          "x": 45,
+          "y": 105,
+          "period": 1600,
+          "frames": [
+            "pleased-loop0-0.png",
+            "pleased-loop0-1.png",
+            "pleased-loop0-2.png",
+            "pleased-loop0-3.png",
+            "pleased-loop0-4.png",
+            "pleased-loop0-5.png",
+            "pleased-loop0-6.png",
+            "pleased-loop0-7.png",
+            "pleased-loop0-8.png",
+            "pleased-loop0-9.png",
+            "pleased-loop0-10.png",
+            "pleased-loop0-11.png",
+            "pleased-loop0-12.png",
+            "pleased-loop0-13.png",
+            "pleased-loop0-14.png",
+            "pleased-loop0-15.png"
+          ]
+        },
+        {
+          "x": 260,
+          "y": 87,
+          "period": 1600,
+          "frames": [
+            "pleased-loop1-0.png",
+            "pleased-loop1-1.png",
+            "pleased-loop1-2.png",
+            "pleased-loop1-3.png",
+            "pleased-loop1-4.png",
+            "pleased-loop1-5.png",
+            "pleased-loop1-6.png",
+            "pleased-loop1-7.png",
+            "pleased-loop1-8.png",
+            "pleased-loop1-9.png",
+            "pleased-loop1-10.png",
+            "pleased-loop1-11.png",
+            "pleased-loop1-12.png",
+            "pleased-loop1-13.png",
+            "pleased-loop1-14.png",
+            "pleased-loop1-15.png"
+          ]
+        },
+        {
+          "x": 245,
+          "y": 146,
+          "period": 1600,
+          "frames": [
+            "pleased-loop2-0.png",
+            "pleased-loop2-1.png",
+            "pleased-loop2-2.png",
+            "pleased-loop2-3.png",
+            "pleased-loop2-4.png",
+            "pleased-loop2-5.png",
+            "pleased-loop2-6.png",
+            "pleased-loop2-7.png",
+            "pleased-loop2-8.png",
+            "pleased-loop2-9.png",
+            "pleased-loop2-10.png",
+            "pleased-loop2-11.png",
+            "pleased-loop2-12.png",
+            "pleased-loop2-13.png",
+            "pleased-loop2-14.png",
+            "pleased-loop2-15.png"
+          ]
+        }
+      ]
+    },
+    "huff": {
+      "base": "huff.png",
+      "motion": {
+        "period": 2400,
+        "steps": [
+          [
+            0,
+            0
+          ],
+          [
+            -2,
+            0
+          ],
+          [
+            -1,
+            0
+          ],
+          [
+            3,
+            0
+          ],
+          [
+            -1,
+            0
+          ],
+          [
+            -1,
+            0
+          ],
+          [
+            3,
+            0
+          ],
+          [
+            1,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ]
+        ]
+      },
+      "blink": {
+        "file": "huff-blink.png",
+        "x": 117,
+        "y": 157
+      }
+    },
+    "dizzy": {
+      "base": "dizzy.png",
+      "motion": {
+        "period": 1200,
+        "steps": [
+          [
+            0,
+            0
+          ],
+          [
+            -1,
+            0
+          ],
+          [
+            -1,
+            0
+          ],
+          [
+            3,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ]
+        ]
+      },
+      "loops": [
+        {
+          "x": 80,
+          "y": 42,
+          "period": 1600,
+          "frames": [
+            "dizzy-loop0-0.png",
+            "dizzy-loop0-1.png",
+            "dizzy-loop0-2.png",
+            "dizzy-loop0-3.png",
+            "dizzy-loop0-4.png",
+            "dizzy-loop0-5.png",
+            "dizzy-loop0-6.png",
+            "dizzy-loop0-7.png",
+            "dizzy-loop0-8.png",
+            "dizzy-loop0-9.png",
+            "dizzy-loop0-10.png",
+            "dizzy-loop0-11.png",
+            "dizzy-loop0-12.png",
+            "dizzy-loop0-13.png",
+            "dizzy-loop0-14.png",
+            "dizzy-loop0-15.png"
+          ]
+        },
+        {
+          "x": 156,
+          "y": 21,
+          "period": 1600,
+          "frames": [
+            "dizzy-loop1-0.png",
+            "dizzy-loop1-1.png",
+            "dizzy-loop1-2.png",
+            "dizzy-loop1-3.png",
+            "dizzy-loop1-4.png",
+            "dizzy-loop1-5.png",
+            "dizzy-loop1-6.png",
+            "dizzy-loop1-7.png",
+            "dizzy-loop1-8.png",
+            "dizzy-loop1-9.png",
+            "dizzy-loop1-10.png",
+            "dizzy-loop1-11.png",
+            "dizzy-loop1-12.png",
+            "dizzy-loop1-13.png",
+            "dizzy-loop1-14.png",
+            "dizzy-loop1-15.png"
+          ]
+        },
+        {
+          "x": 227,
+          "y": 42,
+          "period": 1600,
+          "frames": [
+            "dizzy-loop2-0.png",
+            "dizzy-loop2-1.png",
+            "dizzy-loop2-2.png",
+            "dizzy-loop2-3.png",
+            "dizzy-loop2-4.png",
+            "dizzy-loop2-5.png",
+            "dizzy-loop2-6.png",
+            "dizzy-loop2-7.png",
+            "dizzy-loop2-8.png",
+            "dizzy-loop2-9.png",
+            "dizzy-loop2-10.png",
+            "dizzy-loop2-11.png",
+            "dizzy-loop2-12.png",
+            "dizzy-loop2-13.png",
+            "dizzy-loop2-14.png",
+            "dizzy-loop2-15.png"
+          ]
+        }
+      ]
+    },
+    "upturned": {
+      "base": "upturned.png",
+      "motion": {
+        "period": 800,
+        "steps": [
+          [
+            0,
+            12
+          ],
+          [
+            0,
+            5
+          ],
+          [
+            0,
+            -7
+          ],
+          [
+            0,
+            -12
+          ],
+          [
+            0,
+            -5
+          ],
+          [
+            0,
+            1
+          ],
+          [
+            0,
+            3
+          ],
+          [
+            0,
+            2
+          ],
+          [
+            0,
+            1
+          ],
+          [
+            0,
+            0
+          ]
+        ]
+      },
+      "blink": {
+        "file": "upturned-blink.png",
+        "x": 119,
+        "y": 147
+      },
+      "front": {
+        "file": "upturned-front.png",
+        "x": 119,
+        "y": 147
+      },
+      "loops": [
+        {
+          "x": 263,
+          "y": 111,
+          "period": 3200,
+          "frames": [
+            "upturned-loop0-0.png",
+            "upturned-loop0-1.png",
+            "upturned-loop0-2.png",
+            "upturned-loop0-3.png",
+            "upturned-loop0-4.png",
+            "upturned-loop0-5.png",
+            "upturned-loop0-6.png",
+            "upturned-loop0-7.png",
+            "upturned-loop0-8.png",
+            "upturned-loop0-9.png",
+            "upturned-loop0-10.png",
+            "upturned-loop0-11.png",
+            "upturned-loop0-12.png",
+            "upturned-loop0-13.png",
+            "upturned-loop0-14.png",
+            "upturned-loop0-15.png"
+          ]
+        }
+      ]
+    },
+    "fellforward": {
+      "base": "fellforward.png",
+      "blink": {
+        "file": "fellforward-blink.png",
+        "x": 119,
+        "y": 147
+      },
+      "front": {
+        "file": "fellforward-front.png",
+        "x": 119,
+        "y": 147
+      },
+      "loops": [
+        {
+          "x": 263,
+          "y": 117,
+          "period": 3200,
+          "frames": [
+            "fellforward-loop0-0.png",
+            "fellforward-loop0-1.png",
+            "fellforward-loop0-2.png",
+            "fellforward-loop0-3.png",
+            "fellforward-loop0-4.png",
+            "fellforward-loop0-5.png",
+            "fellforward-loop0-6.png",
+            "fellforward-loop0-7.png",
+            "fellforward-loop0-8.png",
+            "fellforward-loop0-9.png",
+            "fellforward-loop0-10.png",
+            "fellforward-loop0-11.png",
+            "fellforward-loop0-12.png",
+            "fellforward-loop0-13.png",
+            "fellforward-loop0-14.png",
+            "fellforward-loop0-15.png"
+          ]
+        }
+      ]
+    },
+    "fellback": {
+      "base": "fellback.png",
+      "blink": {
+        "file": "fellback-blink.png",
+        "x": 119,
+        "y": 147
+      },
+      "front": {
+        "file": "fellback-front.png",
+        "x": 119,
+        "y": 147
+      },
+      "loops": [
+        {
+          "x": 263,
+          "y": 117,
+          "period": 3200,
+          "frames": [
+            "fellback-loop0-0.png",
+            "fellback-loop0-1.png",
+            "fellback-loop0-2.png",
+            "fellback-loop0-3.png",
+            "fellback-loop0-4.png",
+            "fellback-loop0-5.png",
+            "fellback-loop0-6.png",
+            "fellback-loop0-7.png",
+            "fellback-loop0-8.png",
+            "fellback-loop0-9.png",
+            "fellback-loop0-10.png",
+            "fellback-loop0-11.png",
+            "fellback-loop0-12.png",
+            "fellback-loop0-13.png",
+            "fellback-loop0-14.png",
+            "fellback-loop0-15.png"
+          ]
+        }
+      ]
+    },
+    "fellleft": {
+      "base": "fellleft.png",
+      "blink": {
+        "file": "fellleft-blink.png",
+        "x": 105,
+        "y": 140
+      },
+      "front": {
+        "file": "fellleft-front.png",
+        "x": 105,
+        "y": 140
+      },
+      "loops": [
+        {
+          "x": 64,
+          "y": 117,
+          "period": 3200,
+          "frames": [
+            "fellleft-loop0-0.png",
+            "fellleft-loop0-1.png",
+            "fellleft-loop0-2.png",
+            "fellleft-loop0-3.png",
+            "fellleft-loop0-4.png",
+            "fellleft-loop0-5.png",
+            "fellleft-loop0-6.png",
+            "fellleft-loop0-7.png",
+            "fellleft-loop0-8.png",
+            "fellleft-loop0-9.png",
+            "fellleft-loop0-10.png",
+            "fellleft-loop0-11.png",
+            "fellleft-loop0-12.png",
+            "fellleft-loop0-13.png",
+            "fellleft-loop0-14.png",
+            "fellleft-loop0-15.png"
+          ]
+        }
+      ]
+    },
+    "fellright": {
+      "base": "fellright.png",
+      "blink": {
+        "file": "fellright-blink.png",
+        "x": 130,
+        "y": 140
+      },
+      "front": {
+        "file": "fellright-front.png",
+        "x": 130,
+        "y": 140
+      },
+      "loops": [
+        {
+          "x": 263,
+          "y": 117,
+          "period": 3200,
+          "frames": [
+            "fellright-loop0-0.png",
+            "fellright-loop0-1.png",
+            "fellright-loop0-2.png",
+            "fellright-loop0-3.png",
+            "fellright-loop0-4.png",
+            "fellright-loop0-5.png",
+            "fellright-loop0-6.png",
+            "fellright-loop0-7.png",
+            "fellright-loop0-8.png",
+            "fellright-loop0-9.png",
+            "fellright-loop0-10.png",
+            "fellright-loop0-11.png",
+            "fellright-loop0-12.png",
+            "fellright-loop0-13.png",
+            "fellright-loop0-14.png",
+            "fellright-loop0-15.png"
+          ]
+        }
+      ]
+    },
+    "calm": {
+      "base": "calm.png",
+      "motion": {
+        "period": 3200,
+        "steps": [
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            0,
+            -2
+          ],
+          [
+            0,
+            -2
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -4
+          ],
+          [
+            0,
+            -4
+          ],
+          [
+            0,
+            -4
+          ],
+          [
+            0,
+            -4
+          ],
+          [
+            0,
+            -4
+          ],
+          [
+            0,
+            -4
+          ],
+          [
+            0,
+            -4
+          ],
+          [
+            0,
+            -4
+          ],
+          [
+            0,
+            -4
+          ],
+          [
+            0,
+            -4
+          ],
+          [
+            0,
+            -4
+          ],
+          [
+            0,
+            -4
+          ],
+          [
+            0,
+            -4
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -3
+          ],
+          [
+            0,
+            -2
+          ],
+          [
+            0,
+            -2
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ]
+        ]
+      }
+    },
+    "dream": {
+      "base": "dream.png",
+      "loops": [
+        {
+          "x": 286,
+          "y": 32,
+          "period": 1600,
+          "frames": [
+            "dream-loop0-0.png",
+            "dream-loop0-1.png",
+            "dream-loop0-2.png",
+            "dream-loop0-3.png",
+            "dream-loop0-4.png",
+            "dream-loop0-5.png",
+            "dream-loop0-6.png",
+            "dream-loop0-7.png",
+            "dream-loop0-8.png",
+            "dream-loop0-9.png",
+            "dream-loop0-10.png",
+            "dream-loop0-11.png",
+            "dream-loop0-12.png",
+            "dream-loop0-13.png",
+            "dream-loop0-14.png",
+            "dream-loop0-15.png"
+          ]
+        }
+      ]
+    },
+    "note": {
+      "base": "note.png",
+      "blink": {
+        "file": "note-blink.png",
+        "x": 114,
+        "y": 143
+      },
+      "front": {
+        "file": "note-front.png",
+        "x": 114,
+        "y": 143
+      },
+      "loops": [
+        {
+          "x": 281,
+          "y": 133,
+          "period": 1600,
+          "frames": [
+            "note-loop0-0.png",
+            "note-loop0-1.png",
+            "note-loop0-2.png",
+            "note-loop0-3.png",
+            "note-loop0-4.png",
+            "note-loop0-5.png",
+            "note-loop0-6.png",
+            "note-loop0-7.png",
+            "note-loop0-8.png",
+            "note-loop0-9.png",
+            "note-loop0-10.png",
+            "note-loop0-11.png",
+            "note-loop0-12.png",
+            "note-loop0-13.png",
+            "note-loop0-14.png",
+            "note-loop0-15.png"
+          ]
+        }
+      ]
+    }
+  }
+}

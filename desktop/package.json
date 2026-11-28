@@ -1,0 +1,48 @@
+{
+  "name": "serafima-desktop-ui",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "../plugins/assistant/frontend",
+    "../plugins/assistant/frontend-contracts",
+    "../plugins/examples/formatter/frontend"
+  ],
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build && vite build --config vite.shell.config.js",
+    "ui:build-distribution": "vite build --config vite.distribution.config.js",
+    "ui:typecheck": "vue-tsc --noEmit -p front/src/shell/tsconfig.json",
+    "ui:contract": "vitest run --config vitest.ui.contract.config.ts",
+    "ui:browser": "PLAYWRIGHT_BROWSERS_PATH=0 vitest run --config vitest.ui.browser.config.ts",
+    "ui:pack-check": "bash tests/ui-shell/pack-check.sh",
+    "ui:template-check": "bash tests/ui-shell/template-check.sh",
+    "ui:diagnostics-check": "node tests/ui-shell/diagnostics-check.mjs",
+    "test": "PLAYWRIGHT_BROWSERS_PATH=0 vitest run",
+    "browsers": "PLAYWRIGHT_BROWSERS_PATH=0 playwright install webkit",
+    "ui:native": "PLAYWRIGHT_BROWSERS_PATH=0 vitest run --config vitest.ui.native.config.ts",
+    "ui:native-text": "PLAYWRIGHT_BROWSERS_PATH=0 vitest run --config vitest.ui.native.text.config.ts",
+    "ui:built-entry": "PLAYWRIGHT_BROWSERS_PATH=0 vitest run --config vitest.ui.built-entry.config.ts",
+    "ui:external-consumer-check": "bash tests/ui-shell/external-consumer-check.sh",
+    "tray:build": "vite build --config vite.tray.config.js",
+    "tray:typecheck": "vue-tsc --noEmit -p front/src/tray/tsconfig.json",
+    "tray:test": "vitest run --config vitest.tray.config.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "@vitejs/plugin-vue": "6.0.10",
+    "@vitest/browser-playwright": "5.0.5",
+    "@vue/test-utils": "2.5.1",
+    "happy-dom": "^21.0.4",
+    "playwright": "1.64.1",
+    "typescript": "5.9.3",
+    "vite": "8.3.5",
+    "vitest": "5.0.5",
+    "vitest-browser-vue": "3.1.0",
+    "vue-tsc": "3.1.1"
+  },
+  "dependencies": {
+    "dompurify": "3.4.17",
+    "marked": "18.2.0",
+    "vue": "3.5.44"
+  }
+}

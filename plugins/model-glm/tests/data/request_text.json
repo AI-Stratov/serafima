@@ -1,0 +1,22 @@
+{
+  "messages": [
+    { "role": "system", "content": "Ты Сима." },
+    { "role": "user", "content": "Прочитай строки 5-40 из рабочей заметки." }
+  ],
+  "tools": [
+    {
+      "name": "read_work_excerpt",
+      "description": "Читает фрагмент рабочей заметки",
+      "input_schema": {
+        "type": "object",
+        "required": ["start_line", "end_line"],
+        "additionalProperties": false,
+        "properties": {
+          "start_line": { "type": "integer", "minimum": 1 },
+          "end_line": { "type": "integer", "minimum": 1 }
+        }
+      }
+    }
+  ],
+  "max_output_tokens": 512
+}

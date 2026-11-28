@@ -1,0 +1,44 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.coverage
+htmlcov/
+poetry.lock
+
+# Node / Desktop / Rust
+node_modules/
+desktop/node_modules/
+desktop/target/
+desktop/dist/
+*.dmg
+*.app/
+*.tsbuildinfo
+
+# Firmware
+firmware/stackchan/.pio/
+
+# Secrets, local state, databases
+.env
+.env.*
+*.key
+*.pem
+*.crt
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+
+# OS / Editors
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo

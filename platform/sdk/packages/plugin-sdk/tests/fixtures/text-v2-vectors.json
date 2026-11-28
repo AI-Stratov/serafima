@@ -1,0 +1,162 @@
+{
+  "schema": "serafima.text-v2-vectors/2",
+  "cases": [
+    {
+      "id": "opaque-future-kind",
+      "valid": true,
+      "trigger": {
+        "kind": "programmatic",
+        "event_id": "opaque:event1",
+        "source_ref": "opaque:source",
+        "event_kind": "future.kind.v7",
+        "payload": {
+          "goal": "Данные 🐈",
+          "nested": [
+            true,
+            null,
+            1.5,
+            {
+              "value": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "user-input-unchanged",
+      "valid": true,
+      "trigger": {
+        "kind": "user_input",
+        "input_id": "input1",
+        "text": "Привет"
+      }
+    },
+    {
+      "id": "no-business-fields",
+      "valid": false,
+      "trigger": {
+        "kind": "programmatic",
+        "event_id": "opaque:event1",
+        "source_ref": "opaque:source",
+        "event_kind": "future.kind.v7",
+        "payload": {
+          "goal": "Данные 🐈",
+          "nested": [
+            true,
+            null,
+            1.5,
+            {
+              "value": 1
+            }
+          ]
+        },
+        "accepted_result_ref": {}
+      }
+    },
+    {
+      "id": "payload-object-required",
+      "valid": false,
+      "trigger": {
+        "kind": "programmatic",
+        "event_id": "opaque:event1",
+        "source_ref": "opaque:source",
+        "event_kind": "future.kind.v7",
+        "payload": []
+      }
+    },
+    {
+      "id": "safe-integer-bound",
+      "valid": false,
+      "trigger": {
+        "kind": "programmatic",
+        "event_id": "opaque:event1",
+        "source_ref": "opaque:source",
+        "event_kind": "future.kind.v7",
+        "payload": {
+          "n": 9007199254740992
+        }
+      }
+    },
+    {
+      "id": "empty-source",
+      "valid": false,
+      "trigger": {
+        "kind": "programmatic",
+        "event_id": "opaque:event1",
+        "source_ref": " ",
+        "event_kind": "future.kind.v7",
+        "payload": {
+          "goal": "Данные 🐈",
+          "nested": [
+            true,
+            null,
+            1.5,
+            {
+              "value": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "old-business-envelope",
+      "valid": false,
+      "trigger": {
+        "kind": "work_result",
+        "event_id": "work:w1:r1",
+        "accepted_result_ref": "{}",
+        "goal": "Отчёт"
+      }
+    },
+    {
+      "id": "missing-event-kind",
+      "valid": false,
+      "trigger": {
+        "kind": "programmatic",
+        "event_id": "opaque:event1",
+        "source_ref": "opaque:source",
+        "payload": {
+          "goal": "Данные 🐈",
+          "nested": [
+            true,
+            null,
+            1.5,
+            {
+              "value": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "integer-float-safe-bound",
+      "valid": false,
+      "trigger": {
+        "kind": "programmatic",
+        "event_id": "opaque:event1",
+        "source_ref": "opaque:source",
+        "event_kind": "future.kind.v7",
+        "payload": {
+          "n": 9007199254740992.0
+        }
+      }
+    },
+    {
+      "id": "unicode-keys-escaped-strings-and-whole-float",
+      "valid": true,
+      "trigger": {
+        "kind": "programmatic",
+        "event_id": "opaque:event1",
+        "source_ref": "opaque:source",
+        "event_kind": "future.kind.v7",
+        "payload": {
+          "x": "\\n\n",
+          "🐈": {
+            "key": "я",
+            "number": 1.0
+          }
+        }
+      }
+    }
+  ]
+}

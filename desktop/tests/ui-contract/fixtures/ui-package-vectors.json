@@ -1,0 +1,471 @@
+{
+  "fixture_version": 1,
+  "note": "Fixed before implementation. Only stdlib JSON/TOML/hashlib, no SDK/SUT imports. Shared validators use exact family shapes; producer hashes are opaque to TS/Rust consumers. This is a starter corpus, not the whole UB matrix.",
+  "valid": [
+    {
+      "id": "owner-client",
+      "family": "OwnerRef",
+      "value": {
+        "source": "client",
+        "instance_id": "layout"
+      }
+    },
+    {
+      "id": "owner-backend",
+      "family": "OwnerRef",
+      "value": {
+        "source": "backend",
+        "server_id": "fixture-server",
+        "instance_id": "formatter_a"
+      }
+    },
+    {
+      "id": "slot-ref",
+      "family": "UiRef",
+      "value": {
+        "owner": {
+          "source": "backend",
+          "server_id": "fixture-server",
+          "instance_id": "formatter_a"
+        },
+        "kind": "slot",
+        "local_id": "main"
+      }
+    },
+    {
+      "id": "empty-context",
+      "family": "ui.empty.v1",
+      "value": {}
+    },
+    {
+      "id": "conversation-context",
+      "family": "conversation.scope.v1",
+      "value": {
+        "conversation_ref": {
+          "server_id": "fixture-server",
+          "provider_instance_id": "assistant",
+          "conversation_id": "a"
+        },
+        "active_turn_id": null
+      }
+    },
+    {
+      "id": "literal-binding",
+      "family": "Binding",
+      "value": {
+        "source": "literal",
+        "value": {
+          "text": "Привет\nΩ"
+        }
+      }
+    },
+    {
+      "id": "row-binding",
+      "family": "Binding",
+      "value": {
+        "source": "row",
+        "path": [
+          "case"
+        ]
+      }
+    },
+    {
+      "id": "managed-receipt",
+      "family": "ManagedReceipt",
+      "value": {
+        "request_id": "command-1",
+        "command_id": "set_case",
+        "input": {
+          "case": "upper"
+        },
+        "before_revision": "s1",
+        "resource_revision": "s2",
+        "changed": true,
+        "result": {
+          "case": "upper"
+        }
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "id": "owner-missing-server",
+      "family": "OwnerRef",
+      "value": {
+        "source": "backend",
+        "instance_id": "formatter_a"
+      }
+    },
+    {
+      "id": "owner-extra-config",
+      "family": "OwnerRef",
+      "value": {
+        "source": "backend",
+        "server_id": "fixture-server",
+        "instance_id": "formatter_a",
+        "config": {}
+      }
+    },
+    {
+      "id": "ref-dom-selector",
+      "family": "UiRef",
+      "value": {
+        "owner": {
+          "source": "backend",
+          "server_id": "fixture-server",
+          "instance_id": "formatter_a"
+        },
+        "kind": "slot",
+        "local_id": "main",
+        "selector": "#main"
+      }
+    },
+    {
+      "id": "ref-unknown-kind",
+      "family": "UiRef",
+      "value": {
+        "owner": {
+          "source": "backend",
+          "server_id": "fixture-server",
+          "instance_id": "formatter_a"
+        },
+        "kind": "element",
+        "local_id": "main"
+      }
+    },
+    {
+      "id": "empty-context-extra",
+      "family": "ui.empty.v1",
+      "value": {
+        "active": false
+      }
+    },
+    {
+      "id": "context-extra-owner",
+      "family": "conversation.scope.v1",
+      "value": {
+        "conversation_ref": {
+          "server_id": "fixture-server",
+          "provider_instance_id": "assistant",
+          "conversation_id": "a"
+        },
+        "active_turn_id": null,
+        "owner": {
+          "source": "backend",
+          "server_id": "fixture-server",
+          "instance_id": "formatter_a"
+        }
+      }
+    },
+    {
+      "id": "binding-too-deep",
+      "family": "Binding",
+      "value": {
+        "source": "context",
+        "path": [
+          "a",
+          "a",
+          "a",
+          "a",
+          "a",
+          "a",
+          "a",
+          "a",
+          "a"
+        ]
+      }
+    },
+    {
+      "id": "binding-empty-path",
+      "family": "Binding",
+      "value": {
+        "source": "context",
+        "path": []
+      }
+    },
+    {
+      "id": "receipt-bool-is-number",
+      "family": "ManagedReceipt",
+      "value": {
+        "request_id": "command-1",
+        "command_id": "set_case",
+        "input": {
+          "case": "upper"
+        },
+        "before_revision": "s1",
+        "resource_revision": "s2",
+        "changed": 1,
+        "result": {
+          "case": "upper"
+        }
+      }
+    },
+    {
+      "id": "receipt-extra-field",
+      "family": "ManagedReceipt",
+      "value": {
+        "request_id": "command-1",
+        "command_id": "set_case",
+        "input": {
+          "case": "upper"
+        },
+        "before_revision": "s1",
+        "resource_revision": "s2",
+        "changed": true,
+        "result": {
+          "case": "upper"
+        },
+        "ok": true
+      }
+    }
+  ],
+  "receipt_mismatch_cases": [
+    {
+      "id": "other-request",
+      "field": "request_id",
+      "value": "other"
+    },
+    {
+      "id": "other-command",
+      "field": "command_id",
+      "value": "other"
+    },
+    {
+      "id": "other-input",
+      "field": "input",
+      "value": {
+        "case": "lower"
+      }
+    },
+    {
+      "id": "other-before-revision",
+      "field": "before_revision",
+      "value": "s9"
+    }
+  ],
+  "producer_hashes": [
+    {
+      "id": "formatter-definition",
+      "producer": "command_definition",
+      "value": {
+        "title": "Изменить регистр",
+        "requires_resource_revision": true,
+        "replay": "same_request_id",
+        "input_schema": {
+          "type": "object",
+          "required": [
+            "case"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "case": {
+              "type": "string",
+              "enum": [
+                "preserve",
+                "upper",
+                "lower"
+              ]
+            }
+          }
+        },
+        "handler": {
+          "contract": "example.formatter.settings.set_case.v0"
+        },
+        "request_query": {
+          "id": "request",
+          "service": {
+            "contract": "example.formatter.requests.read.v0"
+          },
+          "input_schema": {
+            "type": "object",
+            "required": [
+              "request_id"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "request_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            }
+          }
+        }
+      },
+      "canonical_text": "{\"handler\":{\"contract\":\"example.formatter.settings.set_case.v0\"},\"input_schema\":{\"additionalProperties\":false,\"properties\":{\"case\":{\"enum\":[\"preserve\",\"upper\",\"lower\"],\"type\":\"string\"}},\"required\":[\"case\"],\"type\":\"object\"},\"replay\":\"same_request_id\",\"request_query\":{\"id\":\"request\",\"input_schema\":{\"additionalProperties\":false,\"properties\":{\"request_id\":{\"maxLength\":128,\"minLength\":1,\"type\":\"string\"}},\"required\":[\"request_id\"],\"type\":\"object\"},\"service\":{\"contract\":\"example.formatter.requests.read.v0\"}},\"requires_resource_revision\":true,\"title\":\"Изменить регистр\"}",
+      "utf8_hex": "7b2268616e646c6572223a7b22636f6e7472616374223a226578616d706c652e666f726d61747465722e73657474696e67732e7365745f636173652e7630227d2c22696e7075745f736368656d61223a7b226164646974696f6e616c50726f70657274696573223a66616c73652c2270726f70657274696573223a7b2263617365223a7b22656e756d223a5b227072657365727665222c227570706572222c226c6f776572225d2c2274797065223a22737472696e67227d7d2c227265717569726564223a5b2263617365225d2c2274797065223a226f626a656374227d2c227265706c6179223a2273616d655f726571756573745f6964222c22726571756573745f7175657279223a7b226964223a2272657175657374222c22696e7075745f736368656d61223a7b226164646974696f6e616c50726f70657274696573223a66616c73652c2270726f70657274696573223a7b22726571756573745f6964223a7b226d61784c656e677468223a3132382c226d696e4c656e677468223a312c2274797065223a22737472696e67227d7d2c227265717569726564223a5b22726571756573745f6964225d2c2274797065223a226f626a656374227d2c2273657276696365223a7b22636f6e7472616374223a226578616d706c652e666f726d61747465722e72657175657374732e726561642e7630227d7d2c2272657175697265735f7265736f757263655f7265766973696f6e223a747275652c227469746c65223a22d098d0b7d0bcd0b5d0bdd0b8d182d18c20d180d0b5d0b3d0b8d181d182d180227d",
+      "byte_count": 583,
+      "sha256": "f44fc2346f170bb10859d5e28f56515ef3ffdd245407e7f189f0b1907d9beac2"
+    },
+    {
+      "id": "float-unicode-definition",
+      "producer": "command_definition",
+      "value": {
+        "title": "Настройка Ω\n2",
+        "requires_resource_revision": true,
+        "replay": "same_request_id",
+        "input_schema": {
+          "type": "object",
+          "required": [
+            "case"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "case": {
+              "type": "string",
+              "enum": [
+                "preserve",
+                "upper",
+                "lower"
+              ]
+            },
+            "limit": {
+              "type": "number",
+              "maximum": 1.0
+            }
+          }
+        },
+        "handler": {
+          "contract": "example.formatter.settings.set_case.v0"
+        },
+        "request_query": {
+          "id": "request",
+          "service": {
+            "contract": "example.formatter.requests.read.v0"
+          },
+          "input_schema": {
+            "type": "object",
+            "required": [
+              "request_id"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "request_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            }
+          }
+        }
+      },
+      "canonical_text": "{\"handler\":{\"contract\":\"example.formatter.settings.set_case.v0\"},\"input_schema\":{\"additionalProperties\":false,\"properties\":{\"case\":{\"enum\":[\"preserve\",\"upper\",\"lower\"],\"type\":\"string\"},\"limit\":{\"maximum\":1.0,\"type\":\"number\"}},\"required\":[\"case\"],\"type\":\"object\"},\"replay\":\"same_request_id\",\"request_query\":{\"id\":\"request\",\"input_schema\":{\"additionalProperties\":false,\"properties\":{\"request_id\":{\"maxLength\":128,\"minLength\":1,\"type\":\"string\"}},\"required\":[\"request_id\"],\"type\":\"object\"},\"service\":{\"contract\":\"example.formatter.requests.read.v0\"}},\"requires_resource_revision\":true,\"title\":\"Настройка Ω\\n2\"}",
+      "utf8_hex": "7b2268616e646c6572223a7b22636f6e7472616374223a226578616d706c652e666f726d61747465722e73657474696e67732e7365745f636173652e7630227d2c22696e7075745f736368656d61223a7b226164646974696f6e616c50726f70657274696573223a66616c73652c2270726f70657274696573223a7b2263617365223a7b22656e756d223a5b227072657365727665222c227570706572222c226c6f776572225d2c2274797065223a22737472696e67227d2c226c696d6974223a7b226d6178696d756d223a312e302c2274797065223a226e756d626572227d7d2c227265717569726564223a5b2263617365225d2c2274797065223a226f626a656374227d2c227265706c6179223a2273616d655f726571756573745f6964222c22726571756573745f7175657279223a7b226964223a2272657175657374222c22696e7075745f736368656d61223a7b226164646974696f6e616c50726f70657274696573223a66616c73652c2270726f70657274696573223a7b22726571756573745f6964223a7b226d61784c656e677468223a3132382c226d696e4c656e677468223a312c2274797065223a22737472696e67227d7d2c227265717569726564223a5b22726571756573745f6964225d2c2274797065223a226f626a656374227d2c2273657276696365223a7b22636f6e7472616374223a226578616d706c652e666f726d61747465722e72657175657374732e726561642e7630227d7d2c2272657175697265735f7265736f757263655f7265766973696f6e223a747275652c227469746c65223a22d09dd0b0d181d182d180d0bed0b9d0bad0b020cea95c6e32227d",
+      "byte_count": 616,
+      "sha256": "66c470da5c44b47d1057646ae4fe4bc8d9225e6ccc0ff05234f5e76596c00791"
+    },
+    {
+      "id": "empty-ui-catalog-core",
+      "producer": "ui_catalog_core",
+      "value": {
+        "ui_api": "1",
+        "host_epoch": "epoch-1",
+        "catalog_revision": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "instance_ids": [],
+        "declarations": [],
+        "k_catalog": {
+          "views": [],
+          "commands": [],
+          "settings": [],
+          "documents": []
+        },
+        "ui_queries": [],
+        "command_definitions": [],
+        "help_targets": [],
+        "diagnostics": []
+      },
+      "canonical_text": "{\"catalog_revision\":\"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\",\"command_definitions\":[],\"declarations\":[],\"diagnostics\":[],\"help_targets\":[],\"host_epoch\":\"epoch-1\",\"instance_ids\":[],\"k_catalog\":{\"commands\":[],\"documents\":[],\"settings\":[],\"views\":[]},\"ui_api\":\"1\",\"ui_queries\":[]}",
+      "utf8_hex": "7b22636174616c6f675f7265766973696f6e223a2266666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666222c22636f6d6d616e645f646566696e6974696f6e73223a5b5d2c226465636c61726174696f6e73223a5b5d2c22646961676e6f7374696373223a5b5d2c2268656c705f74617267657473223a5b5d2c22686f73745f65706f6368223a2265706f63682d31222c22696e7374616e63655f696473223a5b5d2c226b5f636174616c6f67223a7b22636f6d6d616e6473223a5b5d2c22646f63756d656e7473223a5b5d2c2273657474696e6773223a5b5d2c227669657773223a5b5d7d2c2275695f617069223a2231222c2275695f71756572696573223a5b5d7d",
+      "byte_count": 303,
+      "sha256": "d502971f61952d4fc252b231259015561ab74e691327ea18e17de772893a4ed2"
+    }
+  ],
+  "binding_resolution_cases": [
+    {
+      "id": "own-row",
+      "binding": {
+        "source": "row",
+        "path": [
+          "case"
+        ]
+      },
+      "sources": {
+        "row": {
+          "case": "upper"
+        }
+      },
+      "expected": {
+        "ok": true,
+        "value": "upper"
+      }
+    },
+    {
+      "id": "missing-path",
+      "binding": {
+        "source": "context",
+        "path": [
+          "missing"
+        ]
+      },
+      "sources": {
+        "context": {}
+      },
+      "expected": {
+        "ok": false,
+        "code": "bad_binding"
+      }
+    },
+    {
+      "id": "prototype-traversal",
+      "binding": {
+        "source": "context",
+        "path": [
+          "__proto__",
+          "x"
+        ]
+      },
+      "sources": {
+        "context": {}
+      },
+      "expected": {
+        "ok": false,
+        "code": "bad_binding"
+      }
+    },
+    {
+      "id": "constructor-traversal",
+      "binding": {
+        "source": "row",
+        "path": [
+          "constructor",
+          "prototype"
+        ]
+      },
+      "sources": {
+        "row": {}
+      },
+      "expected": {
+        "ok": false,
+        "code": "bad_binding"
+      }
+    },
+    {
+      "id": "constructor-is-own-json-data",
+      "binding": {
+        "source": "row",
+        "path": [
+          "constructor"
+        ]
+      },
+      "sources": {
+        "row": {
+          "constructor": "just-data"
+        }
+      },
+      "expected": {
+        "ok": true,
+        "value": "just-data"
+      }
+    }
+  ]
+}

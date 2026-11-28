@@ -1,0 +1,38 @@
+{
+  "messages": [
+    { "role": "system", "content": "Ты Сима." },
+    { "role": "user", "content": "Прочитай строки 5-40 из рабочей заметки." },
+    {
+      "role": "assistant",
+      "content": null,
+      "tool_calls": [
+        {
+          "id": "call_a",
+          "name": "read_work_excerpt",
+          "arguments": { "start_line": 5, "end_line": 40 }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "tool_call_id": "call_a",
+      "content": "{\"source_ref\":{\"uri\":\"notes://work\",\"revision\":1},\"snapshot_sha256\":\"abc123\",\"start_line\":5,\"end_line\":40,\"text\":\"Заметка о расписании\"}"
+    }
+  ],
+  "tools": [
+    {
+      "name": "read_work_excerpt",
+      "description": "Читает фрагмент рабочей заметки",
+      "input_schema": {
+        "type": "object",
+        "required": ["start_line", "end_line"],
+        "additionalProperties": false,
+        "properties": {
+          "start_line": { "type": "integer", "minimum": 1 },
+          "end_line": { "type": "integer", "minimum": 1 }
+        }
+      }
+    }
+  ],
+  "max_output_tokens": 512
+}

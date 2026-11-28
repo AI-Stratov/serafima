@@ -1,0 +1,262 @@
+manifest_version = 2
+
+[[contributions]]
+local_id = "status"
+kind = "ui.query"
+contract_version = "v1"
+
+[contributions.payload.service]
+contract = "stackchan.status.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+properties = {}
+required = []
+additionalProperties = false
+
+[[contributions]]
+local_id = "connection"
+kind = "ui.query"
+contract_version = "v1"
+
+[contributions.payload.service]
+contract = "voice.connection.status.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+properties = {}
+required = []
+additionalProperties = false
+
+[[contributions]]
+local_id = "stt_check"
+kind = "ui.query"
+contract_version = "v1"
+
+[contributions.payload.service]
+contract = "voice.stt.check.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+properties = {}
+required = []
+additionalProperties = false
+
+[[contributions]]
+local_id = "update_settings"
+kind = "command"
+contract_version = "v0"
+
+[contributions.payload]
+title = "Сохранить настройки голоса и Стакчана"
+requires_resource_revision = true
+replay = "same_request_id"
+
+[contributions.payload.handler]
+contract = "voice.settings.update.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+required = ["stt_url", "ws_enabled"]
+additionalProperties = false
+
+[contributions.payload.input_schema.properties.stt_url]
+type = "string"
+minLength = 0
+maxLength = 2048
+
+[contributions.payload.input_schema.properties.stt_model]
+type = "string"
+minLength = 0
+maxLength = 64
+
+[contributions.payload.input_schema.properties.stt_language]
+type = "string"
+minLength = 0
+maxLength = 16
+
+[contributions.payload.input_schema.properties.tts_url]
+type = "string"
+minLength = 0
+maxLength = 2048
+
+[contributions.payload.input_schema.properties.tts_model]
+type = "string"
+minLength = 0
+maxLength = 64
+
+[contributions.payload.input_schema.properties.tts_voice]
+type = "string"
+minLength = 0
+maxLength = 64
+
+[contributions.payload.input_schema.properties.ws_enabled]
+type = "boolean"
+
+[contributions.payload.input_schema.properties.port]
+type = "integer"
+minimum = 0
+maximum = 65535
+
+[contributions.payload.input_schema.properties.persona_name]
+type = "string"
+minLength = 0
+maxLength = 64
+
+[contributions.payload.request_query]
+id = "settings_request"
+
+[contributions.payload.request_query.service]
+contract = "voice.settings.request.v1"
+
+[contributions.payload.request_query.input_schema]
+type = "object"
+required = ["request_id"]
+additionalProperties = false
+
+[contributions.payload.request_query.input_schema.properties.request_id]
+type = "string"
+minLength = 1
+maxLength = 128
+
+[[contributions]]
+local_id = "speak"
+kind = "command"
+contract_version = "v0"
+
+[contributions.payload]
+title = "Озвучить фразу на Стакчане"
+requires_resource_revision = false
+replay = "same_request_id"
+
+[contributions.payload.handler]
+contract = "stackchan.speak.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+required = ["text"]
+additionalProperties = false
+
+[contributions.payload.input_schema.properties.text]
+type = "string"
+minLength = 1
+maxLength = 500
+
+[contributions.payload.request_query]
+id = "speak_request"
+
+[contributions.payload.request_query.service]
+contract = "voice.command.request.v1"
+
+[contributions.payload.request_query.input_schema]
+type = "object"
+required = ["request_id"]
+additionalProperties = false
+
+[contributions.payload.request_query.input_schema.properties.request_id]
+type = "string"
+minLength = 1
+maxLength = 128
+
+[[contributions]]
+local_id = "upload_chunk"
+kind = "command"
+contract_version = "v0"
+
+[contributions.payload]
+title = "Загрузить фрагмент аудио"
+requires_resource_revision = false
+replay = "same_request_id"
+
+[contributions.payload.handler]
+contract = "voice.chunk.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+required = ["upload_id", "index", "total", "data_b64"]
+additionalProperties = false
+
+[contributions.payload.input_schema.properties.upload_id]
+type = "string"
+minLength = 1
+maxLength = 128
+
+[contributions.payload.input_schema.properties.index]
+type = "integer"
+minimum = 0
+maximum = 255
+
+[contributions.payload.input_schema.properties.total]
+type = "integer"
+minimum = 1
+maximum = 256
+
+[contributions.payload.input_schema.properties.data_b64]
+type = "string"
+minLength = 1
+maxLength = 32768
+
+[contributions.payload.request_query]
+id = "upload_chunk_request"
+
+[contributions.payload.request_query.service]
+contract = "voice.command.request.v1"
+
+[contributions.payload.request_query.input_schema]
+type = "object"
+required = ["request_id"]
+additionalProperties = false
+
+[contributions.payload.request_query.input_schema.properties.request_id]
+type = "string"
+minLength = 1
+maxLength = 128
+
+[[contributions]]
+local_id = "transcribe"
+kind = "command"
+contract_version = "v0"
+
+[contributions.payload]
+title = "Распознать голосовое сообщение"
+requires_resource_revision = false
+replay = "same_request_id"
+
+[contributions.payload.handler]
+contract = "voice.transcribe.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+required = []
+additionalProperties = false
+
+[contributions.payload.input_schema.properties.audio_b64]
+type = "string"
+minLength = 16
+maxLength = 5600000
+
+[contributions.payload.input_schema.properties.upload_id]
+type = "string"
+minLength = 1
+maxLength = 128
+
+[contributions.payload.input_schema.properties.language]
+type = "string"
+minLength = 2
+maxLength = 16
+
+[contributions.payload.request_query]
+id = "transcribe_request"
+
+[contributions.payload.request_query.service]
+contract = "voice.command.request.v1"
+
+[contributions.payload.request_query.input_schema]
+type = "object"
+required = ["request_id"]
+additionalProperties = false
+
+[contributions.payload.request_query.input_schema.properties.request_id]
+type = "string"
+minLength = 1
+maxLength = 128

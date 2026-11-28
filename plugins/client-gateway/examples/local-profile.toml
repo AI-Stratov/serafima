@@ -1,0 +1,8 @@
+profile_version = 1
+
+[[plugins]]
+id = "serafima-client-gateway"
+distribution = "serafima-client-gateway"
+factory = "serafima_client_gateway.plugin:create_sc"
+config = {}
+bindings = {}

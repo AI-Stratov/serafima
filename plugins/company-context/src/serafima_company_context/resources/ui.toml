@@ -1,0 +1,130 @@
+manifest_version = 2
+
+[[contributions]]
+local_id = "rules_list"
+kind = "ui.query"
+contract_version = "v1"
+
+[contributions.payload.service]
+contract = "context.rules.list.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+required = []
+additionalProperties = false
+
+[contributions.payload.input_schema.properties.include_disabled]
+type = "boolean"
+
+[contributions.payload.input_schema.properties.project_key]
+type = "string"
+minLength = 1
+maxLength = 128
+
+[[contributions]]
+local_id = "rule_upsert"
+kind = "command"
+contract_version = "v0"
+
+[contributions.payload]
+title = "Сохранить правило контекста"
+requires_resource_revision = false
+replay = "same_request_id"
+
+[contributions.payload.handler]
+contract = "context.rules.upsert.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+required = ["scope_kind", "text"]
+additionalProperties = false
+
+[contributions.payload.input_schema.properties.rule_id]
+type = "string"
+minLength = 1
+maxLength = 128
+
+[contributions.payload.input_schema.properties.scope_kind]
+type = "string"
+enum = ["global", "project", "task"]
+
+[contributions.payload.input_schema.properties.project_key]
+type = "string"
+minLength = 1
+maxLength = 128
+
+[contributions.payload.input_schema.properties.task_kind]
+type = "string"
+minLength = 1
+maxLength = 128
+
+[contributions.payload.input_schema.properties.text]
+type = "string"
+minLength = 1
+maxLength = 1000
+
+[contributions.payload.input_schema.properties.source]
+type = "string"
+minLength = 1
+maxLength = 128
+
+[contributions.payload.input_schema.properties.enabled]
+type = "boolean"
+
+[contributions.payload.request_query]
+id = "rule_upsert_request"
+
+[contributions.payload.request_query.service]
+contract = "context.rules.request.v1"
+
+[contributions.payload.request_query.input_schema]
+type = "object"
+required = ["request_id"]
+additionalProperties = false
+
+[contributions.payload.request_query.input_schema.properties.request_id]
+type = "string"
+minLength = 1
+maxLength = 128
+
+[[contributions]]
+local_id = "rule_toggle"
+kind = "command"
+contract_version = "v0"
+
+[contributions.payload]
+title = "Переключить правило контекста"
+requires_resource_revision = false
+replay = "same_request_id"
+
+[contributions.payload.handler]
+contract = "context.rules.toggle.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+required = ["rule_id", "enabled"]
+additionalProperties = false
+
+[contributions.payload.input_schema.properties.rule_id]
+type = "string"
+minLength = 1
+maxLength = 128
+
+[contributions.payload.input_schema.properties.enabled]
+type = "boolean"
+
+[contributions.payload.request_query]
+id = "rule_toggle_request"
+
+[contributions.payload.request_query.service]
+contract = "context.rules.request.v1"
+
+[contributions.payload.request_query.input_schema]
+type = "object"
+required = ["request_id"]
+additionalProperties = false
+
+[contributions.payload.request_query.input_schema.properties.request_id]
+type = "string"
+minLength = 1
+maxLength = 128

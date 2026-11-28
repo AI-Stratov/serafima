@@ -1,0 +1,45 @@
+:root{color-scheme:light dark}
+[data-theme="light"]{color-scheme:light}
+[data-theme="dark"]{color-scheme:dark}
+summary.s-group-title{display:flex;align-items:center;gap:var(--space-4);list-style:none;cursor:pointer}
+summary.s-group-title::-webkit-details-marker,.s-more>summary::-webkit-details-marker{display:none}
+.s-more>summary{gap:var(--space-4);list-style:none}
+details[open]>summary>.chev{transform:rotate(90deg)}
+.s-card .warn,.s-settings .warn{color:var(--warn)}
+.s-settings small.foreign{color:var(--foreign)}
+.s-card pre,.s-settings pre{margin:var(--space-4) 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 var(--font-mono)}
+::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:var(--line);border-radius:var(--radius-8)}
+.s-card .s-prose{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}
+.s-goal.many{position:relative}
+.s-goal .ticks{position:absolute;left:var(--space-4);top:var(--space-8);bottom:var(--space-8);width:2px;display:flex;flex-direction:column;gap:2px}
+.s-goal .ticks i{flex:1;border-radius:1px;background:color-mix(in srgb,var(--muted) 45%,transparent)}
+.s-goal .ticks i.on{background:var(--accent)}
+.s-goal>.next{margin:0 calc((16px - var(--control-icon)) / 2)}
+.s-composer .s-mode{display:inline-flex;align-items:center;gap:var(--space-4);flex:none;height:var(--control-icon);padding-left:var(--space-8);border-radius:var(--radius-pill);background:color-mix(in srgb,var(--accent) 10%,transparent);color:var(--accent);font-size:12px;font-weight:600}
+.s-composer .s-mode .s-btn.icon{color:inherit;border-radius:var(--radius-pill)}
+.s-ask .goal{display:block;min-width:0;margin:0 var(--space-8) 0 0;padding:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:none;background:none;font:inherit;font-size:12px;line-height:1.45;color:var(--muted);text-align:left;cursor:pointer;border-radius:var(--radius-8)}
+.s-ask .goal[aria-expanded="true"]{white-space:normal}
+.s-ask .goal:focus-visible{outline:none;box-shadow:var(--focus-ring)}
+.s-ask .head .main{flex:1;min-width:0}
+.s-ask .summary{margin:0;padding-top:var(--space-4);font-size:13px;line-height:1.45;color:var(--muted)}
+.s-choices{display:flex;flex-wrap:wrap;gap:var(--space-8);padding-right:var(--space-8)}
+.s-choices .s-btn{max-width:100%;min-width:0}
+.s-choices .label{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.s-choices kbd{font:inherit;font-size:11px;opacity:.7}
+.s-choices .s-btn[aria-disabled="true"]{opacity:.6;cursor:default}
+.s-offer .title{margin:0;padding-top:var(--space-4);font-size:13px;font-weight:600;line-height:1.45;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.s-offer .why{margin:0;font-size:12px;line-height:1.45;color:var(--muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.s-ask .foreign{display:flex;align-items:flex-start;gap:var(--space-4);margin:0;padding-right:var(--space-8);font-size:12px;line-height:1.45;color:var(--muted)}
+.s-ask .foreign .s-ico{width:12px;height:12px;margin-top:2px;color:var(--foreign)}
+.s-queue{list-style:none;margin:0;padding:var(--space-4) var(--space-4) var(--space-4) var(--space-12);display:flex;flex-direction:column;border-bottom:1px solid var(--line)}
+.s-queue li{display:flex;align-items:center;gap:var(--space-4);min-width:0;min-height:var(--control-icon);font-size:12px;color:var(--muted)}
+.s-queue li>.s-ico{width:12px;height:12px}
+.s-queue .what{flex:none}
+.s-queue .text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
+.s-deeds .s-fold{display:inline-flex;align-items:center;gap:2px;padding:0;margin:0;border:none;background:none;font:inherit;color:inherit;cursor:pointer;border-radius:var(--radius-8)}
+.s-deeds .s-fold:hover{color:var(--ink)}
+.s-deeds .s-fold:focus-visible{outline:none;box-shadow:var(--focus-ring)}
+.s-deeds .s-fold .chev{width:10px;height:10px;transition:transform .15s}
+.s-deeds .s-fold[aria-expanded="true"] .chev{transform:rotate(90deg)}
+.s-deeds .unfolded{list-style:none;margin:var(--space-4) 0 0 14px;padding:0;display:flex;flex-direction:column;gap:2px}
+.s-deeds .unfolded .item+.item::before{content:none}

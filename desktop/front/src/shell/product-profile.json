@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "client_instances": [
+    {
+      "instance_id": "layout_a",
+      "module_id": "layout-ui",
+      "config": {},
+      "bindings": {}
+    },
+    {
+      "instance_id": "fixture_a",
+      "module_id": "conversation-fixture-ui",
+      "config": {},
+      "bindings": {
+        "primary": { "endpoint": "primary", "instance_id": "ui_fixtures" }
+      }
+    },
+    {
+      "instance_id": "formatter_a",
+      "module_id": "formatter-ui",
+      "config": {},
+      "bindings": {
+        "primary": { "endpoint": "primary", "instance_id": "formatter_a" }
+      }
+    },
+    {
+      "instance_id": "assistant_a",
+      "module_id": "assistant-ui",
+      "config": {},
+      "bindings": {}
+    }
+  ],
+  "windows": [
+    {
+      "window_id": "main",
+      "root_surface": {
+        "owner": { "source": "client", "instance_id": "layout_a" },
+        "kind": "surface",
+        "local_id": "main"
+      }
+    }
+  ],
+  "roles": [
+    {
+      "role": "sidebar",
+      "providers": [{ "source": "client", "instance_id": "fixture_a" }]
+    },
+    {
+      "role": "entry",
+      "providers": [{ "source": "backend", "endpoint": "primary", "instance_id": "ui_fixtures" }]
+    }
+  ],
+  "selections": []
+}

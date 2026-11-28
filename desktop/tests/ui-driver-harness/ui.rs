@@ -1,0 +1,26 @@
+#[path = "../../src/ui/bindings.rs"]
+pub mod bindings;
+#[path = "../../src/ui/config.rs"]
+pub mod config;
+#[path = "../../src/ui/controller.rs"]
+pub mod controller;
+#[path = "../../src/ui/credentials.rs"]
+pub mod credentials;
+#[path = "../../src/ui/drafts.rs"]
+pub mod drafts;
+#[path = "../../src/ui/draft_policy.rs"]
+pub(crate) mod draft_policy;
+#[path = "../../src/ui/draft_transition.rs"]
+pub(crate) mod draft_transition;
+#[path = "../../src/ui/error.rs"]
+pub mod error;
+#[path = "../../src/ui/journal.rs"]
+pub mod journal;
+#[path = "../../src/ui/preferences.rs"]
+pub(crate) mod preferences;
+#[path = "../../src/ui/transport.rs"]
+pub mod transport;
+#[path = "../../src/ui/text_directory.rs"]
+pub(crate) mod text_directory;
+
+pub use error::UiError;

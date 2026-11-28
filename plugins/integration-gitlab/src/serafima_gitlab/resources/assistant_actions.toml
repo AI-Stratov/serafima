@@ -1,0 +1,142 @@
+manifest_version = 2
+
+[[contributions]]
+local_id = "mr_comment"
+kind = "command"
+contract_version = "v0"
+
+[contributions.payload]
+title = "Добавить комментарий к MR GitLab"
+requires_resource_revision = false
+replay = "same_request_id"
+
+[contributions.payload.handler]
+contract = "gitlab.mr.comment.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+required = ["mr_url"]
+additionalProperties = false
+
+[contributions.payload.input_schema.properties.operation]
+type = "string"
+enum = ["preview", "rewrite", "confirm", "cancel"]
+
+[contributions.payload.input_schema.properties.mr_url]
+type = "string"
+minLength = 1
+maxLength = 2048
+
+[contributions.payload.input_schema.properties.body]
+type = "string"
+minLength = 1
+maxLength = 2000
+
+[contributions.payload.input_schema.properties.preview_token]
+type = "string"
+minLength = 8
+maxLength = 128
+
+[contributions.payload.input_schema.properties.content_hash]
+type = "string"
+minLength = 64
+maxLength = 64
+
+[contributions.payload.input_schema.properties.rewrite_instruction]
+type = "string"
+minLength = 1
+maxLength = 500
+
+[contributions.payload.input_schema.properties.project_key]
+type = "string"
+minLength = 1
+maxLength = 128
+
+[contributions.payload.input_schema.properties.confirmed]
+type = "boolean"
+
+[contributions.payload.request_query]
+id = "mr_action_request"
+
+[contributions.payload.request_query.service]
+contract = "gitlab.mr.action.request.v1"
+
+[contributions.payload.request_query.input_schema]
+type = "object"
+required = ["request_id"]
+additionalProperties = false
+
+[contributions.payload.request_query.input_schema.properties.request_id]
+type = "string"
+minLength = 1
+maxLength = 128
+
+[[contributions]]
+local_id = "mr_react"
+kind = "command"
+contract_version = "v0"
+
+[contributions.payload]
+title = "Поставить реакцию на MR GitLab"
+requires_resource_revision = false
+replay = "same_request_id"
+
+[contributions.payload.handler]
+contract = "gitlab.mr.react.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+required = ["mr_url"]
+additionalProperties = false
+
+[contributions.payload.input_schema.properties.operation]
+type = "string"
+enum = ["preview", "rewrite", "confirm", "cancel"]
+
+[contributions.payload.input_schema.properties.mr_url]
+type = "string"
+minLength = 1
+maxLength = 2048
+
+[contributions.payload.input_schema.properties.emoji]
+type = "string"
+enum = ["thumbsup", "eyes", "white_check_mark"]
+
+[contributions.payload.input_schema.properties.preview_token]
+type = "string"
+minLength = 8
+maxLength = 128
+
+[contributions.payload.input_schema.properties.content_hash]
+type = "string"
+minLength = 64
+maxLength = 64
+
+[contributions.payload.input_schema.properties.rewrite_instruction]
+type = "string"
+minLength = 1
+maxLength = 500
+
+[contributions.payload.input_schema.properties.project_key]
+type = "string"
+minLength = 1
+maxLength = 128
+
+[contributions.payload.input_schema.properties.confirmed]
+type = "boolean"
+
+[contributions.payload.request_query]
+id = "mr_action_request_emoji"
+
+[contributions.payload.request_query.service]
+contract = "gitlab.mr.action.request.v1"
+
+[contributions.payload.request_query.input_schema]
+type = "object"
+required = ["request_id"]
+additionalProperties = false
+
+[contributions.payload.request_query.input_schema.properties.request_id]
+type = "string"
+minLength = 1
+maxLength = 128

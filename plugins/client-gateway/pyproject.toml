@@ -1,0 +1,47 @@
+[project]
+name = "serafima-client-gateway"
+version = "0.1.8"
+description = "Плагин Серафимы serafima.client-gateway: WebSocket-транспорты text.v1/v2/v3 и ui.v1"
+authors = [{ name = "Serafima maintainers", email = "maintainers@example.org" }]
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "serafima-plugin-api>=0.1.1,<0.2",
+    "serafima-plugin-sdk>=0.1.7,<0.2",
+    "fastapi==0.115.12",
+    "uvicorn==0.34.2",
+    "wsproto==1.2.0",
+]
+
+[tool.poetry.dependencies]
+serafima-plugin-api = { path = "../../platform/sdk/packages/plugin-api", develop = true }
+serafima-plugin-sdk = { path = "../../platform/sdk/packages/plugin-sdk", develop = true }
+
+[tool.poetry.group.dev.dependencies]
+pytest = "8.3.5"
+pytest-asyncio = "0.26.0"
+httpx = "0.28.1"
+serafima-integration-gitlab = { path = "../integration-gitlab", develop = true }
+
+[tool.serafima.plugin]
+factory = "serafima_client_gateway.plugin:create_sc"
+package = "serafima_client_gateway"
+manifest = "resources/contributions.toml"
+
+[tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = ["tests"]
+
+[tool.flake8]
+max-line-length = 140
+select = ["C", "E", "F", "W", "B", "B9"]
+ignore = ["E203", "E501", "W503", "C812", "E731", "F811", "B008", "E701", "E704", "E402", "B903"]
+
+[tool.mypy]
+python_version = "3.13"
+explicit_package_bases = true
+ignore_missing_imports = true
+mypy_path = "src"
+
+[build-system]
+requires = ["poetry-core==2.2.1"]
+build-backend = "poetry.core.masonry.api"

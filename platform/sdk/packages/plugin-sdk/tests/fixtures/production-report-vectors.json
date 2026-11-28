@@ -1,0 +1,235 @@
+{
+  "schema": "serafima.pe-vectors/1",
+  "canonicalization": {
+    "encoding": "UTF-8",
+    "ensure_ascii": false,
+    "sort_keys": true,
+    "separators": [
+      ",",
+      ":"
+    ],
+    "trailing_lf": false,
+    "normalization": null,
+    "floats_allowed": false
+  },
+  "recipe_sha256": "0896d195b84a7babf36b6caea41edb331dcf8f5f0ef6398864b3b613a5d0cdc6",
+  "hash_vectors": [
+    {
+      "id": "plan",
+      "preimage": {
+        "recipe": "repo-report.v0",
+        "recipe_sha256": "0896d195b84a7babf36b6caea41edb331dcf8f5f0ef6398864b3b613a5d0cdc6",
+        "goal": "Почему статус «пауза»?",
+        "context_text": "Проверь README.\nБез изменений.",
+        "repository_id": "repo_a",
+        "commit_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "max_attempts": 2,
+        "criteria": [
+          "citations_exact",
+          "answers_goal",
+          "limitations_stated"
+        ]
+      },
+      "canonical": "{\"commit_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"context_text\":\"Проверь README.\\nБез изменений.\",\"criteria\":[\"citations_exact\",\"answers_goal\",\"limitations_stated\"],\"goal\":\"Почему статус «пауза»?\",\"max_attempts\":2,\"recipe\":\"repo-report.v0\",\"recipe_sha256\":\"0896d195b84a7babf36b6caea41edb331dcf8f5f0ef6398864b3b613a5d0cdc6\",\"repository_id\":\"repo_a\"}",
+      "sha256": "29a9e86821b6807a3ad41c7832ad02b34add4b6209253d9a0d69805d8db22a25"
+    },
+    {
+      "id": "spec",
+      "preimage": {
+        "attempt_id": "attempt_1",
+        "plan_sha256": "29a9e86821b6807a3ad41c7832ad02b34add4b6209253d9a0d69805d8db22a25",
+        "source": {
+          "repository_id": "repo_a",
+          "commit_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "goal": "Почему статус «пауза»?",
+        "context_text": "Проверь README.\nБез изменений.",
+        "previous_report": null,
+        "feedback": null,
+        "recipe": "repo-report.v0",
+        "budget_seconds": 900
+      },
+      "canonical": "{\"attempt_id\":\"attempt_1\",\"budget_seconds\":900,\"context_text\":\"Проверь README.\\nБез изменений.\",\"feedback\":null,\"goal\":\"Почему статус «пауза»?\",\"plan_sha256\":\"29a9e86821b6807a3ad41c7832ad02b34add4b6209253d9a0d69805d8db22a25\",\"previous_report\":null,\"recipe\":\"repo-report.v0\",\"source\":{\"commit_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"repository_id\":\"repo_a\"}}",
+      "sha256": "30358a284fee4d3033e03fde5a0d906a5a4c49b57fdc512e0717897b36bd905f"
+    },
+    {
+      "id": "job",
+      "preimage": {
+        "key": {
+          "issuer_instance_id": "bridge_a",
+          "job_id": "attempt_1"
+        },
+        "spec": {
+          "attempt_id": "attempt_1",
+          "plan_sha256": "29a9e86821b6807a3ad41c7832ad02b34add4b6209253d9a0d69805d8db22a25",
+          "source": {
+            "repository_id": "repo_a",
+            "commit_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "goal": "Почему статус «пауза»?",
+          "context_text": "Проверь README.\nБез изменений.",
+          "previous_report": null,
+          "feedback": null,
+          "recipe": "repo-report.v0",
+          "budget_seconds": 900
+        }
+      },
+      "canonical": "{\"key\":{\"issuer_instance_id\":\"bridge_a\",\"job_id\":\"attempt_1\"},\"spec\":{\"attempt_id\":\"attempt_1\",\"budget_seconds\":900,\"context_text\":\"Проверь README.\\nБез изменений.\",\"feedback\":null,\"goal\":\"Почему статус «пауза»?\",\"plan_sha256\":\"29a9e86821b6807a3ad41c7832ad02b34add4b6209253d9a0d69805d8db22a25\",\"previous_report\":null,\"recipe\":\"repo-report.v0\",\"source\":{\"commit_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"repository_id\":\"repo_a\"}}}",
+      "sha256": "7a68ad4e982ea995d32f6e8ca34314d836c8e0171ebb23742f339ccb33daccbc"
+    },
+    {
+      "id": "report",
+      "preimage": {
+        "outcome": "done",
+        "text": "Статус: пауза. [[README.md:1:2]]\nПричина: «ждём».",
+        "source": {
+          "repository_id": "repo_a",
+          "commit_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      "canonical": "{\"outcome\":\"done\",\"source\":{\"commit_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"repository_id\":\"repo_a\"},\"text\":\"Статус: пауза. [[README.md:1:2]]\\nПричина: «ждём».\"}",
+      "sha256": "af36873b55dda0a48d10f30bf243161ecb7baf02654e5e8e8dbe51293f3855ac"
+    },
+    {
+      "id": "candidate",
+      "preimage": {
+        "attempt_id": "attempt_1",
+        "spec_sha256": "30358a284fee4d3033e03fde5a0d906a5a4c49b57fdc512e0717897b36bd905f",
+        "job_ref": {
+          "runner_id": "runner_a",
+          "ledger_id": "ledger_a",
+          "key": {
+            "issuer_instance_id": "bridge_a",
+            "job_id": "attempt_1"
+          },
+          "job_sha256": "7a68ad4e982ea995d32f6e8ca34314d836c8e0171ebb23742f339ccb33daccbc"
+        },
+        "runner_report_sha256": "af36873b55dda0a48d10f30bf243161ecb7baf02654e5e8e8dbe51293f3855ac",
+        "text": "Статус: пауза. [[README.md:1:2]]\nПричина: «ждём».",
+        "source": {
+          "repository_id": "repo_a",
+          "commit_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      "canonical": "{\"attempt_id\":\"attempt_1\",\"job_ref\":{\"job_sha256\":\"7a68ad4e982ea995d32f6e8ca34314d836c8e0171ebb23742f339ccb33daccbc\",\"key\":{\"issuer_instance_id\":\"bridge_a\",\"job_id\":\"attempt_1\"},\"ledger_id\":\"ledger_a\",\"runner_id\":\"runner_a\"},\"runner_report_sha256\":\"af36873b55dda0a48d10f30bf243161ecb7baf02654e5e8e8dbe51293f3855ac\",\"source\":{\"commit_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"repository_id\":\"repo_a\"},\"spec_sha256\":\"30358a284fee4d3033e03fde5a0d906a5a4c49b57fdc512e0717897b36bd905f\",\"text\":\"Статус: пауза. [[README.md:1:2]]\\nПричина: «ждём».\"}",
+      "sha256": "d414a39fa5e18b25f7402b12823d87ebc2036e51c789331da384c4563844df9b"
+    },
+    {
+      "id": "unicode_composed",
+      "preimage": {
+        "text": "é 😀"
+      },
+      "canonical": "{\"text\":\"é 😀\"}",
+      "sha256": "b6325f7087a31c17dfe4e1c69a463c8e5de8341b9fdbca6192391a1170ca1c88"
+    },
+    {
+      "id": "unicode_decomposed",
+      "preimage": {
+        "text": "é 😀"
+      },
+      "canonical": "{\"text\":\"é 😀\"}",
+      "sha256": "c2fbc2f6140905481a69f4b527469e2b5b00bcbc02868411f85bb426302a27b1"
+    }
+  ],
+  "accepted_text": {
+    "text": "Статус: пауза. [[README.md:1:2]]\nПричина: «ждём».",
+    "utf8_hex": "d0a1d182d0b0d182d183d1813a20d0bfd0b0d183d0b7d0b02e205b5b524541444d452e6d643a313a325d5d0ad09fd180d0b8d187d0b8d0bdd0b03a20c2abd0b6d0b4d191d0bcc2bb2e",
+    "sha256": "9e8a9304cede2091316544c0e6472fdde6db9e77a131e8b6cddd57a66578ee2a",
+    "accepted_result_ref": {
+      "work_ref": {
+        "provider_instance_id": "work_a",
+        "work_id": "work_1"
+      },
+      "result_id": "result_1",
+      "sha256": "9e8a9304cede2091316544c0e6472fdde6db9e77a131e8b6cddd57a66578ee2a"
+    }
+  },
+  "frame_boundaries": {
+    "base_json": "{\"wire_version\":1,\"request_id\":\"rpc_1\",\"op\":\"hello\",\"input\":{}}",
+    "padding": "ASCII space after closing object, before LF",
+    "payload_bytes_excludes_delimiter": true,
+    "cases": [
+      {
+        "payload_bytes": 1048575,
+        "delimiter_hex": "0a",
+        "framing_accept": true
+      },
+      {
+        "payload_bytes": 1048576,
+        "delimiter_hex": "0a",
+        "framing_accept": true
+      },
+      {
+        "payload_bytes": 1048577,
+        "delimiter_hex": "0a",
+        "framing_accept": false
+      },
+      {
+        "use_base_without_padding": true,
+        "delimiter_hex": "0d0a",
+        "framing_accept": false
+      },
+      {
+        "use_base_without_padding": true,
+        "delimiter_hex": "",
+        "framing_accept": false
+      }
+    ]
+  },
+  "citation_vectors": [
+    {
+      "id": "lf",
+      "blob_utf8_hex": "d0a1d182d0b0d182d183d1813a20d0bfd0b0d183d0b7d0b02e0ad09fd180d0b8d187d0b8d0bdd0b03a20d0b6d0b4d191d0bc2e0a",
+      "start": 1,
+      "end": 2,
+      "excerpt_utf8_hex": "d0a1d182d0b0d182d183d1813a20d0bfd0b0d183d0b7d0b02e0ad09fd180d0b8d187d0b8d0bdd0b03a20d0b6d0b4d191d0bc2e0a",
+      "blob_sha256": "35b23d4b96e6d4bd6347707f51c57c510a90c34fa3f560aa1bb7c71b609b03f9",
+      "excerpt_sha256": "35b23d4b96e6d4bd6347707f51c57c510a90c34fa3f560aa1bb7c71b609b03f9"
+    },
+    {
+      "id": "crlf",
+      "blob_utf8_hex": "d09fd0b5d180d0b2d0b0d18f0d0ad092d182d0bed180d0b0d18f0d0a",
+      "start": 2,
+      "end": 2,
+      "excerpt_utf8_hex": "d092d182d0bed180d0b0d18f0d0a",
+      "blob_sha256": "3f78550817f4c1838a4ffe8f9a5bc42ce0b9c321a5fcf72ef7ca8ad3bc21da55",
+      "excerpt_sha256": "786be4bfc85cd42810093fb2f2f166b57ebc516f15296e3a0c344c132b9ab7ef"
+    },
+    {
+      "id": "no_final_lf",
+      "blob_utf8_hex": "d09fd0b5d180d0b2d0b0d18f0ad092d182d0bed180d0b0d18f",
+      "start": 2,
+      "end": 2,
+      "excerpt_utf8_hex": "d092d182d0bed180d0b0d18f",
+      "blob_sha256": "e1ec6ea34c7ff2ef87785a32a87ef756da75de0f0208672f4a7d61a30a14ca8e",
+      "excerpt_sha256": "8ba170962c1a922ec9e17bb0a57b2f0b1aa86b751077277186928f69578a60cc"
+    }
+  ],
+  "invalid_spec_cases": [
+    {
+      "id": "bool_budget",
+      "field": "budget_seconds",
+      "value": true
+    },
+    {
+      "id": "wrong_budget",
+      "field": "budget_seconds",
+      "value": 899
+    },
+    {
+      "id": "extra_field",
+      "field": "shell",
+      "value": "echo nope"
+    },
+    {
+      "id": "empty_goal",
+      "field": "goal",
+      "value": ""
+    },
+    {
+      "id": "blank_goal",
+      "field": "goal",
+      "value": "  "
+    }
+  ]
+}

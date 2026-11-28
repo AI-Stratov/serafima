@@ -1,0 +1,287 @@
+manifest_version = 2
+
+[[contributions]]
+local_id = "connection"
+kind = "ui.query"
+contract_version = "v1"
+
+[contributions.payload.service]
+contract = "gitlab.connection.status.v0"
+
+[contributions.payload.input_schema]
+type = "object"
+required = []
+additionalProperties = false
+properties = {}
+
+[[contributions]]
+local_id = "connection_check"
+kind = "ui.query"
+contract_version = "v1"
+
+[contributions.payload.service]
+contract = "gitlab.connection.check.v0"
+
+[contributions.payload.input_schema]
+type = "object"
+required = []
+additionalProperties = false
+properties = {}
+
+[[contributions]]
+local_id = "connection_request"
+kind = "ui.query"
+contract_version = "v1"
+
+[contributions.payload.service]
+contract = "gitlab.connection.requests.read.v0"
+
+[contributions.payload.input_schema]
+type = "object"
+required = ["request_id"]
+additionalProperties = false
+
+[contributions.payload.input_schema.properties.request_id]
+type = "string"
+minLength = 1
+maxLength = 128
+
+[[contributions]]
+local_id = "review_deadline"
+kind = "settings.schema"
+contract_version = "v0"
+
+[contributions.payload]
+key = "review_deadline_seconds"
+title = "Время анализа MR"
+scope = "server"
+default = "300"
+
+[contributions.payload.schema]
+type = "string"
+enum = ["60", "300", "600"]
+
+[contributions.payload.read]
+contract = "gitlab.settings.read.v0"
+
+[contributions.payload.update]
+contract = "gitlab.settings.set_review_deadline.v0"
+
+[contributions.payload.history]
+contract = "gitlab.settings.history.v0"
+
+[contributions.payload.history_query]
+id = "settings_history"
+
+[contributions.payload.history_query.service]
+contract = "gitlab.settings.history.v0"
+
+[contributions.payload.history_query.input_schema]
+type = "object"
+required = ["limit"]
+additionalProperties = false
+
+[contributions.payload.history_query.input_schema.properties.limit]
+type = "integer"
+minimum = 1
+maximum = 100
+
+[contributions.payload.docs_ref]
+kind = "self.docs"
+local_id = "usage"
+section_id = "settings"
+
+[[contributions]]
+local_id = "set_review_deadline"
+kind = "command"
+contract_version = "v0"
+
+[contributions.payload]
+title = "Сохранить время анализа"
+requires_resource_revision = true
+replay = "same_request_id"
+
+[contributions.payload.input_schema]
+type = "object"
+required = ["review_deadline_seconds"]
+additionalProperties = false
+
+[contributions.payload.input_schema.properties.review_deadline_seconds]
+type = "string"
+enum = ["60", "300", "600"]
+
+[contributions.payload.handler]
+contract = "gitlab.settings.set_review_deadline.v0"
+
+[contributions.payload.request_query]
+id = "settings_request"
+
+[contributions.payload.request_query.service]
+contract = "gitlab.settings.requests.read.v0"
+
+[contributions.payload.request_query.input_schema]
+type = "object"
+required = ["request_id"]
+additionalProperties = false
+
+[contributions.payload.request_query.input_schema.properties.request_id]
+type = "string"
+minLength = 1
+maxLength = 128
+
+[[contributions]]
+local_id = "settings"
+kind = "cabinet.view"
+contract_version = "v0"
+
+[contributions.payload]
+title = "GitLab"
+group = "connections"
+order = 100
+renderer = "form.v0"
+revision_field = "resource_revision"
+
+[contributions.payload.query]
+id = "settings"
+
+[contributions.payload.query.service]
+contract = "gitlab.settings.read.v0"
+
+[contributions.payload.query.input_schema]
+type = "object"
+required = []
+additionalProperties = false
+properties = {}
+
+[[contributions.payload.fields]]
+id = "review_deadline_seconds"
+label = "Время новых анализов MR"
+type = "select"
+
+[contributions.payload.fields.setting_ref]
+kind = "settings.schema"
+local_id = "review_deadline"
+
+[[contributions.payload.fields.options]]
+value = "60"
+label = "1 минута"
+
+[[contributions.payload.fields.options]]
+value = "300"
+label = "5 минут"
+
+[[contributions.payload.fields.options]]
+value = "600"
+label = "10 минут"
+
+[[contributions.payload.actions]]
+id = "save"
+title = "Сохранить"
+input_fields = ["review_deadline_seconds"]
+
+[contributions.payload.actions.command_ref]
+kind = "command"
+local_id = "set_review_deadline"
+
+[[contributions]]
+local_id = "usage"
+kind = "self.docs"
+contract_version = "v0"
+
+[contributions.payload]
+doc_id = "usage"
+doc_revision = 4
+locale = "ru"
+title = "GitLab"
+summary = "Подключение, время анализа и проверяемые отчёты по MR"
+tags = ["gitlab", "review"]
+setting_refs = [{kind = "settings.schema", local_id = "review_deadline"}]
+command_refs = [{kind = "command", local_id = "set_review_deadline"}, {kind = "command", local_id = "watch_configure"}, {kind = "command", local_id = "recheck_unknown"}]
+ui_targets = [{view_id = "settings", field_id = "review_deadline_seconds"}]
+
+[[contributions.payload.sections]]
+section_id = "basics"
+title = "Как анализировать MR"
+order = 1
+
+[contributions.payload.sections.resource]
+package = "serafima_gitlab"
+path = "resources/docs/usage/basics.md"
+media_type = "text/markdown"
+
+[[contributions.payload.sections]]
+section_id = "connection"
+title = "Подключение"
+order = 2
+
+[contributions.payload.sections.resource]
+package = "serafima_gitlab"
+path = "resources/docs/usage/connection.md"
+media_type = "text/markdown"
+
+[[contributions.payload.sections]]
+section_id = "settings"
+title = "Время анализа"
+order = 3
+
+[contributions.payload.sections.resource]
+package = "serafima_gitlab"
+path = "resources/docs/usage/settings.md"
+media_type = "text/markdown"
+
+[[contributions.payload.sections]]
+section_id = "watch"
+title = "Входящие MR"
+order = 4
+[contributions.payload.sections.resource]
+package = "serafima_gitlab"
+path = "resources/docs/usage/watch.md"
+media_type = "text/markdown"
+
+[[contributions]]
+local_id = "watch_status"
+kind = "ui.query"
+contract_version = "v1"
+payload = {"service" = {"contract" = "gitlab.watch.status.v0"}, "input_schema" = {"type" = "object", "properties" = {}, "required" = [], "additionalProperties" = false}}
+
+[[contributions]]
+local_id = "inbox"
+kind = "ui.query"
+contract_version = "v1"
+payload = {"service" = {"contract" = "gitlab.inbox.read.v0"}, "input_schema" = {"type" = "object", "properties" = {"cursor" = {}, "limit" = {"type" = "integer", "minimum" = 1, "maximum" = 50}}, "required" = ["cursor", "limit"], "additionalProperties" = false}}
+
+[[contributions]]
+local_id = "inbox_report"
+kind = "ui.query"
+contract_version = "v1"
+payload = {"service" = {"contract" = "gitlab.inbox.report.read.v0"}, "input_schema" = {"type" = "object", "properties" = {"ref" = {"type" = "object", "properties" = {"provider_instance_id" = {"type" = "string", "minLength" = 1, "maxLength" = 64}, "inbox_id" = {"type" = "string", "minLength" = 1, "maxLength" = 64}, "instance_url" = {"type" = "string", "minLength" = 1, "maxLength" = 2048}, "project_id" = {"type" = "integer", "minimum" = 1, "maximum" = 9007199254740991}, "mr_iid" = {"type" = "integer", "minimum" = 1, "maximum" = 9007199254740991}, "revision_sha256" = {"type" = "string", "minLength" = 1, "maxLength" = 64}, "report_id" = {"type" = "string", "minLength" = 1, "maxLength" = 64}, "report_sha256" = {"type" = "string", "minLength" = 1, "maxLength" = 64}}, "required" = ["provider_instance_id", "inbox_id", "instance_url", "project_id", "mr_iid", "revision_sha256", "report_id", "report_sha256"], "additionalProperties" = false}}, "required" = ["ref"], "additionalProperties" = false}}
+
+[[contributions]]
+local_id = "watch_configure"
+kind = "command"
+contract_version = "v0"
+payload = {"title" = "Наблюдать за проектом", "input_schema" = {"type" = "object", "properties" = {"enabled" = {"type" = "boolean"}, "url" = {}}, "required" = ["enabled", "url"], "additionalProperties" = false}, "handler" = {"contract" = "gitlab.watch.configure.v0"}, "request_query" = {"id" = "watch_request", "service" = {"contract" = "gitlab.watch.requests.read.v0"}, "input_schema" = {"type" = "object", "properties" = {"request_id" = {"type" = "string", "minLength" = 1, "maxLength" = 128}}, "required" = ["request_id"], "additionalProperties" = false}}, "requires_resource_revision" = true, "replay" = "same_request_id"}
+
+[[contributions]]
+local_id = "manual_reviews"
+kind = "ui.query"
+contract_version = "v1"
+payload = {"service" = {"contract" = "gitlab.mr.reviews.read.v0"}, "input_schema" = {"type" = "object", "properties" = {"limit" = {"type" = "integer", "minimum" = 1, "maximum" = 8}}, "required" = ["limit"], "additionalProperties" = false}}
+
+[[contributions]]
+local_id = "recheck_status"
+kind = "ui.query"
+contract_version = "v1"
+payload = {"service" = {"contract" = "gitlab.mr.recheck.status.v0"}, "input_schema" = {"type" = "object", "properties" = {"prior_report" = {"type" = "object", "properties" = {"provider_instance_id" = {"type" = "string", "minLength" = 1, "maxLength" = 64}, "instance_url" = {"type" = "string", "minLength" = 1, "maxLength" = 2048}, "project_id" = {"type" = "integer", "minimum" = 1, "maximum" = 9007199254740991}, "mr_iid" = {"type" = "integer", "minimum" = 1, "maximum" = 9007199254740991}, "revision_sha256" = {"type" = "string", "minLength" = 1, "maxLength" = 64}, "report_id" = {"type" = "string", "minLength" = 1, "maxLength" = 64}, "report_sha256" = {"type" = "string", "minLength" = 1, "maxLength" = 64}}, "required" = ["provider_instance_id", "instance_url", "project_id", "mr_iid", "revision_sha256", "report_id", "report_sha256"], "additionalProperties" = false}, "revision_json" = {"type" = "string", "minLength" = 1, "maxLength" = 4096}}, "required" = ["prior_report", "revision_json"], "additionalProperties" = false}}
+
+[[contributions]]
+local_id = "review_report"
+kind = "ui.query"
+contract_version = "v1"
+payload = {"service" = {"contract" = "gitlab.mr.report.read.v0"}, "input_schema" = {"type" = "object", "properties" = {"ref" = {"type" = "object", "properties" = {"provider_instance_id" = {"type" = "string", "minLength" = 1, "maxLength" = 64}, "instance_url" = {"type" = "string", "minLength" = 1, "maxLength" = 2048}, "project_id" = {"type" = "integer", "minimum" = 1, "maximum" = 9007199254740991}, "mr_iid" = {"type" = "integer", "minimum" = 1, "maximum" = 9007199254740991}, "revision_sha256" = {"type" = "string", "minLength" = 1, "maxLength" = 64}, "report_id" = {"type" = "string", "minLength" = 1, "maxLength" = 64}, "report_sha256" = {"type" = "string", "minLength" = 1, "maxLength" = 64}}, "required" = ["provider_instance_id", "instance_url", "project_id", "mr_iid", "revision_sha256", "report_id", "report_sha256"], "additionalProperties" = false}, "revision_json" = {"type" = "string", "minLength" = 1, "maxLength" = 4096}}, "required" = ["ref", "revision_json"], "additionalProperties" = false}}
+
+[[contributions]]
+local_id = "recheck_unknown"
+kind = "command"
+contract_version = "v0"
+payload = {"title" = "Перепроверить сохранённую ревизию", "input_schema" = {"type" = "object", "properties" = {"prior_report" = {"type" = "object", "properties" = {"provider_instance_id" = {"type" = "string", "minLength" = 1, "maxLength" = 64}, "instance_url" = {"type" = "string", "minLength" = 1, "maxLength" = 2048}, "project_id" = {"type" = "integer", "minimum" = 1, "maximum" = 9007199254740991}, "mr_iid" = {"type" = "integer", "minimum" = 1, "maximum" = 9007199254740991}, "revision_sha256" = {"type" = "string", "minLength" = 1, "maxLength" = 64}, "report_id" = {"type" = "string", "minLength" = 1, "maxLength" = 64}, "report_sha256" = {"type" = "string", "minLength" = 1, "maxLength" = 64}}, "required" = ["provider_instance_id", "instance_url", "project_id", "mr_iid", "revision_sha256", "report_id", "report_sha256"], "additionalProperties" = false}, "revision_json" = {"type" = "string", "minLength" = 1, "maxLength" = 4096}}, "required" = ["prior_report", "revision_json"], "additionalProperties" = false}, "handler" = {"contract" = "gitlab.mr.recheck.v0"}, "request_query" = {"id" = "recheck_request", "service" = {"contract" = "gitlab.mr.recheck.requests.read.v0"}, "input_schema" = {"type" = "object", "properties" = {"request_id" = {"type" = "string", "minLength" = 1, "maxLength" = 128}}, "required" = ["request_id"], "additionalProperties" = false}}, "requires_resource_revision" = true, "replay" = "same_request_id"}

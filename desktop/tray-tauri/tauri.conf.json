@@ -1,0 +1,81 @@
+{
+  "productName": "Серафима",
+  "version": "0.3.0-beta.3",
+  "identifier": "dev.serafima.tray",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": null,
+    "beforeBuildCommand": "npm run tray:build",
+    "beforeDevCommand": null
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "macOSPrivateApi": true,
+    "windows": [
+      {
+        "label": "popover",
+        "title": "Серафима",
+        "url": "tray.html",
+        "width": 404,
+        "height": 540,
+        "minWidth": 380,
+        "minHeight": 320,
+        "maxWidth": 460,
+        "maxHeight": 640,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visible": false
+      },
+      {
+        "label": "widget",
+        "title": "Серафима - виджет",
+        "url": "widget.html",
+        "width": 280,
+        "height": 108,
+        "minWidth": 260,
+        "minHeight": 96,
+        "maxWidth": 340,
+        "maxHeight": 140,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visible": false
+      },
+      {
+        "label": "settings",
+        "title": "Серафима - настройки",
+        "url": "settings.html",
+        "width": 520,
+        "height": 640,
+        "minWidth": 440,
+        "minHeight": 480,
+        "maxWidth": 720,
+        "maxHeight": 860,
+        "resizable": true,
+        "decorations": true,
+        "transparent": false,
+        "alwaysOnTop": false,
+        "skipTaskbar": false,
+        "visible": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' blob: data:; media-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'"
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": [
+      "../icons/32x32.png",
+      "../icons/128x128.png",
+      "../icons/128x128@2x.png",
+      "../icons/icon.icns",
+      "../icons/icon.ico"
+    ]
+  }
+}

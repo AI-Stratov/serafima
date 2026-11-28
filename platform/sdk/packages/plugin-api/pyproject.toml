@@ -1,0 +1,18 @@
+[project]
+name = "serafima-plugin-api"
+version = "0.1.1"
+description = "Публичный API плагинов Серафимы 0.1"
+authors = [{ name = "Serafima maintainers", email = "maintainers@example.invalid" }]
+requires-python = ">=3.13,<3.14"
+dependencies = []
+
+[tool.poetry.group.dev.dependencies]
+pytest = "8.3.5"
+pytest-asyncio = "0.26.0"
+
+[tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"
+
+[build-system]
+requires = ["poetry-core==2.2.1"]
+build-backend = "poetry.core.masonry.api"

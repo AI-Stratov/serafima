@@ -1,0 +1,78 @@
+manifest_version = 2
+
+[[contributions]]
+local_id = "connection"
+kind = "ui.query"
+contract_version = "v1"
+
+[contributions.payload.service]
+contract = "confluence.connection.status.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+properties = {}
+required = []
+additionalProperties = false
+
+[[contributions]]
+local_id = "connection_check"
+kind = "ui.query"
+contract_version = "v1"
+
+[contributions.payload.service]
+contract = "confluence.connection.check.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+properties = {}
+required = []
+additionalProperties = false
+
+[[contributions]]
+local_id = "update_settings"
+kind = "command"
+contract_version = "v0"
+
+[contributions.payload]
+title = "Сохранить настройки Confluence"
+requires_resource_revision = true
+replay = "same_request_id"
+
+[contributions.payload.handler]
+contract = "confluence.settings.update.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+required = ["base_url"]
+additionalProperties = false
+
+[contributions.payload.input_schema.properties.base_url]
+type = "string"
+minLength = 0
+maxLength = 2048
+
+[contributions.payload.input_schema.properties.default_space]
+type = "string"
+minLength = 0
+maxLength = 32
+
+[contributions.payload.input_schema.properties.ca_file]
+type = "string"
+minLength = 0
+maxLength = 1024
+
+[contributions.payload.request_query]
+id = "settings_request"
+
+[contributions.payload.request_query.service]
+contract = "confluence.settings.request.v1"
+
+[contributions.payload.request_query.input_schema]
+type = "object"
+required = ["request_id"]
+additionalProperties = false
+
+[contributions.payload.request_query.input_schema.properties.request_id]
+type = "string"
+minLength = 1
+maxLength = 128

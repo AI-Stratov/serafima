@@ -1,0 +1,187 @@
+manifest_version = 2
+
+[[contributions]]
+local_id = "usage"
+kind = "self.docs"
+contract_version = "v0"
+[contributions.payload]
+doc_id = "usage"
+doc_revision = 1
+locale = "ru"
+title = "Внешний плагин"
+summary = "Настройка независимого плагина"
+tags = ["проверка"]
+setting_refs = [{kind = "settings.schema", local_id = "value"}]
+command_refs = [{kind = "command", local_id = "set_value"}]
+ui_targets = [{view_id = "settings", field_id = "value"}]
+[[contributions.payload.sections]]
+section_id = "basics"
+title = "Справка"
+order = 1
+[contributions.payload.sections.resource]
+package = "serafima_external_consumer"
+path = "resources/docs/usage/basics.md"
+media_type = "text/markdown"
+
+[[contributions]]
+local_id = "value"
+kind = "settings.schema"
+contract_version = "v0"
+[contributions.payload]
+key = "value"
+title = "Значение"
+scope = "server"
+default = "first"
+[contributions.payload.schema]
+type = "string"
+enum = ["first", "second", "third"]
+[contributions.payload.read]
+contract = "external.settings.read.v0"
+[contributions.payload.update]
+contract = "external.settings.write.v0"
+[contributions.payload.history]
+contract = "external.settings.history.v0"
+[contributions.payload.history_query]
+id = "history"
+[contributions.payload.history_query.service]
+contract = "external.settings.history.v0"
+[contributions.payload.history_query.input_schema]
+type = "object"
+required = []
+additionalProperties = false
+properties = {}
+[contributions.payload.docs_ref]
+kind = "self.docs"
+local_id = "usage"
+section_id = "basics"
+
+[[contributions]]
+local_id = "set_value"
+kind = "command"
+contract_version = "v0"
+[contributions.payload]
+title = "Изменить значение"
+requires_resource_revision = true
+replay = "same_request_id"
+[contributions.payload.input_schema]
+type = "object"
+required = ["value"]
+additionalProperties = false
+[contributions.payload.input_schema.properties.value]
+type = "string"
+enum = ["first", "second", "third"]
+[contributions.payload.handler]
+contract = "external.settings.write.v0"
+[contributions.payload.request_query]
+id = "request"
+[contributions.payload.request_query.service]
+contract = "external.settings.request.v0"
+[contributions.payload.request_query.input_schema]
+type = "object"
+required = ["request_id"]
+additionalProperties = false
+[contributions.payload.request_query.input_schema.properties.request_id]
+type = "string"
+minLength = 1
+maxLength = 128
+
+[[contributions]]
+local_id = "settings"
+kind = "cabinet.view"
+contract_version = "v0"
+[contributions.payload]
+title = "Настройка внешнего плагина"
+group = "extensions"
+order = 100
+renderer = "form.v0"
+revision_field = "resource_revision"
+[contributions.payload.query]
+id = "settings"
+[contributions.payload.query.service]
+contract = "external.settings.read.v0"
+[contributions.payload.query.input_schema]
+type = "object"
+required = []
+additionalProperties = false
+properties = {}
+[[contributions.payload.fields]]
+id = "value"
+label = "Значение"
+type = "select"
+[contributions.payload.fields.setting_ref]
+kind = "settings.schema"
+local_id = "value"
+[[contributions.payload.fields.options]]
+value = "first"
+label = "Первое"
+[[contributions.payload.fields.options]]
+value = "second"
+label = "Второе"
+[[contributions.payload.fields.options]]
+value = "third"
+label = "Третье"
+[[contributions.payload.actions]]
+id = "save"
+title = "Сохранить внешнюю настройку"
+input_fields = ["value"]
+[contributions.payload.actions.command_ref]
+kind = "command"
+local_id = "set_value"
+
+[[contributions]]
+local_id = "fault"
+kind = "ui.query"
+contract_version = "v1"
+[contributions.payload.service]
+contract = "external.fixture.error.v0"
+[contributions.payload.input_schema]
+type = "object"
+required = []
+additionalProperties = false
+properties = {}
+
+[[contributions]]
+local_id = "progress_surface"
+kind = "ui.surface"
+contract_version = "v1"
+[contributions.payload]
+title = "Внешний плагин"
+context_contract = "ui.empty.v1"
+presentation = "route"
+help_ref = {kind = "self.docs", local_id = "usage", section_id = "basics"}
+[contributions.payload.content]
+type = "component"
+module_id = "serafima-external-consumer-ui"
+export_id = "ProgressPanel"
+props_contract = "ui.empty.v1"
+
+[[contributions]]
+local_id = "settings_surface"
+kind = "ui.surface"
+contract_version = "v1"
+[contributions.payload]
+title = "Настройка внешнего плагина"
+context_contract = "ui.empty.v1"
+presentation = "route"
+help_ref = {kind = "self.docs", local_id = "usage", section_id = "basics"}
+[contributions.payload.content]
+type = "view_ref"
+view_ref = {kind = "cabinet.view", local_id = "settings"}
+
+[[contributions]]
+local_id = "external_extension"
+kind = "ui.placement"
+contract_version = "v1"
+[contributions.payload]
+order = 100
+help_ref = {kind = "self.docs", local_id = "usage", section_id = "basics"}
+[contributions.payload.target]
+role = "cabinet_extensions"
+slot_id = "extensions"
+contract = "cabinet.extensions.v1"
+context_contract = "ui.empty.v1"
+[contributions.payload.content]
+type = "component"
+module_id = "serafima-external-consumer-ui"
+export_id = "ProgressSection"
+props_contract = "ui.empty.v1"

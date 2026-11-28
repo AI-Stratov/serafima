@@ -1,0 +1,81 @@
+name: Serafima CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  hygiene-and-python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Public hygiene check
+        run: python3 product/ops/check-public-hygiene.py
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install poetry-core pytest==8.3.5 pytest-asyncio==0.26.0 hypothesis==6.131.9 packaging==26.3 \
+            fastapi==0.115.12 uvicorn==0.34.2 wsproto==1.2.0 httpx==0.28.1 \
+            pydantic==2.12.5 pydantic-settings==2.9.1 dependency-injector==4.46.0 pyyaml \
+            prometheus-fastapi-instrumentator==7.1.0 "prometheus-client>=0.21,<0.22" sentry-sdk==2.27.0
+          pip install --no-deps --no-build-isolation \
+            --editable ./platform/sdk/packages/plugin-api \
+            --editable ./platform/sdk/packages/plugin-sdk \
+            --editable ./plugins/agent-basic \
+            --editable ./plugins/assistant \
+            --editable ./plugins/bridge-stackchan \
+            --editable ./plugins/client-gateway \
+            --editable ./plugins/company-context \
+            --editable ./plugins/examples/formatter \
+            --editable ./plugins/integration-confluence \
+            --editable ./plugins/integration-gitlab \
+            --editable ./plugins/integration-jira \
+            --editable ./plugins/memory-engine-fts \
+            --editable ./plugins/memory-ledger \
+            --editable ./plugins/model-glm \
+            --editable ./plugins/procedures \
+            --editable ./plugins/suggestions \
+            --editable ./plugins/tools-router \
+            --editable ./plugins/ui-catalog
+      - name: Run SDK, plugin, and Host integration tests
+        run: |
+          pytest platform/sdk/packages/plugin-api/tests platform/sdk/packages/plugin-sdk/tests
+          for pkg in memory-ledger memory-engine-fts company-context suggestions procedures bridge-stackchan integration-confluence integration-jira agent-basic tools-router ui-catalog model-glm examples/formatter client-gateway assistant; do
+            (cd "plugins/${pkg}" && pytest tests)
+          done
+          (cd plugins/integration-gitlab && pytest tests --ignore=tests/test_agent_analysis.py)
+          (cd product && pytest \
+            tests/test_architecture_invariants.py \
+            tests/test_personal_assistant_composition.py \
+            tests/test_personal_assistant_wss.py \
+            tests/test_personal_assistant_jira_wss.py \
+            tests/test_personal_assistant_e2e_v2.py \
+            tests/test_personal_assistant_memory.py \
+            --require-host-backend)
+
+  desktop-tray:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install frontend dependencies and test tray UI
+        working-directory: desktop
+        run: |
+          npm ci
+          npm run tray:typecheck
+          npm run tray:test
+          npm run tray:build
+      - name: Test Rust tray crate
+        working-directory: desktop
+        run: |
+          cargo clippy --bin serafima-tray --lib --tests -- -D warnings
+          cargo test --lib ui::tray
+          cargo test --bin serafima-tray

@@ -1,0 +1,13 @@
+manifest_version = 2
+
+[[contributions]]
+local_id = "models"
+kind = "ui.query"
+contract_version = "v1"
+payload = {service = {contract = "assistant.models.read.v1"}, input_schema = {type = "object", properties = {conversation_id = {}}, required = ["conversation_id"], additionalProperties = false}}
+
+[[contributions]]
+local_id = "model_select"
+kind = "command"
+contract_version = "v0"
+payload = {title = "Выбрать модель", input_schema = {type = "object", properties = {conversation_id = {}, model_ref = {type = "object", properties = {model_id = {type = "string", minLength = 1}, catalog_revision = {type = "string", minLength = 1}}, required = ["model_id", "catalog_revision"], additionalProperties = false}}, required = ["conversation_id", "model_ref"], additionalProperties = false}, handler = {contract = "assistant.models.select.v1"}, request_query = {id = "model_request", service = {contract = "assistant.models.requests.v1"}, input_schema = {type = "object", properties = {request_id = {type = "string", minLength = 1}}, required = ["request_id"], additionalProperties = false}}, requires_resource_revision = true, replay = "same_request_id"}

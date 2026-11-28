@@ -1,0 +1,1 @@
+../product/ops/run-personal-assistant-demo.py

@@ -1,0 +1,241 @@
+manifest_version = 2
+
+[[contributions]]
+local_id = "status"
+kind = "ui.query"
+contract_version = "v1"
+
+[contributions.payload.service]
+contract = "memory.engine.status.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+properties = {}
+required = []
+additionalProperties = false
+
+[[contributions]]
+local_id = "query"
+kind = "ui.query"
+contract_version = "v1"
+
+[contributions.payload.service]
+contract = "memory.engine.query.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+required = ["query_text"]
+additionalProperties = false
+
+[contributions.payload.input_schema.properties.query_text]
+type = "string"
+minLength = 1
+maxLength = 2000
+
+[contributions.payload.input_schema.properties.token_budget]
+type = "integer"
+minimum = 64
+maximum = 32000
+
+[contributions.payload.input_schema.properties.as_of_ts]
+type = "integer"
+minimum = 0
+
+[contributions.payload.input_schema.properties.min_trust_tier]
+type = "string"
+enum = ["user_explicit", "system_of_record", "team_peer", "untrusted_ext"]
+
+[contributions.payload.input_schema.properties.include_conflicts]
+type = "boolean"
+
+[[contributions]]
+local_id = "list"
+kind = "ui.query"
+contract_version = "v1"
+
+[contributions.payload.service]
+contract = "memory.engine.list.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+required = []
+additionalProperties = false
+
+[contributions.payload.input_schema.properties.query]
+type = "string"
+minLength = 1
+maxLength = 500
+
+[contributions.payload.input_schema.properties.scope]
+type = "string"
+minLength = 1
+maxLength = 128
+
+[contributions.payload.input_schema.properties.kind]
+type = "string"
+enum = ["observation", "correction", "rule"]
+
+[contributions.payload.input_schema.properties.entity]
+type = "string"
+minLength = 1
+maxLength = 256
+
+[contributions.payload.input_schema.properties.before_seq]
+type = "integer"
+minimum = 1
+
+[contributions.payload.input_schema.properties.limit]
+type = "integer"
+minimum = 1
+maximum = 100
+
+[[contributions]]
+local_id = "inspect_entity"
+kind = "ui.query"
+contract_version = "v1"
+
+[contributions.payload.service]
+contract = "memory.engine.inspect_entity.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+required = ["canonical_entity_id"]
+additionalProperties = false
+
+[contributions.payload.input_schema.properties.canonical_entity_id]
+type = "string"
+minLength = 1
+maxLength = 256
+
+[[contributions]]
+local_id = "replay"
+kind = "command"
+contract_version = "v0"
+
+[contributions.payload]
+title = "Пересобрать индекс памяти с seq=0"
+requires_resource_revision = false
+replay = "same_request_id"
+
+[contributions.payload.handler]
+contract = "memory.engine.replay.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+properties = {}
+required = []
+additionalProperties = false
+
+[contributions.payload.request_query]
+id = "replay_request"
+
+[contributions.payload.request_query.service]
+contract = "memory.engine.command.request.v1"
+
+[contributions.payload.request_query.input_schema]
+type = "object"
+required = ["request_id"]
+additionalProperties = false
+
+[contributions.payload.request_query.input_schema.properties.request_id]
+type = "string"
+minLength = 1
+maxLength = 128
+
+[[contributions]]
+local_id = "revoke_unit"
+kind = "command"
+contract_version = "v0"
+
+[contributions.payload]
+title = "Отозвать запись памяти и обновить индекс"
+requires_resource_revision = false
+replay = "same_request_id"
+
+[contributions.payload.handler]
+contract = "memory.engine.revoke.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+required = ["unit_id"]
+additionalProperties = false
+
+[contributions.payload.input_schema.properties.unit_id]
+type = "string"
+minLength = 1
+maxLength = 128
+
+[contributions.payload.input_schema.properties.reason]
+type = "string"
+minLength = 1
+maxLength = 500
+
+[contributions.payload.input_schema.properties.author_id]
+type = "string"
+minLength = 1
+maxLength = 256
+
+[contributions.payload.request_query]
+id = "revoke_unit_request"
+
+[contributions.payload.request_query.service]
+contract = "memory.engine.command.request.v1"
+
+[contributions.payload.request_query.input_schema]
+type = "object"
+required = ["request_id"]
+additionalProperties = false
+
+[contributions.payload.request_query.input_schema.properties.request_id]
+type = "string"
+minLength = 1
+maxLength = 128
+
+[[contributions]]
+local_id = "redact_unit"
+kind = "command"
+contract_version = "v0"
+
+[contributions.payload]
+title = "Затереть запись памяти и пересобрать индекс"
+requires_resource_revision = false
+replay = "same_request_id"
+
+[contributions.payload.handler]
+contract = "memory.engine.redact.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+required = ["unit_id", "reason"]
+additionalProperties = false
+
+[contributions.payload.input_schema.properties.unit_id]
+type = "string"
+minLength = 1
+maxLength = 128
+
+[contributions.payload.input_schema.properties.reason]
+type = "string"
+minLength = 1
+maxLength = 500
+
+[contributions.payload.input_schema.properties.author_id]
+type = "string"
+minLength = 1
+maxLength = 256
+
+[contributions.payload.request_query]
+id = "redact_unit_request"
+
+[contributions.payload.request_query.service]
+contract = "memory.engine.command.request.v1"
+
+[contributions.payload.request_query.input_schema]
+type = "object"
+required = ["request_id"]
+additionalProperties = false
+
+[contributions.payload.request_query.input_schema.properties.request_id]
+type = "string"
+minLength = 1
+maxLength = 128

@@ -1,0 +1,15 @@
+: heartbeat
+
+data: {"id":"chatcmpl-1","model":"glm-5.3","system_fingerprint":"fp_1","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-1","model":"glm-5.3","choices":[{"index":0,"delta":{"content":"Привет, "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-1","model":"glm-5.3","choices":[{"index":0,"delta":{"content":"шеф"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-1","model":"glm-5.3","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":null}
+
+data: {"id":"chatcmpl-1","model":"glm-5.3","choices":[],"usage":{"prompt_tokens":12,"completion_tokens":2,"total_tokens":14}}
+
+data: [DONE]
+
+: read-ahead после DONE не разбирается как ответ

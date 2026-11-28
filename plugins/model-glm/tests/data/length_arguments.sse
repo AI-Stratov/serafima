@@ -1,0 +1,9 @@
+data: {"id":"chatcmpl-3","model":"glm-5.3","choices":[{"index":0,"delta":{"role":"assistant","content":"Читаю"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-3","model":"glm-5.3","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_c","type":"function","function":{"name":"read_work_excerpt","arguments":"{\"start_line\":"}}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-3","model":"glm-5.3","choices":[{"index":0,"delta":{},"finish_reason":"length"}],"usage":null}
+
+data: [DONE]
+
+: read-ahead

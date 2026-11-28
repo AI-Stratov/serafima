@@ -1,0 +1,27 @@
+manifest_version = 1
+
+[[contributions]]
+local_id = "usage"
+kind = "self.docs"
+contract_version = "v0"
+
+[contributions.payload]
+doc_id = "usage"
+doc_revision = 1
+locale = "ru"
+title = "Модель GLM"
+summary = "Подключение model.complete.v0 к GLM через корпоративный gateway"
+tags = ["модель", "connection"]
+setting_refs = []
+command_refs = []
+ui_targets = []
+
+[[contributions.payload.sections]]
+section_id = "connection"
+title = "Подключение"
+order = 1
+
+[contributions.payload.sections.resource]
+package = "serafima_model_glm"
+path = "resources/docs/usage.md"
+media_type = "text/markdown"

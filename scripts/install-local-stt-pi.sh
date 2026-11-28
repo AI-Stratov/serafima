@@ -1,0 +1,1 @@
+../product/ops/install-local-stt-pi.sh

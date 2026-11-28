@@ -1,0 +1,27 @@
+manifest_version = 1
+
+[[contributions]]
+local_id = "usage"
+kind = "self.docs"
+contract_version = "v0"
+
+[contributions.payload]
+doc_id = "usage"
+doc_revision = 2
+locale = "ru"
+title = "Плагин Серафимы serafima.client-gateway: текстовый WebSocket-транспорт text.v1"
+summary = "Текстовый WebSocket-транспорт text.v1"
+tags = ["текст"]
+setting_refs = []
+command_refs = []
+ui_targets = []
+
+[[contributions.payload.sections]]
+section_id = "basics"
+title = "Как это работает"
+order = 1
+
+[contributions.payload.sections.resource]
+package = "serafima_client_gateway"
+path = "resources/docs/usage/basics.md"
+media_type = "text/markdown"
