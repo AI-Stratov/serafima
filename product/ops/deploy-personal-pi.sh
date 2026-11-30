@@ -83,6 +83,9 @@ PERSONAL_PLUGINS=(
   integration-gitlab
   integration-jira
   integration-confluence
+  integration-sentry
+  integration-mail-calendar
+  integration-telegram
 )
 PERSONAL_PLUGINS_STR="${PERSONAL_PLUGINS[*]}"
 
@@ -173,7 +176,7 @@ rollback_src() {
 }
 trap rollback_src ERR
 
-sudo mkdir -p "${APP_ROOT}" "${STATE_ROOT}/host-data" "${STATE_ROOT}/gitlab-conn" "${STATE_ROOT}/jira-conn" "${STATE_ROOT}/confluence-conn" "${STATE_ROOT}/voice-conn" "${STATE_ROOT}/knowledge"
+sudo mkdir -p "${APP_ROOT}" "${STATE_ROOT}/host-data" "${STATE_ROOT}/gitlab-conn" "${STATE_ROOT}/jira-conn" "${STATE_ROOT}/confluence-conn" "${STATE_ROOT}/voice-conn" "${STATE_ROOT}/sentry-conn" "${STATE_ROOT}/mail-calendar-conn" "${STATE_ROOT}/telegram-conn" "${STATE_ROOT}/knowledge"
 sudo rm -rf "${SRC_NEXT}" "${SRC_PREV}"
 sudo mv "${STAGE}" "${SRC_NEXT}"
 sudo chown -R root:serafima "${SRC_NEXT}"
@@ -191,7 +194,7 @@ if [[ -d "${SRC_DIR}/overlay/knowledge" ]]; then
   sudo cp -rn "${SRC_DIR}/overlay/knowledge/." "${STATE_ROOT}/knowledge/"
 fi
 sudo chown -R serafima:serafima "${STATE_ROOT}"
-sudo chmod 0700 "${STATE_ROOT}/gitlab-conn" "${STATE_ROOT}/jira-conn" "${STATE_ROOT}/confluence-conn" "${STATE_ROOT}/voice-conn"
+sudo chmod 0700 "${STATE_ROOT}/gitlab-conn" "${STATE_ROOT}/jira-conn" "${STATE_ROOT}/confluence-conn" "${STATE_ROOT}/voice-conn" "${STATE_ROOT}/sentry-conn" "${STATE_ROOT}/mail-calendar-conn" "${STATE_ROOT}/telegram-conn"
 
 if [[ ! -x "${VENV_DIR}/bin/python" ]]; then
   sudo /usr/bin/python3.13 -m venv --system-site-packages "${VENV_DIR}"
@@ -269,6 +272,9 @@ Environment=SERAFIMA_GITLAB_CONNECTION_DIR=/var/lib/serafima-personal/gitlab-con
 Environment=SERAFIMA_JIRA_CONNECTION_DIR=/var/lib/serafima-personal/jira-conn
 Environment=SERAFIMA_CONFLUENCE_CONNECTION_DIR=/var/lib/serafima-personal/confluence-conn
 Environment=SERAFIMA_VOICE_CONNECTION_DIR=/var/lib/serafima-personal/voice-conn
+Environment=SERAFIMA_SENTRY_CONNECTION_DIR=/var/lib/serafima-personal/sentry-conn
+Environment=SERAFIMA_MAIL_CALENDAR_CONNECTION_DIR=/var/lib/serafima-personal/mail-calendar-conn
+Environment=SERAFIMA_TELEGRAM_CONNECTION_DIR=/var/lib/serafima-personal/telegram-conn
 Environment=PYTHONPATH=/opt/serafima-personal/src/product:/opt/serafima-personal/src/platform/host/src/backend
 ExecStart=/opt/serafima-personal/.venv/bin/python -B /opt/serafima-personal/src/product/serve_personal_assistant.py
 Restart=on-failure

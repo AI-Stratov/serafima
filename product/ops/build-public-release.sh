@@ -80,7 +80,7 @@ for path in list(target.rglob("pyproject.toml")) + list(target.rglob("package.js
         "Serafima maintainers",
     )
     text = re.sub(r"a\.istratov@[^\s\"']+", "maintainers@example.org", text)
-            path.write_text(text.strip() + "\n", encoding="utf-8")
+    path.write_text(text.strip() + "\n", encoding="utf-8")
 
 fmt_toml = target / "plugins" / "examples" / "formatter" / "pyproject.toml"
 fmt_data = tomllib.loads(fmt_toml.read_text(encoding="utf-8"))

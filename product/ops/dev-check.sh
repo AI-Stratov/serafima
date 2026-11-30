@@ -79,6 +79,9 @@ FULL_PLUGIN_PACKAGES=(
   bridge-stackchan
   integration-confluence
   integration-jira
+  integration-sentry
+  integration-mail-calendar
+  integration-telegram
   agent-basic
   tools-router
   ui-catalog
@@ -125,6 +128,7 @@ PRODUCT_TESTS=(
   tests/test_personal_assistant_jira_wss.py
   tests/test_personal_assistant_e2e_v2.py
   tests/test_personal_assistant_memory.py
+  tests/test_personal_assistant_work_sources_wss.py
 )
 
 echo "=== 0. Проверка публичной гигиены монорепо ==="
@@ -153,6 +157,7 @@ echo "=== 2. Архитектурные инварианты, композици
     tests/test_personal_assistant_jira_wss.py \
     tests/test_personal_assistant_e2e_v2.py \
     tests/test_personal_assistant_memory.py \
+    tests/test_personal_assistant_work_sources_wss.py \
     --require-host-backend
 )
 

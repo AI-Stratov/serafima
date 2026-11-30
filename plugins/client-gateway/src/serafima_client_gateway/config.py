@@ -171,6 +171,9 @@ class UiTextPersonalGatewayConfig(UiTextGatewayConfig):
     jira_connection_dir_env: str | None = None
     confluence_connection_dir_env: str | None = None
     voice_connection_dir_env: str | None = None
+    sentry_connection_dir_env: str | None = None
+    mail_calendar_connection_dir_env: str | None = None
+    telegram_connection_dir_env: str | None = None
 
 
 def _ui_base(config: JsonObject) -> UiGatewayConfig:
@@ -262,6 +265,9 @@ def parse_ui_text_personal_config(
         "jira_connection_dir_env",
         "confluence_connection_dir_env",
         "voice_connection_dir_env",
+        "sentry_connection_dir_env",
+        "mail_calendar_connection_dir_env",
+        "telegram_connection_dir_env",
     }
     unknown = set(config) - (UI_TEXT_CONFIG_KEYS | optional)
     if unknown or not UI_TEXT_CONFIG_KEYS.issubset(config):
@@ -293,6 +299,18 @@ def parse_ui_text_personal_config(
         voice_connection_dir_env=_optional_env_name(
             config.get("voice_connection_dir_env"),
             "config.voice_connection_dir_env",
+        ),
+        sentry_connection_dir_env=_optional_env_name(
+            config.get("sentry_connection_dir_env"),
+            "config.sentry_connection_dir_env",
+        ),
+        mail_calendar_connection_dir_env=_optional_env_name(
+            config.get("mail_calendar_connection_dir_env"),
+            "config.mail_calendar_connection_dir_env",
+        ),
+        telegram_connection_dir_env=_optional_env_name(
+            config.get("telegram_connection_dir_env"),
+            "config.telegram_connection_dir_env",
         ),
     )
 

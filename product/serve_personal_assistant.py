@@ -223,6 +223,15 @@ async def _serve() -> int:
     voice_dir = ensure_protected_dir(
         os.environ.get("SERAFIMA_VOICE_CONNECTION_DIR", "")
     )
+    sentry_dir = ensure_protected_dir(
+        os.environ.get("SERAFIMA_SENTRY_CONNECTION_DIR", "")
+    )
+    mail_calendar_dir = ensure_protected_dir(
+        os.environ.get("SERAFIMA_MAIL_CALENDAR_CONNECTION_DIR", "")
+    )
+    telegram_dir = ensure_protected_dir(
+        os.environ.get("SERAFIMA_TELEGRAM_CONNECTION_DIR", "")
+    )
 
     bind_host = os.environ.get("SERAFIMA_GATEWAY_BIND_HOST", "0.0.0.0")
     port = int(os.environ.get("SERAFIMA_GATEWAY_PORT", "8787"))
@@ -286,6 +295,21 @@ async def _serve() -> int:
         if confluence_dir is not None
         else None
     )
+    sentry_config: dict[str, object] | None = (
+        {"connection_dir_env": "SERAFIMA_SENTRY_CONNECTION_DIR"}
+        if sentry_dir is not None
+        else None
+    )
+    mail_calendar_config: dict[str, object] | None = (
+        {"connection_dir_env": "SERAFIMA_MAIL_CALENDAR_CONNECTION_DIR"}
+        if mail_calendar_dir is not None
+        else None
+    )
+    telegram_config: dict[str, object] | None = (
+        {"connection_dir_env": "SERAFIMA_TELEGRAM_CONNECTION_DIR"}
+        if telegram_dir is not None
+        else None
+    )
     extra_plugins = collect_overlay_plugins(overlay_module)
 
     raw_profile = build_personal_assistant_profile(
@@ -294,6 +318,9 @@ async def _serve() -> int:
         jira_config=jira_config,
         confluence_config=confluence_config,
         voice_bridge_config=voice_bridge_config,
+        sentry_config=sentry_config,
+        mail_calendar_config=mail_calendar_config,
+        telegram_config=telegram_config,
         extra_plugins=extra_plugins,
         gateway_config=build_ui_gateway_config(
             server_id_env=os.environ.get(

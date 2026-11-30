@@ -1,0 +1,146 @@
+manifest_version = 2
+
+[[contributions]]
+local_id = "status"
+kind = "ui.query"
+contract_version = "v1"
+
+[contributions.payload.service]
+contract = "telegram.status.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+required = []
+additionalProperties = false
+
+[contributions.payload.input_schema.properties]
+
+[[contributions]]
+local_id = "connection"
+kind = "ui.query"
+contract_version = "v1"
+
+[contributions.payload.service]
+contract = "telegram.connection.status.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+required = []
+additionalProperties = false
+
+[contributions.payload.input_schema.properties]
+
+[[contributions]]
+local_id = "connection_check"
+kind = "ui.query"
+contract_version = "v1"
+
+[contributions.payload.service]
+contract = "telegram.connection.check.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+required = []
+additionalProperties = false
+
+[contributions.payload.input_schema.properties]
+
+[[contributions]]
+local_id = "update_settings"
+kind = "command"
+contract_version = "v0"
+
+[contributions.payload]
+title = "Сохранить настройки Telegram (read-only)"
+requires_resource_revision = true
+replay = "same_request_id"
+
+[contributions.payload.handler]
+contract = "telegram.settings.update.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+required = []
+additionalProperties = false
+
+[contributions.payload.input_schema.properties.api_id]
+type = "integer"
+minimum = 0
+maximum = 2147483647
+
+[contributions.payload.input_schema.properties.session_backend]
+type = "string"
+enum = ["sqlite", "redisthon", "alchemysession"]
+
+[contributions.payload.input_schema.properties.session_name]
+type = "string"
+minLength = 1
+maxLength = 64
+
+[contributions.payload.input_schema.properties.backend_dsn]
+type = "string"
+minLength = 0
+maxLength = 2048
+
+[contributions.payload.input_schema.properties.poll_interval_seconds]
+type = "integer"
+minimum = 0
+maximum = 3600
+
+[contributions.payload.input_schema.properties.mention_handles]
+type = "array"
+
+[contributions.payload.input_schema.properties.allowed_chats]
+type = "array"
+
+[contributions.payload.request_query]
+id = "settings_request"
+
+[contributions.payload.request_query.service]
+contract = "telegram.settings.request.v1"
+
+[contributions.payload.request_query.input_schema]
+type = "object"
+required = ["request_id"]
+additionalProperties = false
+
+[contributions.payload.request_query.input_schema.properties.request_id]
+type = "string"
+minLength = 1
+maxLength = 128
+
+[[contributions]]
+local_id = "poll_now"
+kind = "command"
+contract_version = "v0"
+
+[contributions.payload]
+title = "Проверить разрешённые чаты Telegram"
+requires_resource_revision = false
+replay = "same_request_id"
+
+[contributions.payload.handler]
+contract = "telegram.poll.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+required = []
+additionalProperties = false
+
+[contributions.payload.input_schema.properties]
+
+[contributions.payload.request_query]
+id = "poll_request"
+
+[contributions.payload.request_query.service]
+contract = "telegram.command.request.v1"
+
+[contributions.payload.request_query.input_schema]
+type = "object"
+required = ["request_id"]
+additionalProperties = false
+
+[contributions.payload.request_query.input_schema.properties.request_id]
+type = "string"
+minLength = 1
+maxLength = 128

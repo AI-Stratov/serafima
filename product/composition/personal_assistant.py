@@ -47,7 +47,16 @@ def _build_failure_areas(
 ) -> JsonObject | None:
     present_ids = [str(row["id"]) for row in plugins]
     isolated: list[str] = [
-        name for name in ("jira", "confluence", "voice_bridge") if name in present_ids
+        name
+        for name in (
+            "jira",
+            "confluence",
+            "voice_bridge",
+            "sentry",
+            "mail_calendar",
+            "telegram",
+        )
+        if name in present_ids
     ]
     for name in extra_isolated_ids:
         if name in present_ids and name not in isolated:
@@ -87,6 +96,9 @@ def build_personal_assistant_profile(
     jira_config: JsonObject | None = None,
     confluence_config: JsonObject | None = None,
     voice_bridge_config: JsonObject | None = None,
+    sentry_config: JsonObject | None = None,
+    mail_calendar_config: JsonObject | None = None,
+    telegram_config: JsonObject | None = None,
     memory_ledger_config: JsonObject | None = None,
     memory_engine_config: JsonObject | None = None,
     extra_plugins: Sequence[tuple[str, Provider]] | None = None,
@@ -178,6 +190,19 @@ def build_personal_assistant_profile(
         if voice_bridge_config is not None
         else None
     )
+    sentry_conn_env = (
+        sentry_config.get("connection_dir_env") if sentry_config is not None else None
+    )
+    mail_calendar_conn_env = (
+        mail_calendar_config.get("connection_dir_env")
+        if mail_calendar_config is not None
+        else None
+    )
+    telegram_conn_env = (
+        telegram_config.get("connection_dir_env")
+        if telegram_config is not None
+        else None
+    )
     has_managed_conn = any(
         isinstance(item, str)
         for item in (
@@ -185,6 +210,9 @@ def build_personal_assistant_profile(
             jira_conn_env,
             confluence_conn_env,
             voice_conn_env,
+            sentry_conn_env,
+            mail_calendar_conn_env,
+            telegram_conn_env,
         )
     )
     if not use_personal_gateway and has_managed_conn:
@@ -399,6 +427,125 @@ def build_personal_assistant_profile(
         )
         catalog_instances.append("voice_bridge")
 
+    if sentry_config is not None:
+        sentry_factory = (
+            "serafima_sentry.plugin:create_assistant_with_context_and_memory"
+            if include_memory
+            else "serafima_sentry.plugin:create_assistant_with_context"
+        )
+        sentry_wiring: dict[str, str] = {
+            "suggestions_publish": "suggestions",
+            "suggestions_task": "suggestions",
+            "suggestions_resolve": "suggestions",
+            "suggestions_reconcile": "suggestions",
+            "company_context": "company_context",
+            "critic_model": "model",
+        }
+        if include_memory:
+            sentry_wiring["memory_append"] = "memory_ledger"
+        plugins.append(
+            entry(
+                "sentry",
+                Provider(
+                    "serafima-integration-sentry",
+                    sentry_factory,
+                    dict(sentry_config),
+                ),
+                sentry_wiring,
+            )
+        )
+        router_providers.append(
+            {
+                "alias": "sentry",
+                "optional": True,
+                "tool_names": [
+                    "sentry_issues_list",
+                    "sentry_issue_get",
+                    "sentry_event_latest",
+                ],
+            }
+        )
+        router_wiring.update({"sentry_list": "sentry", "sentry_call": "sentry"})
+        catalog_instances.append("sentry")
+
+    if mail_calendar_config is not None:
+        mail_calendar_factory = (
+            "serafima_mail_calendar.plugin:create_assistant_with_context_and_memory"
+            if include_memory
+            else "serafima_mail_calendar.plugin:create_assistant_with_context"
+        )
+        mail_calendar_wiring: dict[str, str] = {
+            "suggestions_publish": "suggestions",
+            "suggestions_task": "suggestions",
+            "suggestions_reconcile": "suggestions",
+            "company_context": "company_context",
+        }
+        if include_memory:
+            mail_calendar_wiring["memory_append"] = "memory_ledger"
+            mail_calendar_wiring["memory_query"] = "memory_engine"
+        plugins.append(
+            entry(
+                "mail_calendar",
+                Provider(
+                    "serafima-integration-mail-calendar",
+                    mail_calendar_factory,
+                    dict(mail_calendar_config),
+                ),
+                mail_calendar_wiring,
+            )
+        )
+        router_providers.append(
+            {
+                "alias": "mail_calendar",
+                "optional": True,
+                "tool_names": [
+                    "calendar_events_list",
+                    "mail_search",
+                    "mail_read",
+                ],
+            }
+        )
+        router_wiring.update(
+            {
+                "mail_calendar_list": "mail_calendar",
+                "mail_calendar_call": "mail_calendar",
+            }
+        )
+        catalog_instances.append("mail_calendar")
+
+    if telegram_config is not None:
+        telegram_factory = (
+            "serafima_telegram.plugin:create_assistant_with_memory"
+            if include_memory
+            else "serafima_telegram.plugin:create_assistant"
+        )
+        telegram_wiring: dict[str, str] = {
+            "suggestions_publish": "suggestions",
+            "suggestions_task": "suggestions",
+        }
+        if include_memory:
+            telegram_wiring["memory_append"] = "memory_ledger"
+        plugins.append(
+            entry(
+                "telegram",
+                Provider(
+                    "serafima-integration-telegram",
+                    telegram_factory,
+                    dict(telegram_config),
+                ),
+                telegram_wiring,
+            )
+        )
+        router_providers.append(
+            {
+                "alias": "telegram",
+                "optional": True,
+                "tool_names": ["telegram_chat_digest", "telegram_search"],
+            }
+        )
+        router_wiring.update({"telegram_list": "telegram", "telegram_call": "telegram"})
+        catalog_instances.append("telegram")
+
     if use_personal_gateway:
         if isinstance(gitlab_conn_env, str):
             resolved_gateway_config.setdefault(
@@ -413,6 +560,18 @@ def build_personal_assistant_profile(
         if isinstance(voice_conn_env, str):
             resolved_gateway_config.setdefault(
                 "voice_connection_dir_env", voice_conn_env
+            )
+        if isinstance(sentry_conn_env, str):
+            resolved_gateway_config.setdefault(
+                "sentry_connection_dir_env", sentry_conn_env
+            )
+        if isinstance(mail_calendar_conn_env, str):
+            resolved_gateway_config.setdefault(
+                "mail_calendar_connection_dir_env", mail_calendar_conn_env
+            )
+        if isinstance(telegram_conn_env, str):
+            resolved_gateway_config.setdefault(
+                "telegram_connection_dir_env", telegram_conn_env
             )
         gateway_factory = (
             "serafima_client_gateway.plugin:create_ui_text_personal_assistant"

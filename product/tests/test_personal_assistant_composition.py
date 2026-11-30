@@ -55,6 +55,9 @@ def test_profile_validates_failure_areas_and_isolates_integrations(
             "ws_enabled": False,
             "connection_dir_env": "SERAFIMA_VOICE_CONN_DIR",
         },
+        sentry_config={"connection_dir_env": "SERAFIMA_SENTRY_CONN_DIR"},
+        mail_calendar_config={"connection_dir_env": "SERAFIMA_MAIL_CALENDAR_CONN_DIR"},
+        telegram_config={"connection_dir_env": "SERAFIMA_TELEGRAM_CONN_DIR"},
         gateway_config=_gateway_config(),
         company_context_config={"knowledge_dir": str(tmp_path / "knowledge")},
     )
@@ -62,13 +65,25 @@ def test_profile_validates_failure_areas_and_isolates_integrations(
     assert profile.failure_areas is not None
     assert profile.failure_areas.primary_area_id == "core"
     areas = {area.area_id: area for area in profile.failure_areas.areas}
-    assert set(areas) == {"core", "jira", "confluence", "voice_bridge"}
-    assert "jira" not in areas["core"].instance_ids
-    assert "confluence" not in areas["core"].instance_ids
-    assert "voice_bridge" not in areas["core"].instance_ids
-    assert areas["jira"].instance_ids == ("jira",)
-    assert areas["confluence"].instance_ids == ("confluence",)
-    assert areas["voice_bridge"].instance_ids == ("voice_bridge",)
+    assert set(areas) == {
+        "core",
+        "jira",
+        "confluence",
+        "voice_bridge",
+        "sentry",
+        "mail_calendar",
+        "telegram",
+    }
+    for isolated_id in (
+        "jira",
+        "confluence",
+        "voice_bridge",
+        "sentry",
+        "mail_calendar",
+        "telegram",
+    ):
+        assert isolated_id not in areas["core"].instance_ids
+        assert areas[isolated_id].instance_ids == (isolated_id,)
 
     static_gl = build_personal_assistant_profile(
         model=Provider("serafima-model-glm", "serafima_model_glm.plugin:create", {}),
@@ -171,6 +186,9 @@ async def test_serve_personal_assistant_separates_bearer_and_fails_fast(
     monkeypatch.delenv("SERAFIMA_JIRA_CONNECTION_DIR", raising=False)
     monkeypatch.delenv("SERAFIMA_CONFLUENCE_CONNECTION_DIR", raising=False)
     monkeypatch.delenv("SERAFIMA_VOICE_CONNECTION_DIR", raising=False)
+    monkeypatch.delenv("SERAFIMA_SENTRY_CONNECTION_DIR", raising=False)
+    monkeypatch.delenv("SERAFIMA_MAIL_CALENDAR_CONNECTION_DIR", raising=False)
+    monkeypatch.delenv("SERAFIMA_TELEGRAM_CONNECTION_DIR", raising=False)
     monkeypatch.delenv("SERAFIMA_HOST_TRACE_PAYLOADS", raising=False)
 
     captured: dict = {}
@@ -621,6 +639,9 @@ async def test_serve_personal_assistant_overlay_extension_point(
     monkeypatch.delenv("SERAFIMA_JIRA_CONNECTION_DIR", raising=False)
     monkeypatch.delenv("SERAFIMA_CONFLUENCE_CONNECTION_DIR", raising=False)
     monkeypatch.delenv("SERAFIMA_VOICE_CONNECTION_DIR", raising=False)
+    monkeypatch.delenv("SERAFIMA_SENTRY_CONNECTION_DIR", raising=False)
+    monkeypatch.delenv("SERAFIMA_MAIL_CALENDAR_CONNECTION_DIR", raising=False)
+    monkeypatch.delenv("SERAFIMA_TELEGRAM_CONNECTION_DIR", raising=False)
 
     captured: dict = {}
 

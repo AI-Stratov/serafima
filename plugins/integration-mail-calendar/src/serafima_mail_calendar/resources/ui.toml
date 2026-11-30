@@ -1,0 +1,173 @@
+manifest_version = 2
+
+[[contributions]]
+local_id = "status"
+kind = "ui.query"
+contract_version = "v1"
+
+[contributions.payload.service]
+contract = "mail_calendar.status.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+required = []
+additionalProperties = false
+
+[contributions.payload.input_schema.properties]
+
+[[contributions]]
+local_id = "connection"
+kind = "ui.query"
+contract_version = "v1"
+
+[contributions.payload.service]
+contract = "mail_calendar.connection.status.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+required = []
+additionalProperties = false
+
+[contributions.payload.input_schema.properties]
+
+[[contributions]]
+local_id = "connection_check"
+kind = "ui.query"
+contract_version = "v1"
+
+[contributions.payload.service]
+contract = "mail_calendar.connection.check.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+required = []
+additionalProperties = false
+
+[contributions.payload.input_schema.properties]
+
+[[contributions]]
+local_id = "update_settings"
+kind = "command"
+contract_version = "v0"
+
+[contributions.payload]
+title = "Сохранить настройки почты и календаря"
+requires_resource_revision = true
+replay = "same_request_id"
+
+[contributions.payload.handler]
+contract = "mail_calendar.settings.update.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+required = []
+additionalProperties = false
+
+[contributions.payload.input_schema.properties.caldav_enabled]
+type = "boolean"
+
+[contributions.payload.input_schema.properties.caldav_url]
+type = "string"
+minLength = 0
+maxLength = 2048
+
+[contributions.payload.input_schema.properties.caldav_username]
+type = "string"
+minLength = 0
+maxLength = 256
+
+[contributions.payload.input_schema.properties.imap_enabled]
+type = "boolean"
+
+[contributions.payload.input_schema.properties.imap_host]
+type = "string"
+minLength = 0
+maxLength = 255
+
+[contributions.payload.input_schema.properties.imap_port]
+type = "integer"
+minimum = 1
+maximum = 65535
+
+[contributions.payload.input_schema.properties.imap_use_ssl]
+type = "boolean"
+
+[contributions.payload.input_schema.properties.imap_username]
+type = "string"
+minLength = 0
+maxLength = 256
+
+[contributions.payload.input_schema.properties.imap_folder]
+type = "string"
+minLength = 1
+maxLength = 256
+
+[contributions.payload.input_schema.properties.important_senders]
+type = "array"
+
+[contributions.payload.input_schema.properties.meeting_lead_minutes]
+type = "integer"
+minimum = 5
+maximum = 120
+
+[contributions.payload.input_schema.properties.poll_interval_seconds]
+type = "integer"
+minimum = 0
+maximum = 3600
+
+[contributions.payload.input_schema.properties.ca_file]
+type = "string"
+minLength = 0
+maxLength = 1024
+
+[contributions.payload.request_query]
+id = "settings_request"
+
+[contributions.payload.request_query.service]
+contract = "mail_calendar.settings.request.v1"
+
+[contributions.payload.request_query.input_schema]
+type = "object"
+required = ["request_id"]
+additionalProperties = false
+
+[contributions.payload.request_query.input_schema.properties.request_id]
+type = "string"
+minLength = 1
+maxLength = 128
+
+[[contributions]]
+local_id = "poll_now"
+kind = "command"
+contract_version = "v0"
+
+[contributions.payload]
+title = "Проверить календарь и почту"
+requires_resource_revision = false
+replay = "same_request_id"
+
+[contributions.payload.handler]
+contract = "mail_calendar.poll.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+required = []
+additionalProperties = false
+
+[contributions.payload.input_schema.properties]
+
+[contributions.payload.request_query]
+id = "poll_request"
+
+[contributions.payload.request_query.service]
+contract = "mail_calendar.command.request.v1"
+
+[contributions.payload.request_query.input_schema]
+type = "object"
+required = ["request_id"]
+additionalProperties = false
+
+[contributions.payload.request_query.input_schema.properties.request_id]
+type = "string"
+minLength = 1
+maxLength = 128

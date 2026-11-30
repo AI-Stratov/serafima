@@ -1,0 +1,231 @@
+manifest_version = 2
+
+[[contributions]]
+local_id = "status"
+kind = "ui.query"
+contract_version = "v1"
+
+[contributions.payload.service]
+contract = "sentry.status.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+required = []
+additionalProperties = false
+
+[contributions.payload.input_schema.properties]
+
+[[contributions]]
+local_id = "connection"
+kind = "ui.query"
+contract_version = "v1"
+
+[contributions.payload.service]
+contract = "sentry.connection.status.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+required = []
+additionalProperties = false
+
+[contributions.payload.input_schema.properties]
+
+[[contributions]]
+local_id = "connection_check"
+kind = "ui.query"
+contract_version = "v1"
+
+[contributions.payload.service]
+contract = "sentry.connection.check.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+required = []
+additionalProperties = false
+
+[contributions.payload.input_schema.properties]
+
+[[contributions]]
+local_id = "update_settings"
+kind = "command"
+contract_version = "v0"
+
+[contributions.payload]
+title = "Сохранить настройки Sentry"
+requires_resource_revision = true
+replay = "same_request_id"
+
+[contributions.payload.handler]
+contract = "sentry.settings.update.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+required = ["base_url", "organization"]
+additionalProperties = false
+
+[contributions.payload.input_schema.properties.base_url]
+type = "string"
+minLength = 0
+maxLength = 2048
+
+[contributions.payload.input_schema.properties.organization]
+type = "string"
+minLength = 0
+maxLength = 128
+
+[contributions.payload.input_schema.properties.projects]
+type = "array"
+
+[contributions.payload.input_schema.properties.poll_interval_seconds]
+type = "integer"
+minimum = 0
+maximum = 3600
+
+[contributions.payload.input_schema.properties.write_enabled]
+type = "boolean"
+
+[contributions.payload.input_schema.properties.ca_file]
+type = "string"
+minLength = 0
+maxLength = 1024
+
+[contributions.payload.request_query]
+id = "settings_request"
+
+[contributions.payload.request_query.service]
+contract = "sentry.settings.request.v1"
+
+[contributions.payload.request_query.input_schema]
+type = "object"
+required = ["request_id"]
+additionalProperties = false
+
+[contributions.payload.request_query.input_schema.properties.request_id]
+type = "string"
+minLength = 1
+maxLength = 128
+
+[[contributions]]
+local_id = "poll_now"
+kind = "command"
+contract_version = "v0"
+
+[contributions.payload]
+title = "Проверить ошибки Sentry"
+requires_resource_revision = false
+replay = "same_request_id"
+
+[contributions.payload.handler]
+contract = "sentry.poll.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+required = []
+additionalProperties = false
+
+[contributions.payload.input_schema.properties]
+
+[contributions.payload.request_query]
+id = "poll_request"
+
+[contributions.payload.request_query.service]
+contract = "sentry.command.request.v1"
+
+[contributions.payload.request_query.input_schema]
+type = "object"
+required = ["request_id"]
+additionalProperties = false
+
+[contributions.payload.request_query.input_schema.properties.request_id]
+type = "string"
+minLength = 1
+maxLength = 128
+
+[[contributions]]
+local_id = "update_issue"
+kind = "command"
+contract_version = "v0"
+
+[contributions.payload]
+title = "Обновить issue в Sentry"
+requires_resource_revision = false
+replay = "same_request_id"
+
+[contributions.payload.handler]
+contract = "sentry.issue.update.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+required = ["issue_id"]
+additionalProperties = false
+
+[contributions.payload.input_schema.properties.operation]
+type = "string"
+enum = ["preview", "rewrite", "confirm", "cancel"]
+
+[contributions.payload.input_schema.properties.issue_id]
+type = "string"
+minLength = 1
+maxLength = 64
+
+[contributions.payload.input_schema.properties.status]
+type = "string"
+enum = ["resolved", "unresolved", "ignored", "resolvedInNextRelease"]
+
+[contributions.payload.input_schema.properties.assigned_to]
+type = "string"
+minLength = 0
+maxLength = 256
+
+[contributions.payload.input_schema.properties.is_bookmarked]
+type = "boolean"
+
+[contributions.payload.input_schema.properties.is_public]
+type = "boolean"
+
+[contributions.payload.input_schema.properties.has_seen]
+type = "boolean"
+
+[contributions.payload.input_schema.properties.body]
+type = "string"
+minLength = 1
+maxLength = 2000
+
+[contributions.payload.input_schema.properties.preview_token]
+type = "string"
+minLength = 8
+maxLength = 128
+
+[contributions.payload.input_schema.properties.content_hash]
+type = "string"
+minLength = 64
+maxLength = 64
+
+[contributions.payload.input_schema.properties.rewrite_instruction]
+type = "string"
+minLength = 1
+maxLength = 500
+
+[contributions.payload.input_schema.properties.project_key]
+type = "string"
+minLength = 1
+maxLength = 128
+
+[contributions.payload.input_schema.properties.confirmed]
+type = "boolean"
+
+[contributions.payload.request_query]
+id = "update_request"
+
+[contributions.payload.request_query.service]
+contract = "sentry.command.request.v1"
+
+[contributions.payload.request_query.input_schema]
+type = "object"
+required = ["request_id"]
+additionalProperties = false
+
+[contributions.payload.request_query.input_schema.properties.request_id]
+type = "string"
+minLength = 1
+maxLength = 128

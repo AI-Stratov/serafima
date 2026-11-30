@@ -84,6 +84,43 @@ _CREDENTIAL_V2_SPECS: tuple[
         "Некорректный токен голосового сервиса",
         "Состояние токена голосового сервиса уже изменилось",
     ),
+    (
+        "sentry_connection_dir_env",
+        CredentialDescriptor("sentry", "sentry.token", 16_384, ("replace", "remove")),
+        "подключения Sentry",
+        "sentry_connection.sqlite3",
+        "n",
+        "Хранилище подключения Sentry недоступно",
+        "Некорректные данные подключения Sentry",
+        "Некорректный токен Sentry",
+        "Состояние токена Sentry уже изменилось",
+    ),
+    (
+        "mail_calendar_connection_dir_env",
+        CredentialDescriptor(
+            "mail_calendar", "mail_calendar.secret", 16_384, ("replace", "remove")
+        ),
+        "подключения почты и календаря",
+        "mail_calendar_connection.sqlite3",
+        "m",
+        "Хранилище подключения почты и календаря недоступно",
+        "Некорректные данные подключения почты и календаря",
+        "Некорректный секрет почты и календаря",
+        "Состояние секрета почты и календаря уже изменилось",
+    ),
+    (
+        "telegram_connection_dir_env",
+        CredentialDescriptor(
+            "telegram", "telegram.session", 16_384, ("replace", "remove")
+        ),
+        "подключения Telegram",
+        "telegram_connection.sqlite3",
+        "t",
+        "Хранилище подключения Telegram недоступно",
+        "Некорректные данные подключения Telegram",
+        "Некорректный секрет сессии Telegram",
+        "Состояние сессии Telegram уже изменилось",
+    ),
 )
 
 
