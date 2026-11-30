@@ -30,22 +30,29 @@ export function useActionFeedback(): ActionFeedbackRunner {
     }
   }
 
-  onUnmounted(stopTimer);
+  let disposed = false;
+  onUnmounted(() => {
+    disposed = true;
+    stopTimer();
+  });
 
   return {
     state,
     setValidationError(message: string): void {
+      if (disposed) return;
       stopTimer();
       state.isError = true;
       state.message = message;
     },
     async run(action: () => Promise<string>): Promise<void> {
+      if (disposed || state.busy) return;
       stopTimer();
       state.busy = true;
       state.message = '';
       state.isError = false;
       try {
         const notice = await action();
+        if (disposed) return;
         state.message = notice;
         if (notice) {
           clearTimer = setTimeout(() => {
@@ -56,10 +63,11 @@ export function useActionFeedback(): ActionFeedbackRunner {
           }, FEEDBACK_TTL_MS);
         }
       } catch (err) {
+        if (disposed) return;
         state.isError = true;
         state.message = formatError(err);
       } finally {
-        state.busy = false;
+        if (!disposed) state.busy = false;
       }
     },
   };

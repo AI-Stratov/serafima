@@ -1,0 +1,83 @@
+.tray-root {
+  --card-spring: cubic-bezier(.19,.76,.29,1);
+  --popover-spring: cubic-bezier(.22,.85,.31,1.02);
+}
+
+@supports (animation-timing-function: linear(0, 1)) {
+  .tray-root {
+    --card-spring: linear(0,.112,.309,.496,.646,.758,.839,.895,.934,.961,1);
+    --popover-spring: linear(0,.114,.331,.545,.719,.845,.927,.976,1.001,1.008,1);
+  }
+}
+
+.tray-cards, .tray-card-slot, .tray-card-fold, .tray-card-clip, .tray-slot-clip { min-width: 0; }
+.tray-cards { flex: none; }
+.tray-cards:empty { display: none; }
+
+.tray-card-slot, .tray-card-expansion {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 1fr;
+}
+
+.tray-card-clip, .tray-slot-clip { min-height: 0; }
+.tray-card-clip { overflow: clip; overflow-clip-margin: 4px; }
+.tray-card-slot + .tray-card-slot > .tray-slot-clip > .tray-card-fold { padding-top: var(--space-8); }
+
+.tray-suggestion-enter-active,
+.tray-suggestion-leave-active,
+.tray-card-fold--closed .tray-card-clip { overflow: hidden; }
+
+.tray-suggestion-enter-from, .tray-suggestion-leave-to, .tray-card-fold--closed .tray-card-expansion {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+
+.tray-card-reopen {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: var(--control);
+  padding: 0 var(--space-12);
+  background: var(--glass-strong);
+  border-radius: var(--radius-12);
+  color: var(--muted);
+  font-size: var(--type-small-size);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tray-root[data-moving="true"] {
+    transform-origin: top center;
+    animation: tray-open 250ms var(--popover-spring), tray-fade 120ms ease-out;
+  }
+
+  .tray-root[data-moving="true"] :is(.tray-suggestion-enter-active, .tray-suggestion-leave-active, .tray-card-expansion) {
+    transition: grid-template-rows 240ms var(--card-spring), opacity 100ms ease-out;
+  }
+
+  .tray-root[data-moving="true"] .tray-draft-card--rewriting .tray-draft-preview::after {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 28%;
+    content: "";
+    opacity: .25;
+    pointer-events: none;
+    background: linear-gradient(90deg, transparent, var(--shine), transparent);
+    transform: translateX(-100%);
+    animation: tray-rewrite 900ms linear 120ms infinite;
+  }
+}
+
+@keyframes tray-open {
+  from { transform: translateY(-6px) scale(.98); }
+  to { transform: none; }
+}
+
+@keyframes tray-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes tray-rewrite {
+  to { transform: translateX(360%); }
+}

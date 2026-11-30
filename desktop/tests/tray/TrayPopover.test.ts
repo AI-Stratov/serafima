@@ -16,379 +16,8 @@ import {
   getLocalDiagnostics,
 } from '../../front/src/tray/errors';
 import {formatSourceLabel} from '../../front/src/tray/presence';
-import type {
-  ActionGateRequest,
-  ActionGateResponse,
-  ContextRule,
-  GitLabSourceStatus,
-  JiraSourceStatus,
-  SourcesStatus,
-  SuggestionCard,
-  TextTurnRecord,
-  TrayFeedResponse,
-  TrayRuntimeState,
-  TrayTransport,
-} from '../../front/src/tray/types';
-
-function makeMockTransport(overrides: Partial<TrayTransport> = {}) {
-  const calls: Array<{method: string; args: unknown[]}> = [];
-  let cards: SuggestionCard[] = [];
-  let quietUntil: string | null = null;
-  let sources: SourcesStatus = {
-    gitlab: {
-      available: true,
-      configured: true,
-      instance_url: 'https://gitlab.example.com',
-      resource_revision: 'g1',
-      watch: {available: true, enabled: false, url: null, resource_revision: 'w1'},
-      error: null,
-    },
-    jira: {
-      available: true,
-      managed: true,
-      configured: false,
-      token_configured: false,
-      base_url: null,
-      ca_file: null,
-      poll_jql: '',
-      poll_interval_seconds: 0,
-      token_revision: 'j1',
-      settings_revision: 's1',
-      error: null,
-    },
-  };
-  let rules: ContextRule[] = [
-    {
-      rule_id: 'rule-1',
-      scope_kind: 'project',
-      project_key: 'sample-web',
-      text: 'Проверяй миграции Postgres на блокировки',
-      enabled: true,
-    },
-  ];
-  let history: TextTurnRecord[] = [];
-  let turnById: Record<string, TextTurnRecord> = {};
-  let eventHandler: ((name: string, payload: unknown) => void) | null = null;
-
-  const baseState: TrayRuntimeState = {
-    server_id: 'personal-local',
-    app_version: '0.3.0-beta.3 (abc1234)',
-    presence: 'idle',
-    connected: true,
-    prefs: {
-      hotkey: DEFAULT_HOTKEY,
-      sound_enabled: false,
-      autostart: false,
-      theme: 'auto',
-      quiet_until: null,
-      widget_enabled: false,
-      mic_device: null,
-    },
-    hotkey: {
-      requested: DEFAULT_HOTKEY,
-      active: DEFAULT_HOTKEY,
-      conflict: null,
-    },
-    autostart_enabled: false,
-  };
-
-  const transport: TrayTransport = {
-    getState: async () => baseState,
-    getFeed: async (): Promise<TrayFeedResponse> => ({
-      presence_state: cards.length > 0 ? 'attention' : 'idle',
-      quiet_until: quietUntil,
-      total_open: cards.length,
-      active_tasks: [],
-      cards,
-    }),
-    getSources: async () => sources,
-    saveGitLab: async ({base_url, token, expected_revision}): Promise<GitLabSourceStatus> => {
-      calls.push({method: 'saveGitLab', args: [base_url, token, expected_revision]});
-      sources = {
-        ...sources,
-        gitlab: {
-          ...sources.gitlab,
-          configured: true,
-          instance_url: base_url,
-          resource_revision: 'g2',
-        },
-      };
-      return sources.gitlab;
-    },
-    removeGitLab: async (expected_revision): Promise<GitLabSourceStatus> => {
-      calls.push({method: 'removeGitLab', args: [expected_revision]});
-      sources = {
-        ...sources,
-        gitlab: {
-          ...sources.gitlab,
-          configured: false,
-          instance_url: null,
-          resource_revision: 'g3',
-        },
-      };
-      return sources.gitlab;
-    },
-    checkGitLab: async () => ({ok: true, account: {username: 'aistratov'}}),
-    configureGitLabWatch: async ({enabled, url, expected_revision}) => {
-      calls.push({method: 'configureGitLabWatch', args: [enabled, url, expected_revision]});
-      sources = {
-        ...sources,
-        gitlab: {
-          ...sources.gitlab,
-          watch: {available: true, enabled, url, resource_revision: 'w2'},
-        },
-      };
-      return sources.gitlab;
-    },
-    saveJira: async (input): Promise<JiraSourceStatus> => {
-      calls.push({method: 'saveJira', args: [input]});
-      sources = {
-        ...sources,
-        jira: {
-          ...sources.jira,
-          configured: Boolean(input.base_url && (input.token || sources.jira.token_configured)),
-          token_configured: Boolean(input.token || sources.jira.token_configured),
-          base_url: input.base_url,
-          ca_file: input.ca_file,
-          poll_jql: input.poll_jql,
-          poll_interval_seconds: input.poll_interval_seconds,
-          settings_revision: 's2',
-          token_revision: input.token ? 'j2' : sources.jira.token_revision,
-        },
-      };
-      return sources.jira;
-    },
-    removeJiraToken: async () => {
-      sources = {
-        ...sources,
-        jira: {
-          ...sources.jira,
-          configured: false,
-          token_configured: false,
-          token_revision: 'j3',
-        },
-      };
-      return sources.jira;
-    },
-    checkJira: async () => ({ok: true, account: 'Андрей'}),
-    pollJiraNow: async () => {
-      cards = [
-        {
-          suggestion_id: 'jira-1',
-          title: 'SIG-1692: миграция users',
-          summary: 'Критичный приоритет Blocker.',
-          why_now: 'Блокер в Jira',
-          urgency: 'urgent',
-          source_kind: 'jira',
-          project_key: 'sig',
-          actions: [{kind: 'open_url', label: 'Открыть SIG-1692', url: 'https://jira.example/browse/SIG-1692'}],
-        },
-      ];
-      return {
-        poll: {polled: 1, published: 1, skipped_done: 0},
-        feed: {presence_state: 'attention', quiet_until: null, total_open: 1, cards},
-      };
-    },
-    actionGate: async (input: ActionGateRequest): Promise<ActionGateResponse> => {
-      calls.push({method: 'actionGate', args: [input]});
-      if (input.operation === 'preview') {
-        const text = input.body ?? `Реакция ${input.emoji}`;
-        return {
-          status: 'preview',
-          policy_mode: 'confirm',
-          executed: false,
-          draft: {
-            preview_token: 'ag_tok_1',
-            content_hash: 'a'.repeat(64),
-            revision: 1,
-            source_kind: input.source_kind,
-            action_kind: input.action_kind,
-            project_key: input.project_key ?? 'SIG',
-            target: input.target,
-            target_label: input.source_kind === 'jira' ? `Jira ${input.target}` : 'MR !901',
-            action_label: input.action_kind === 'mr_react' ? 'Реакция в MR' : 'Комментарий',
-            preview_text: text,
-            payload: input.emoji ? {emoji: input.emoji} : {body: text},
-            created_at: '2026-11-28T10:00:00Z',
-            expires_at: '2026-11-28T10:05:00Z',
-            ttl_seconds: 300,
-          },
-          critic: null,
-          escalation_reason: null,
-          receipt: null,
-        };
-      }
-      if (input.operation === 'rewrite') {
-        return {
-          status: 'preview',
-          policy_mode: 'confirm',
-          executed: false,
-          draft: {
-            preview_token: 'ag_tok_2',
-            content_hash: 'b'.repeat(64),
-            revision: 2,
-            source_kind: input.source_kind,
-            action_kind: input.action_kind,
-            project_key: input.project_key ?? 'SIG',
-            target: input.target,
-            target_label: input.source_kind === 'jira' ? `Jira ${input.target}` : 'MR !901',
-            action_label: 'Комментарий',
-            preview_text: 'Короткий пересобранный текст',
-            payload: {body: 'Короткий пересобранный текст'},
-            created_at: '2026-11-28T10:01:00Z',
-            expires_at: '2026-11-28T10:06:00Z',
-            ttl_seconds: 300,
-          },
-          critic: null,
-          escalation_reason: null,
-          receipt: null,
-        };
-      }
-      if (input.operation === 'confirm') {
-        return {
-          status: 'executed',
-          policy_mode: 'confirm',
-          executed: true,
-          draft: null,
-          critic: null,
-          escalation_reason: null,
-          receipt: {status: 'ok', comment_id: 'c-42'},
-        };
-      }
-      return {
-        status: 'cancelled',
-        policy_mode: 'confirm',
-        executed: false,
-        draft: null,
-        critic: null,
-        escalation_reason: null,
-        receipt: null,
-      };
-    },
-    mutateCard: async (suggestionId, action) => {
-      calls.push({method: 'mutateCard', args: [suggestionId, action]});
-      cards = cards.filter(c => c.suggestion_id !== suggestionId);
-    },
-    sendFeedback: async (suggestionId, verdict, note) => {
-      calls.push({method: 'sendFeedback', args: [suggestionId, verdict, note]});
-      if ((verdict === 'noise' || verdict === 'wrong') && note) {
-        const ruleId = `cand-${rules.length + 1}`;
-        rules.push({
-          rule_id: ruleId,
-          scope_kind: 'global',
-          text: note,
-          enabled: false,
-        });
-        return {rule_id: ruleId};
-      }
-      return {};
-    },
-    setQuiet: async (minutes) => {
-      quietUntil = minutes > 0 ? new Date(Date.now() + minutes * 60_000).toISOString() : null;
-      return {quiet_until: quietUntil};
-    },
-    listRules: async () => rules,
-    toggleRule: async (ruleId, enabled) => {
-      rules = rules.map(r => (r.rule_id === ruleId ? {...r, enabled} : r));
-      const found = rules.find(r => r.rule_id === ruleId);
-      if (!found) {
-        throw new Error('rule not found');
-      }
-      return found;
-    },
-    upsertRule: async (input) => {
-      calls.push({method: 'upsertRule', args: [input]});
-      const created: ContextRule = {
-        rule_id: `manual-${rules.length + 1}`,
-        scope_kind: input.scope_kind,
-        project_key: input.project_key ?? null,
-        text: input.text,
-        source: 'owner',
-        enabled: input.enabled ?? true,
-      };
-      rules = [created, ...rules];
-      return created;
-    },
-    savePrefs: async (prefs) => ({
-      prefs: {
-        ...prefs,
-        quiet_until: quietUntil,
-        widget_enabled: prefs.widget_enabled ?? false,
-        mic_device: prefs.mic_device ?? null,
-      },
-      hotkey: {
-        requested: prefs.hotkey,
-        active: prefs.hotkey === 'F12' ? null : prefs.hotkey,
-        conflict: prefs.hotkey === 'F12' ? 'Сочетание F12 занято' : null,
-      },
-      autostart_enabled: prefs.autostart,
-    }),
-    micDevices: async () => ['Built-in Mic', 'USB Headset'],
-    micStart: async () => {
-      calls.push({method: 'micStart', args: []});
-    },
-    micCancel: async () => {
-      calls.push({method: 'micCancel', args: []});
-    },
-    micStopAndTranscribe: async (language = 'ru') => {
-      calls.push({method: 'micStopAndTranscribe', args: [language]});
-      return {status: 'ok', text: 'Проверь SIG-1692'};
-    },
-    openSettings: async (tab) => {
-      calls.push({method: 'openSettings', args: [tab]});
-    },
-    closeSettings: async () => {
-      calls.push({method: 'closeSettings', args: []});
-    },
-    getDiagnostics: async () => [],
-    openUrl: async (url) => {
-      calls.push({method: 'openUrl', args: [url]});
-    },
-    hide: async () => {
-      calls.push({method: 'hide', args: []});
-    },
-    setPinned: async (pinned) => {
-      calls.push({method: 'setPinned', args: [pinned]});
-    },
-    textSnapshot: async () => ({connected: true, default_conversation_id: 'default'}),
-    textSubmit: async (conversationId, text) => {
-      calls.push({method: 'textSubmit', args: [conversationId, text]});
-      return {local_id: 'loc-1'};
-    },
-    textCancel: async (conversationId, turnId) => {
-      calls.push({method: 'textCancel', args: [conversationId, turnId]});
-    },
-    textReadHistory: async () => history,
-    textReadTurn: async (_cid, turnId) => turnById[turnId] ?? null,
-    onEvent: async (handler) => {
-      eventHandler = handler;
-      return () => {
-        eventHandler = null;
-      };
-    },
-    ...overrides,
-  };
-
-  return {
-    transport,
-    calls,
-    setCards(next: SuggestionCard[]) {
-      cards = next;
-    },
-    setSources(next: SourcesStatus) {
-      sources = next;
-    },
-    setHistory(next: TextTurnRecord[]) {
-      history = next;
-    },
-    setTurn(record: TextTurnRecord) {
-      turnById[record.turn_id] = record;
-    },
-    emit(name: string, payload: unknown) {
-      eventHandler?.(name, payload);
-    },
-  };
-}
+import type {ActionGateRequest, SuggestionCard} from '../../front/src/tray/types';
+import {makeMockTransport} from './mockTransport';
 
 async function renderPopover(controller: TrayController): Promise<string> {
   const app = createSSRApp(TrayPopover, {controller});
@@ -401,6 +30,29 @@ async function renderSettings(controller: TrayController): Promise<string> {
 }
 
 describe('TrayController, TrayPopover, and SettingsWindow', () => {
+  it('shows the first three suggestions in feed order across sources and refreshes an existing incident', async () => {
+    const mock = makeMockTransport();
+    const cards = ['sentry', 'caldav', 'telegram', 'jira'].map((source, i): SuggestionCard => ({
+      suggestion_id: String(i), source_kind: source, title: `Card ${i}`,
+      summary: 'Первый сигнал', why_now: 'Обновление', urgency: 'normal',
+    }));
+    mock.setCards(cards);
+    const controller = new TrayController(mock.transport);
+    await controller.init();
+    const html = await renderPopover(controller);
+    expect(html).toContain('Sentry');
+    expect(html).toContain('Календарь');
+    expect(html).toContain('Telegram');
+    expect(html).not.toContain('Card 3');
+    await controller.handleEvent('tray://feed', {
+      cards: [{...cards[0], summary: '18 событий'}, ...cards.slice(1)], presence_state: 'attention',
+    });
+    const updated = await renderPopover(controller);
+    expect(updated).toContain('18 событий');
+    expect(updated.match(/class="tray-card-title"/g)).toHaveLength(3);
+    controller.dispose();
+  });
+
   it('keeps TrayPopover clean without embedded settings and delegates settings to separate Tauri window', async () => {
     expect(DEFAULT_HOTKEY).toBe('Alt+Space');
     const mock = makeMockTransport();
@@ -530,23 +182,13 @@ describe('TrayController, TrayPopover, and SettingsWindow', () => {
   });
 
   it('submits prompt, supports stop while thinking, renders answer, and preserves draft on failure', async () => {
-    const mock = makeMockTransport();
-    mock.setHistory([
-      {
-        turn_id: 'turn-1',
-        state: 'running',
-        prompt: 'Что горит по !901?',
-      },
-    ]);
-    mock.setTurn({
-      turn_id: 'turn-1',
-      state: 'answered',
-      prompt: 'Что горит по !901?',
-      reply: {
-        reply_id: 'rep-1',
-        text: '**Риск:** LOCK TABLE в миграции.',
-      },
+    const mock = makeMockTransport({
+      textSnapshot: async () => ({
+        connected: true,
+        commands: [{local_id: 'loc-1', state: 'confirmed', receipt: {turn_id: 'turn-1'}}],
+      }),
     });
+    mock.setTurn({turn_id: 'turn-1', state: 'queued'});
     const controller = new TrayController(mock.transport);
     await controller.init();
 
@@ -561,6 +203,15 @@ describe('TrayController, TrayPopover, and SettingsWindow', () => {
     await controller.cancelPrompt();
     expect(mock.calls.some(c => c.method === 'textCancel')).toBe(true);
 
+    mock.setTurn({
+      turn_id: 'turn-1',
+      state: 'answered',
+      prompt: 'Что горит по !901?',
+      reply: {
+        reply_id: 'rep-1',
+        text: '**Риск:** LOCK TABLE в миграции.',
+      },
+    });
     await controller.pollActiveTurn();
     expect(controller.state.presence).toBe('idle');
     expect(controller.state.reply?.text).toContain('LOCK TABLE');
@@ -626,7 +277,7 @@ describe('TrayController, TrayPopover, and SettingsWindow', () => {
     expect(draftHtml).toContain('Jira SIG-1692');
     expect(draftHtml).toContain('Посмотрю сегодня вечером');
     expect(draftHtml).toContain('Отправить');
-    expect(draftHtml).toContain('Отменить');
+    expect(draftHtml).toContain('Отмена');
 
     await controller.rewriteActionDraft('короче');
     expect(controller.state.actionDraft?.response.draft?.preview_token).toBe('ag_tok_2');
@@ -659,7 +310,7 @@ describe('TrayController, TrayPopover, and SettingsWindow', () => {
     const mock = makeMockTransport({
       getFeed: async () => ({
         presence_state: 'degraded',
-        degraded_reason: 'Jira недоступна',
+        degraded_reason: 'jira_unavailable',
         quiet_until: null,
         total_open: 1,
         cards: [
@@ -677,10 +328,10 @@ describe('TrayController, TrayPopover, and SettingsWindow', () => {
     const controller = new TrayController(mock.transport);
     await controller.init();
     expect(controller.state.presence).toBe('degraded');
-    expect(controller.state.degradedReason).toBe('Jira недоступна');
+    expect(controller.state.degradedReason).toBe('jira_unavailable');
     const html = await renderPopover(controller);
-    expect(html).toContain('Проблема с источником: Jira недоступна');
-    expect(html).toContain('1ч');
+    expect(html).toContain('Проблема с источником: Jira временно недоступна');
+    expect(html).toContain('На час');
     expect(html).toContain('Готово');
 
     await controller.actOnCard('sug-d1', 'snooze', 60);
@@ -693,15 +344,6 @@ describe('TrayController, TrayPopover, and SettingsWindow', () => {
     expect(controller.state.draft).toBe('Проверь SIG-1692');
     expect(mock.calls.some(c => c.method === 'textSubmit')).toBe(false);
 
-    mock.setHistory([
-      {
-        turn_id: 'turn-old',
-        state: 'answered',
-        prompt: 'Старый вопрос',
-        reply: {reply_id: 'rep-old', text: 'Старый ответ'},
-        trigger: {kind: 'user_input', input_id: 'in-old'},
-      },
-    ]);
     controller.state.draft = 'Новый вопрос';
     await controller.submitPrompt();
     expect(controller.state.reply).toBeNull();
@@ -759,7 +401,7 @@ describe('TrayController, TrayPopover, and SettingsWindow', () => {
         code: 'stackchan_tls_config',
         message: 'Для Стакчана требуются TLS-сертификат и ключ (cert_env/key_env)',
       }),
-    ).toContain('cert_env/key_env');
+    ).toBe('Проверь сертификат и ключ сервера Стакчана');
     expect(
       formatError({
         code: 'jira_tls_config',

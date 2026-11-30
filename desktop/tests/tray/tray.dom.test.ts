@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import {flushPromises, mount} from '@vue/test-utils';
 import DOMPurify from 'dompurify';
+import {makeSources} from './sourcesFixture';
 import {describe, expect, it, vi} from 'vitest';
 import {nextTick} from 'vue';
 import ActionDraftCard from '../../front/src/tray/ActionDraftCard.vue';
@@ -13,73 +14,12 @@ import WidgetView from '../../front/src/tray/WidgetView.vue';
 import {DEFAULT_HOTKEY, TrayController} from '../../front/src/tray/client';
 import type {
   ActionGateResponse,
-  SourcesStatus,
   SuggestionCard as SuggestionCardModel,
   TrayTransport,
 } from '../../front/src/tray/types';
 
-function makeSources(): SourcesStatus {
-  return {
-    gitlab: {
-      available: true,
-      configured: true,
-      instance_url: 'https://git.example',
-      resource_revision: 'g1',
-      watch: {available: true, enabled: false, url: null, resource_revision: 'gw1'},
-      error: null,
-    },
-    jira: {
-      available: true,
-      managed: true,
-      configured: true,
-      token_configured: true,
-      base_url: 'https://jira.example',
-      ca_file: null,
-      poll_jql: 'assignee = currentUser()',
-      poll_interval_seconds: 300,
-      token_revision: 'j1',
-      settings_revision: 's1',
-      error: null,
-    },
-    confluence: {
-      available: true,
-      managed: true,
-      configured: false,
-      token_configured: false,
-      base_url: 'https://conf.example',
-      ca_file: null,
-      default_space: 'DEV',
-      token_revision: 'c1',
-      settings_revision: 's1',
-      error: null,
-    },
-    voice: {
-      available: true,
-      managed: true,
-      stt_configured: true,
-      tts_configured: false,
-      stt_token_configured: false,
-      stt_url: 'http://127.0.0.1:8791/v1/audio/transcriptions',
-      stt_model: 'tiny',
-      stt_language: 'ru',
-      tts_url: null,
-      tts_model: 'tts-1',
-      tts_voice: 'alloy',
-      ws_enabled: false,
-      listening: false,
-      port: 0,
-      ws_path: '/stackchan/v1/ws',
-      persona_name: 'Серафима',
-      connected_clients: 0,
-      token_revision: 'v1',
-      settings_revision: 's1',
-      error: null,
-    },
-  };
-}
-
 describe('tray DOM components', () => {
-  it('SuggestionCard emits previewComment and previewReact for Action Gate without bare confirmed flag', async () => {
+  it('keeps the comment for retry until preview succeeds and sends GitLab reactions separately', async () => {
     const jiraCard: SuggestionCardModel = {
       suggestion_id: 's-jira-1',
       title: 'SIG-1692: миграция базы',
@@ -92,7 +32,9 @@ describe('tray DOM components', () => {
       actions: [{kind: 'open_url', label: 'Открыть', url: 'https://jira.example/browse/SIG-1692'}],
     };
 
-    const wrapper = mount(SuggestionCard, {props: {card: jiraCard}});
+    const result = {executed: true, status: 'executed'} as const;
+    const previewComment = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(result);
+    const wrapper = mount(SuggestionCard, {props: {card: jiraCard, previewComment}});
     await wrapper.find('button[title="Отложить на 1 час"]').trigger('click');
     await wrapper.find('button[title="Отметить выполненным"]').trigger('click');
     expect(wrapper.emitted('act')).toEqual([
@@ -106,7 +48,12 @@ describe('tray DOM components', () => {
 
     await wrapper.find('textarea').setValue('Проверю утром');
     await wrapper.find('form').trigger('submit');
-    expect(wrapper.emitted('previewComment')).toEqual([[jiraCard, 'Проверю утром']]);
+    await flushPromises();
+    expect(wrapper.get('textarea').element.value).toBe('Проверю утром');
+    await wrapper.get('form').trigger('submit');
+    await flushPromises();
+    expect(previewComment).toHaveBeenCalledWith(jiraCard, 'Проверю утром');
+    expect(wrapper.find('textarea').exists()).toBe(false);
 
     const mrCard: SuggestionCardModel = {
       suggestion_id: 's-gl-1',
@@ -119,10 +66,11 @@ describe('tray DOM components', () => {
         {label: 'MR !755', url: 'https://git.example/team/app/-/merge_requests/755'},
       ],
     };
-    const glWrapper = mount(SuggestionCard, {props: {card: mrCard}});
+    const previewReact = vi.fn().mockResolvedValue(result);
+    const glWrapper = mount(SuggestionCard, {props: {card: mrCard, previewReact}});
     await glWrapper.findAll('button').find(b => b.text() === 'Ответить')!.trigger('click');
     await glWrapper.findAll('button').find(b => b.text().includes('+1'))!.trigger('click');
-    expect(glWrapper.emitted('previewReact')).toEqual([[mrCard, 'thumbsup']]);
+    expect(previewReact).toHaveBeenCalledWith(mrCard, 'thumbsup');
   });
 
   it('ActionDraftCard renders 2-second preview, escalation note, 1-line rewrite, and explicit Send/Cancel', async () => {
@@ -157,7 +105,7 @@ describe('tray DOM components', () => {
       receipt: null,
     };
 
-    const wrapper = mount(ActionDraftCard, {props: {response, busy: false, error: null}});
+    const wrapper = mount(ActionDraftCard, {props: {response, pending: null, error: null}});
     expect(wrapper.text()).toContain('GitLab');
     expect(wrapper.text()).toContain('MR !758 (sample-web)');
     expect(wrapper.text()).toContain('Комментарий в MR');
@@ -168,10 +116,20 @@ describe('tray DOM components', () => {
     await rewriteInput.setValue('мягче тон и короче');
     await wrapper.find('form.tray-draft-rewrite').trigger('submit');
     expect(wrapper.emitted('rewrite')).toEqual([['мягче тон и короче']]);
-    expect((rewriteInput.element as HTMLInputElement).value).toBe('');
+    expect((rewriteInput.element as HTMLInputElement).value).toBe('мягче тон и короче');
+
+    await wrapper.setProps({pending: 'rewrite'});
+    expect(wrapper.classes()).toContain('tray-draft-card--rewriting');
+    expect(wrapper.text()).not.toContain('Отправляю…');
+    await wrapper.setProps({pending: null, error: 'Нет связи'});
+    expect((rewriteInput.element as HTMLInputElement).value).toBe('мягче тон и короче');
+    await wrapper.setProps({pending: 'confirm'});
+    expect(wrapper.classes()).not.toContain('tray-draft-card--rewriting');
+    expect(wrapper.text()).toContain('Отправляю…');
+    await wrapper.setProps({pending: null, error: null});
 
     const sendBtn = wrapper.findAll('button').find(b => b.text() === 'Отправить');
-    const cancelBtn = wrapper.findAll('button').find(b => b.text() === 'Отменить');
+    const cancelBtn = wrapper.findAll('button').find(b => b.text() === 'Отмена');
     expect(sendBtn).toBeDefined();
     expect(cancelBtn).toBeDefined();
 
@@ -182,11 +140,13 @@ describe('tray DOM components', () => {
 
     await cancelBtn!.trigger('click');
     expect(wrapper.emitted('cancel')).toEqual([[]]);
+    await wrapper.setProps({response: {...response, draft: {...response.draft!, action_kind: 'mr_react'}}});
+    expect(wrapper.find('form').exists()).toBe(false);
   });
 
   it('TrayPopover applies live tray://feed push, has no embedded settings, and guards rapid mic tap cancel', async () => {
     const callbacks: Array<(name: string, payload: unknown) => void> = [];
-    let resolveMicStart!: () => void;
+    let resolveMicStart!: (session: number) => void;
     const micCancel = vi.fn(async () => {});
 
     const transport: TrayTransport = {
@@ -231,7 +191,7 @@ describe('tray DOM components', () => {
       upsertRule: vi.fn(),
       savePrefs: vi.fn(),
       micDevices: async () => ['MacBook Mic'],
-      micStart: () => new Promise<void>(resolve => { resolveMicStart = resolve; }),
+      micStart: vi.fn(() => new Promise<number>(resolve => { resolveMicStart = resolve; })),
       micCancel,
       micStopAndTranscribe: async () => ({status: 'ok', text: ''}),
       openSettings: vi.fn(async () => {}),
@@ -241,7 +201,8 @@ describe('tray DOM components', () => {
       textSnapshot: async () => ({connected: true, default_conversation_id: 'default'}),
       textSubmit: vi.fn(),
       textCancel: vi.fn(),
-      textReadHistory: async () => [],
+      textRetry: vi.fn(),
+      textDiscard: vi.fn(),
       textReadTurn: async () => null,
       onEvent: async cb => {
         callbacks.push(cb);
@@ -261,7 +222,7 @@ describe('tray DOM components', () => {
     for (const cb of callbacks) {
       cb('tray://feed', {
         presence_state: 'degraded',
-        degraded_reason: 'Jira недоступна',
+        degraded_reason: 'jira_unavailable',
         quiet_until: null,
         total_open: 1,
         active_tasks: [],
@@ -278,16 +239,41 @@ describe('tray DOM components', () => {
       });
     }
     await nextTick();
-    expect(wrapper.text()).toContain('Проблема с источником: Jira недоступна');
+    expect(wrapper.text()).toContain('Проблема с источником: Jira временно недоступна');
     expect(wrapper.text()).toContain('MR !901 по push');
 
     // Simulate rapid tap: pointerdown starts async micStart, pointerup arrives before it resolves
     const micBtn = wrapper.find('.tray-mic-btn');
-    await micBtn.trigger('pointerdown');
-    window.dispatchEvent(new Event('pointerup'));
-    resolveMicStart();
+    const pressMic = () => micBtn.element.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true, pointerId: 1, button: 0}));
+    pressMic();
+    pressMic();
+    expect(controller.state.micBusy).toBe(true);
+    expect(transport.micStart).toHaveBeenCalledTimes(1);
+    window.dispatchEvent(new PointerEvent('pointerup', {pointerId: 1}));
+    resolveMicStart(1);
     await flushPromises();
-    expect(micCancel).toHaveBeenCalledTimes(1);
+    expect(micCancel).toHaveBeenCalledExactlyOnceWith(1);
+
+    pressMic();
+    const escape = new KeyboardEvent('keydown', {key: 'Escape', cancelable: true});
+    window.dispatchEvent(escape);
+    expect(escape.defaultPrevented).toBe(true);
+    expect(transport.hide).not.toHaveBeenCalled();
+    resolveMicStart(2);
+    await flushPromises();
+    expect(micCancel).toHaveBeenLastCalledWith(2);
+    expect(controller.state.micRecording).toBe(false);
+
+    pressMic();
+    resolveMicStart(3);
+    await flushPromises();
+    expect(controller.state.micRecording).toBe(true);
+    await controller.handleEvent('tray://mic-ended', 2);
+    expect(controller.state.micRecording).toBe(true);
+    window.dispatchEvent(new PointerEvent('pointercancel', {pointerId: 1}));
+    await flushPromises();
+    expect(micCancel).toHaveBeenLastCalledWith(3);
+    expect(controller.state.micRecording).toBe(false);
     wrapper.unmount();
   });
 
@@ -346,7 +332,8 @@ describe('tray DOM components', () => {
       textSnapshot: async () => ({connected: true, default_conversation_id: 'default'}),
       textSubmit: vi.fn(),
       textCancel: vi.fn(),
-      textReadHistory: async () => [],
+      textRetry: vi.fn(),
+      textDiscard: vi.fn(),
       textReadTurn: async () => null,
       onEvent: async () => () => {},
     };
@@ -427,6 +414,8 @@ describe('tray DOM components', () => {
         quietUntil: null,
         rules: [],
         sources,
+        savePrefs: vi.fn(),
+        toggleRule: vi.fn(),
         saveGitLab: vi.fn(),
         removeGitLab: vi.fn(),
         checkGitLab: vi.fn(),
@@ -445,7 +434,7 @@ describe('tray DOM components', () => {
       },
     });
     expect(wrapper.text()).toContain('Confluence');
-    expect(wrapper.text()).toContain('Голос (STT/TTS) и Стакчан');
+    expect(wrapper.text()).toContain('Голос и Стакчан');
 
     const confInput = wrapper.find('input[placeholder="https://confluence.company.ru"]');
     await confInput.setValue('https://dirty-conf.local');
@@ -517,6 +506,8 @@ describe('tray DOM components', () => {
         quietUntil: null,
         rules: [],
         sources,
+        savePrefs: vi.fn(),
+        toggleRule: vi.fn(),
         saveGitLab: vi.fn(),
         removeGitLab: vi.fn(),
         checkGitLab: vi.fn(),
@@ -540,13 +531,13 @@ describe('tray DOM components', () => {
     const wsCheckbox = wsLabel!.find('input[type="checkbox"]');
     await wsCheckbox.setValue(true);
 
-    const portLabel = wrapper.findAll('label').find(l => l.text().includes('Порт WS'));
+    const portLabel = wrapper.findAll('label').find(l => l.text().includes('Порт WebSocket'));
     expect(portLabel).toBeDefined();
     const portInput = portLabel!.find('input[type="number"]');
     expect((portInput.element as HTMLInputElement).value).toBe('8788');
 
     await portInput.setValue('0');
-    const voiceCard = wrapper.findAll('.tray-source-card').find(c => c.text().includes('Голос (STT/TTS)'));
+    const voiceCard = wrapper.findAll('.tray-source-card').find(c => c.text().includes('Голос и Стакчан'));
     const saveBtn = voiceCard!.findAll('button').find(b => b.text() === 'Сохранить');
     await saveBtn!.trigger('click');
     await flushPromises();

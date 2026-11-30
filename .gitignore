@@ -38,6 +38,10 @@ firmware/stackchan/.pio/
 
 # OS / Editors
 .DS_Store
+
+# Audit artifacts
+.audit/
+.ui-audit/
 .idea/
 .vscode/
 *.swp

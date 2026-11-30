@@ -69,7 +69,6 @@ impl Take {
     }
 }
 
-#[allow(dead_code)]
 pub fn level(chunk: &[f32]) -> f32 {
     if chunk.is_empty() {
         return 0.0;
@@ -111,21 +110,6 @@ impl Recorder {
         level: impl Fn(f32) + Send + 'static,
         ended: impl FnOnce() + Send + 'static,
     ) -> Result<Self, String> {
-        Self::start_inner(device, Some(Box::new(level)), ended)
-    }
-
-    pub fn start_without_level(
-        device: Option<&str>,
-        ended: impl FnOnce() + Send + 'static,
-    ) -> Result<Self, String> {
-        Self::start_inner(device, None, ended)
-    }
-
-    fn start_inner(
-        device: Option<&str>,
-        level_cb: Option<Box<dyn Fn(f32) + Send>>,
-        ended: impl FnOnce() + Send + 'static,
-    ) -> Result<Self, String> {
         let device = pick(device)?;
         let (stop, stopped) = mpsc::channel::<()>();
         let (done_tx, done) = mpsc::channel();
@@ -140,24 +124,16 @@ impl Recorder {
                 let got: Shared = Default::default();
                 let into = got.clone();
                 let every = (rate / 20).max(1) as usize;
-                let mut tail = if level_cb.is_some() {
-                    Vec::with_capacity(every)
-                } else {
-                    Vec::new()
-                };
+                let mut tail = Vec::with_capacity(every);
                 let mut feed = move |data: &[f32]| {
                     let mut all = into.lock().expect("замок записи не отравлен");
-                    if let Some(cb) = level_cb.as_ref() {
-                        for s in mono(data, channels) {
-                            all.push(s);
-                            tail.push(s);
-                            if tail.len() >= every {
-                                cb(self::level(&tail));
-                                tail.clear();
-                            }
+                    for sample in mono(data, channels) {
+                        all.push(sample);
+                        tail.push(sample);
+                        if tail.len() >= every {
+                            level(self::level(&tail));
+                            tail.clear();
                         }
-                    } else {
-                        all.extend(mono(data, channels));
                     }
                 };
                 let stream_config: cpal::StreamConfig = config.into();
@@ -210,6 +186,10 @@ impl Recorder {
         Ok(Self { stop, done })
     }
 
+    pub fn cancel(self) {
+        let _ = self.stop.send(());
+    }
+
     pub fn finish(self) -> Option<Take> {
         let _ = self.stop.send(());
         self.done.recv().ok()
@@ -241,8 +221,31 @@ impl<T> Slot<T> {
         self.held = Some((mark, item));
     }
 
+    pub fn put_if_current(&mut self, mark: u64, item: T) -> Result<(), T> {
+        if self.next != mark || self.busy() {
+            return Err(item);
+        }
+        self.put(mark, item);
+        Ok(())
+    }
+
+    pub fn invalidate(&mut self) {
+        self.mark();
+    }
+
+    pub fn end_own(&mut self, mark: u64) -> Option<T> {
+        if self.next == mark {
+            self.invalidate();
+        }
+        self.take_own(mark)
+    }
+
+    pub fn take_marked(&mut self) -> Option<(u64, T)> {
+        self.held.take()
+    }
+
     pub fn take(&mut self) -> Option<T> {
-        self.held.take().map(|(_, item)| item)
+        self.take_marked().map(|(_, item)| item)
     }
 
     pub fn take_own(&mut self, mark: u64) -> Option<T> {
@@ -269,6 +272,18 @@ mod tests {
         assert!(slot.busy());
         assert_eq!(slot.take_own(second), Some("вторая"));
         assert!(!slot.busy());
+    }
+
+    #[test]
+    fn hiding_during_start_invalidates_only_the_reserved_recording() {
+        let mut slot = Slot::default();
+        let pending = slot.mark();
+        slot.invalidate();
+        assert_eq!(slot.put_if_current(pending, "old"), Err("old"));
+        let active = slot.mark();
+        assert_eq!(slot.put_if_current(active, "new"), Ok(()));
+        assert_eq!(slot.take_own(pending), None);
+        assert_eq!(slot.take_own(active), Some("new"));
     }
 
     #[test]

@@ -31,10 +31,14 @@ import {
   saveConfluenceSource,
   saveGitLabSource,
   saveJiraSource,
+  saveTelegramSource,
   saveVoiceSource,
   type SourcesHost,
 } from './sourcesClient';
+import {PromptRequest} from './text/promptRequest';
 import {createTauriTrayTransport} from './tauriTransport';
+import {createWorkSourcesActions} from './workSourcesClient';
+import type {WorkSourcesActions} from './workSourcesTypes';
 import type {
   ActionGateResponse,
   ConfluenceSourceStatus,
@@ -46,7 +50,8 @@ import type {
   RuleUpsertInput,
   SettingsTab,
   SuggestionCard,
-  TextTurnRecord,
+  TelegramSaveInput,
+  TelegramSourceStatus,
   ThemePreference,
   TrayFeedResponse,
   TrayFeedbackVerdict,
@@ -74,16 +79,25 @@ export class TrayController {
   private onChange: (() => void) | undefined;
   private onOpened: (() => void) | undefined;
   private unsubscribe: (() => void) | null = null;
-  private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private subscribing: Promise<void> | null = null;
+  private readonly prompt: PromptRequest;
+  private feedSeq = 0;
+  private sourcesSeq = 0;
+  private feedPresence: string | undefined;
   private noticeTimer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
-  private submitting = false;
-  private pendingLocalId: string | null = null;
+  private micSession: number | null = null;
+  private lastEndedMic = 0;
+  private micStartAttempt: {cancelled: boolean} | null = null;
+  private previewSeq = 0;
 
   constructor(transport: TrayTransport, state?: TrayStoreState, onChange?: () => void) {
     this.transport = transport;
     this.state = state ?? initialTrayState();
     this.onChange = onChange;
+    this.prompt = new PromptRequest(transport, this.state, () => this.notify(), text => this.setNotice(text), () => {
+      this.state.presence = this.state.connected ? presenceFromFeedState(this.feedPresence, true) : 'offline';
+    });
     if (this.transport.recordDiagnostic) {
       const recordFn = this.transport.recordDiagnostic;
       setDiagnosticReporter((source, code, detail) => {
@@ -102,7 +116,7 @@ export class TrayController {
   }
 
   private notify(): void {
-    this.onChange?.();
+    if (!this.disposed) this.onChange?.();
   }
 
   private setNotice(text: string | null): void {
@@ -127,17 +141,33 @@ export class TrayController {
     await Promise.resolve(this.transport.setPinned(shouldPin)).catch(() => {});
   }
 
-  async init(): Promise<void> {
-    const unsub = await this.transport.onEvent((name, payload) => {
-      if (!this.disposed) {
-        void this.handleEvent(name, payload);
+  subscribeEvents(): Promise<void> {
+    if (this.disposed || this.unsubscribe) return Promise.resolve();
+    if (this.subscribing) return this.subscribing;
+    this.subscribing = this.bindEvents().finally(() => { this.subscribing = null; });
+    return this.subscribing;
+  }
+
+  private async bindEvents(): Promise<void> {
+    try {
+      const detach = await this.transport.onEvent((name, payload) => {
+        if (!this.disposed) void this.handleEvent(name, payload);
+      });
+      if (this.disposed) {
+        detach();
+        return;
       }
-    });
-    if (this.disposed) {
-      unsub();
-      return;
+      this.unsubscribe = detach;
+      this.state.eventsError = null;
+    } catch (error) {
+      if (!this.disposed) this.state.eventsError = formatError(error);
     }
-    this.unsubscribe = unsub;
+    this.notify();
+  }
+
+  async init(): Promise<void> {
+    await this.subscribeEvents();
+    if (this.disposed) return;
     await this.refreshState();
     if (this.disposed) {
       return;
@@ -147,16 +177,8 @@ export class TrayController {
 
   async initSettings(initialTab: SettingsTab = 'sources'): Promise<void> {
     this.state.settingsTab = initialTab;
-    const unsub = await this.transport.onEvent((name, payload) => {
-      if (!this.disposed) {
-        void this.handleEvent(name, payload);
-      }
-    });
-    if (this.disposed) {
-      unsub();
-      return;
-    }
-    this.unsubscribe = unsub;
+    await this.subscribeEvents();
+    if (this.disposed) return;
     await this.refreshState();
     if (this.disposed) {
       return;
@@ -173,10 +195,7 @@ export class TrayController {
     this.disposed = true;
     this.unsubscribe?.();
     this.unsubscribe = null;
-    if (this.pollTimer !== null) {
-      clearInterval(this.pollTimer);
-      this.pollTimer = null;
-    }
+    this.prompt.dispose();
     if (this.noticeTimer !== null) {
       clearTimeout(this.noticeTimer);
       this.noticeTimer = null;
@@ -185,22 +204,27 @@ export class TrayController {
   }
 
   async refreshState(): Promise<void> {
+    const feedSeq = this.feedSeq;
     try {
       const runtime = await this.transport.getState();
+      if (this.disposed) return;
       this.state.serverId = runtime.server_id;
       this.state.appVersion = runtime.app_version ?? '';
-      this.state.presence = runtime.presence;
-      this.state.connected = runtime.connected;
-      this.state.prefs = runtime.prefs;
+      this.state.prefs = {...runtime.prefs, quiet_until: this.state.quietUntil};
+      if (feedSeq === this.feedSeq) {
+        this.state.presence = this.state.activePrompt ? 'thinking' : runtime.presence;
+        this.state.connected = runtime.connected;
+        this.state.prefs.quiet_until = runtime.prefs.quiet_until;
+        this.state.quietUntil = runtime.prefs.quiet_until;
+      }
       this.state.hotkey = runtime.hotkey;
       this.state.autostartEnabled = runtime.autostart_enabled;
-      this.state.quietUntil = runtime.prefs.quiet_until;
 
       const snap = await this.transport.textSnapshot().catch(() => null);
       if (snap?.default_conversation_id) {
         this.state.defaultConversationId = snap.default_conversation_id;
       }
-      if (snap?.connected) {
+      if (snap?.connected && feedSeq === this.feedSeq && !this.disposed) {
         this.state.connected = true;
       }
     } catch (err) {
@@ -212,32 +236,38 @@ export class TrayController {
   }
 
   async refreshFeed(): Promise<void> {
+    if (this.disposed) return;
+    const seq = ++this.feedSeq;
+    this.state.feedLoad = {kind: 'loading'};
+    this.notify();
     try {
       const feed = await this.transport.getFeed();
-      this.state.connected = true;
+      if (seq !== this.feedSeq || this.disposed) return;
       this.applyFeed(feed);
-      this.state.error = null;
-    } catch (err) {
-      if (isTransientDisconnectError(err)) {
+    } catch (error) {
+      if (seq !== this.feedSeq || this.disposed) return;
+      this.state.feedLoad = {kind: 'error', message: formatError(error)};
+      if (isTransientDisconnectError(error)) {
         this.state.connected = false;
         this.state.presence = 'offline';
-        this.state.error = null;
-      } else {
-        if (!this.state.connected) {
-          this.state.presence = 'offline';
-        }
-        this.state.error = formatError(err);
       }
     }
     this.notify();
   }
 
   async loadSources(): Promise<void> {
+    if (this.disposed) return;
+    const seq = ++this.sourcesSeq;
+    this.state.sourcesLoad = {kind: 'loading'};
+    this.notify();
     try {
-      this.state.sources = await this.transport.getSources();
-      this.state.sourcesLoaded = true;
-    } catch {
-      return;
+      const sources = await this.transport.getSources();
+      if (seq !== this.sourcesSeq || this.disposed) return;
+      this.state.sources = sources;
+      this.state.sourcesLoad = {kind: 'ready'};
+    } catch (error) {
+      if (seq !== this.sourcesSeq || this.disposed) return;
+      this.state.sourcesLoad = {kind: 'error', message: formatError(error)};
     }
     this.notify();
   }
@@ -264,62 +294,56 @@ export class TrayController {
   }
 
   private applyFeed(feed: TrayFeedResponse): void {
+    ++this.feedSeq;
+    this.state.feedLoad = {kind: 'ready'};
+    this.state.connected = true;
+    this.feedPresence = feed.presence_state;
     this.state.cards = feed.cards ?? [];
     this.state.activeTasks = feed.active_tasks ?? [];
     this.state.quietUntil = feed.quiet_until ?? null;
+    this.state.prefs.quiet_until = this.state.quietUntil;
     this.state.quietSummary = feed.quiet_summary ?? null;
     this.state.degradedReason = feed.degraded_reason ?? null;
     this.state.presence = presenceFromFeedState(
       feed.presence_state,
       this.state.connected,
-      this.state.activeTurnId !== null,
+      this.state.activePrompt !== null,
     );
+  }
+
+  private async reconcileFeed(feed: TrayFeedResponse | void, previousSeq: number): Promise<void> {
+    if (this.disposed) return;
+    if (feed && Array.isArray(feed.cards) && this.feedSeq === previousSeq) {
+      this.applyFeed(feed);
+      this.notify();
+    } else {
+      await this.refreshFeed();
+    }
   }
 
   prefillFromCard(card: SuggestionCard): void {
     const promptAction = card.actions?.find(action => action.kind === 'prefill_prompt' && action.prompt);
-    this.state.draft = promptAction?.prompt ?? `Поясни по «${card.title}»: на что смотреть в первую очередь?`;
+    const context = card.source_kind === 'caldav' ? [card.why_now, card.summary].filter(Boolean).join('\n') : '';
+    this.state.draft = promptAction?.prompt ?? [
+      `Поясни по «${card.title}»: на что смотреть в первую очередь?`, context,
+    ].filter(Boolean).join('\n');
     this.notify();
   }
 
   async submitPrompt(overrideText?: string): Promise<void> {
-    const raw = (overrideText ?? this.state.draft).trim();
-    if (!raw || this.submitting || this.state.activeTurnId !== null) {
-      return;
-    }
-    this.submitting = true;
-    this.state.error = null;
-    this.setNotice(null);
-    this.state.activePrompt = raw;
-    this.state.presence = 'thinking';
-    this.notify();
-
-    try {
-      const submitted = await this.transport.textSubmit(this.state.defaultConversationId, raw);
-      this.pendingLocalId = submitted.local_id;
-      this.state.draft = '';
-      await this.syncLatestTurn(submitted.local_id);
-      this.startPolling();
-    } catch (err) {
-      this.state.presence = this.state.connected ? 'idle' : 'offline';
-      this.state.error = formatError(err);
-      this.notify();
-    } finally {
-      this.submitting = false;
-    }
+    await this.prompt.submit(overrideText ?? this.state.draft);
   }
 
   async cancelPrompt(): Promise<void> {
-    if (!this.state.activeTurnId) {
-      return;
-    }
-    try {
-      await this.transport.textCancel(this.state.defaultConversationId, this.state.activeTurnId);
-      this.setNotice('Останавливаю выполнение');
-    } catch (err) {
-      this.state.error = formatError(err);
-    }
-    this.notify();
+    await this.prompt.cancel();
+  }
+
+  async resolveBlockedPrompt(action: 'retry' | 'discard'): Promise<void> {
+    await this.prompt.resolveBlocked(action);
+  }
+
+  async pollActiveTurn(): Promise<void> {
+    await this.prompt.retry();
   }
 
   clearReply(): void {
@@ -341,27 +365,21 @@ export class TrayController {
     action: 'dismiss' | 'mark_acted' | 'snooze',
     snoozeMinutes = 60,
   ): Promise<void> {
+    const seq = this.feedSeq;
     try {
       const maybeFeed = await this.transport.mutateCard(
         suggestionId,
         action,
         action === 'snooze' ? snoozeMinutes : undefined,
       );
-      if (maybeFeed && Array.isArray(maybeFeed.cards)) {
-        this.state.connected = true;
-        this.applyFeed(maybeFeed);
-        this.state.error = null;
-        this.notify();
-      } else {
-        await this.refreshFeed();
-      }
+      await this.reconcileFeed(maybeFeed, seq);
     } catch (err) {
       this.state.error = formatError(err);
       this.notify();
     }
   }
 
-  async sendFeedback(suggestionId: string, verdict: TrayFeedbackVerdict, note?: string): Promise<void> {
+  async sendFeedback(suggestionId: string, verdict: TrayFeedbackVerdict, note?: string): Promise<boolean> {
     try {
       const res = await this.transport.sendFeedback(suggestionId, verdict, note);
       if ((verdict === 'noise' || verdict === 'wrong') && res.rule_id) {
@@ -373,24 +391,23 @@ export class TrayController {
         await this.loadRules();
       }
       this.notify();
+      return true;
     } catch (err) {
       this.state.error = formatError(err);
       this.notify();
+      return false;
     }
   }
 
   async setQuietMinutes(minutes: number | null): Promise<void> {
+    const seq = this.feedSeq;
     try {
       const res = await this.transport.setQuiet(minutes ?? 0);
-      this.state.quietUntil = res.quiet_until;
-      this.state.prefs.quiet_until = res.quiet_until;
-      if (res.feed && Array.isArray(res.feed.cards)) {
-        this.state.connected = true;
-        this.applyFeed(res.feed);
-        this.notify();
-      } else {
-        await this.refreshFeed();
+      if (seq === this.feedSeq) {
+        this.state.quietUntil = res.quiet_until;
+        this.state.prefs.quiet_until = res.quiet_until;
       }
+      await this.reconcileFeed(res.feed, seq);
     } catch (err) {
       this.state.error = formatError(err);
       this.notify();
@@ -425,26 +442,40 @@ export class TrayController {
     if (!this.transport.micStart || this.state.micRecording || this.state.micBusy) {
       return;
     }
+    const attempt = {cancelled: false};
+    this.micStartAttempt = attempt;
+    this.state.micBusy = true;
     this.state.error = null;
-    try {
-      await this.transport.micStart();
-      this.state.micRecording = true;
-    } catch (err) {
-      this.state.micRecording = false;
-      this.state.error = formatError(err);
-    }
     this.notify();
+    try {
+      const session = await this.transport.micStart();
+      if (session === null || session <= this.lastEndedMic) return;
+      if (attempt.cancelled || this.disposed) {
+        await this.transport.micCancel?.(session);
+      } else {
+        this.micSession = session;
+        this.state.micRecording = true;
+      }
+    } catch (err) {
+      if (!attempt.cancelled && !this.disposed) this.state.error = formatError(err);
+    } finally {
+      this.micStartAttempt = null;
+      this.state.micBusy = false;
+      this.notify();
+    }
   }
 
   async stopAndTranscribeVoice(language?: string): Promise<string | null> {
-    if (!this.state.micRecording || !this.transport.micStopAndTranscribe) {
+    const session = this.micSession;
+    if (session === null || !this.transport.micStopAndTranscribe) {
       return null;
     }
+    this.micSession = null;
     this.state.micRecording = false;
     this.state.micBusy = true;
     this.notify();
     try {
-      const res = await this.transport.micStopAndTranscribe(language);
+      const res = await this.transport.micStopAndTranscribe(session, language);
       const text = (res.text ?? '').trim();
       if (text) {
         const prefix = this.state.draft.trimEnd();
@@ -458,19 +489,30 @@ export class TrayController {
       return null;
     } finally {
       this.state.micBusy = false;
-      await this.syncPopoverPin();
       this.notify();
     }
   }
 
   async cancelVoiceInput(): Promise<void> {
-    if (!this.state.micRecording) {
-      return;
-    }
+    if (this.micStartAttempt) this.micStartAttempt.cancelled = true;
+    const session = this.micSession;
+    if (session === null) return;
+    this.micSession = null;
     this.state.micRecording = false;
-    await this.transport.micCancel?.().catch(() => {});
-    await this.syncPopoverPin();
+    this.state.micBusy = true;
     this.notify();
+    try {
+      await this.transport.micCancel?.(session);
+    } catch (err) {
+      if (session > this.lastEndedMic && !this.disposed) {
+        this.micSession = session;
+        this.state.micRecording = true;
+      }
+      this.state.error = formatError(err);
+    } finally {
+      this.state.micBusy = false;
+      this.notify();
+    }
   }
 
   async loadRules(): Promise<void> {
@@ -507,13 +549,33 @@ export class TrayController {
   }
 
   private sourcesHost(): SourcesHost {
+    const sourcesSeq = this.sourcesSeq;
+    const feedSeq = this.feedSeq;
     return {
       transport: this.transport,
       state: this.state,
       loadSources: () => this.loadSources(),
-      applyFeed: feed => this.applyFeed(feed),
-      notify: () => this.notify(),
+      applySources: async patch => {
+        if (this.disposed) return;
+        if (!this.state.sources || sourcesSeq !== this.sourcesSeq) {
+          await this.loadSources();
+          return;
+        }
+        ++this.sourcesSeq;
+        this.state.sources = {...this.state.sources, ...patch};
+        this.state.sourcesLoad = {kind: 'ready'};
+        this.notify();
+      },
+      applyFeed: feed => this.reconcileFeed(feed, feedSeq),
     };
+  }
+
+  async saveTelegram(input: TelegramSaveInput): Promise<TelegramSourceStatus> {
+    return await saveTelegramSource(this.sourcesHost(), input);
+  }
+
+  workSourcesActions(): WorkSourcesActions {
+    return createWorkSourcesActions(() => this.sourcesHost());
   }
 
   async saveGitLab(input: {base_url: string; token: string}): Promise<GitLabSourceStatus> {
@@ -595,7 +657,7 @@ export class TrayController {
 
   async checkVoice(): Promise<Record<string, unknown>> {
     if (!this.transport.checkVoice) {
-      throw new Error('Проверка STT недоступна');
+      throw new Error('Проверка распознавания речи недоступна');
     }
     return await this.transport.checkVoice();
   }
@@ -604,6 +666,8 @@ export class TrayController {
     return {
       transport: this.transport,
       state: this.state,
+      beginPreview: () => ++this.previewSeq,
+      currentPreview: seq => !this.disposed && seq === this.previewSeq,
       syncPopoverPin: () => this.syncPopoverPin(),
       setNotice: text => this.setNotice(text),
       notify: () => this.notify(),
@@ -630,6 +694,7 @@ export class TrayController {
   }
 
   async cancelActionDraft(): Promise<void> {
+    if (!this.state.actionDraft?.pending) ++this.previewSeq;
     await cancelActionDraftAction(this.actionGateHost());
   }
 
@@ -640,7 +705,7 @@ export class TrayController {
     theme: ThemePreference;
     widget_enabled?: boolean;
     mic_device?: string | null;
-  }): Promise<void> {
+  }): Promise<boolean> {
     try {
       const res = await this.transport.savePrefs(next);
       this.state.prefs = res.prefs;
@@ -648,10 +713,13 @@ export class TrayController {
       this.state.autostartEnabled = res.autostart_enabled;
       this.setNotice(res.hotkey.conflict ? null : 'Настройки сохранены');
       this.state.error = null;
+      this.notify();
+      return true;
     } catch (err) {
       this.state.error = formatError(err);
+      this.notify();
+      return false;
     }
-    this.notify();
   }
 
   async hide(): Promise<void> {
@@ -661,8 +729,6 @@ export class TrayController {
 
   async handleEvent(name: string, payload: unknown): Promise<void> {
     if (name === 'tray://feed' && payload && typeof payload === 'object') {
-      this.state.connected = true;
-      this.state.error = null;
       this.applyFeed(payload as TrayFeedResponse);
       this.notify();
       return;
@@ -672,6 +738,10 @@ export class TrayController {
       const connected = Boolean((payload as {connected?: boolean}).connected);
       this.state.connected = connected;
       if (!connected) {
+        ++this.feedSeq;
+        ++this.sourcesSeq;
+        this.state.feedLoad = {kind: 'error', message: 'Нет связи с сервером'};
+        this.state.sourcesLoad = {kind: 'error', message: 'Нет связи с сервером'};
         this.state.presence = 'offline';
       } else if (!wasConnected) {
         await Promise.all([this.refreshFeed(), this.loadSources()]);
@@ -695,17 +765,20 @@ export class TrayController {
     }
     if (name === 'tray://settings-tab' && payload && typeof payload === 'object') {
       const tab = (payload as {tab?: string}).tab;
-      if (tab === 'general' || tab === 'sources') {
+      if (tab === 'general' || tab === 'sources' || tab === 'memory') {
         this.state.settingsTab = tab;
       }
       await Promise.all([this.loadSources(), this.loadRules(), this.loadDiagnostics()]);
       this.notify();
       return;
     }
-    if (name === 'tray://mic-ended') {
-      this.state.micRecording = false;
-      await this.syncPopoverPin();
-      this.notify();
+    if (name === 'tray://mic-ended' && typeof payload === 'number') {
+      this.lastEndedMic = Math.max(this.lastEndedMic, payload);
+      if (this.micSession === payload) {
+        this.micSession = null;
+        this.state.micRecording = false;
+        this.notify();
+      }
       return;
     }
     if (name === 'tray://quiet-hour') {
@@ -719,126 +792,7 @@ export class TrayController {
       return;
     }
     if (name === 'ui://text-event') {
-      if (!this.state.activeTurnId && !this.pendingLocalId) {
-        return;
-      }
-      if (payload && typeof payload === 'object') {
-        const ev = payload as {
-          kind?: string;
-          local_id?: string;
-          receipt?: {turn_id?: string};
-        };
-        if (
-          ev.kind === 'confirmed' &&
-          this.pendingLocalId &&
-          ev.local_id === this.pendingLocalId &&
-          ev.receipt?.turn_id
-        ) {
-          this.state.activeTurnId = ev.receipt.turn_id;
-          this.pendingLocalId = null;
-        }
-      }
-      await this.pollActiveTurn();
-    }
-  }
-
-  private startPolling(): void {
-    if (this.disposed || this.pollTimer !== null) {
-      return;
-    }
-    this.pollTimer = setInterval(() => {
-      void this.pollActiveTurn();
-    }, 350);
-  }
-
-  private stopPolling(): void {
-    if (this.pollTimer !== null) {
-      clearInterval(this.pollTimer);
-      this.pollTimer = null;
-    }
-  }
-
-  private async syncLatestTurn(localId?: string): Promise<void> {
-    const targetId = localId ?? this.pendingLocalId ?? undefined;
-    const entries = await this.transport.textReadHistory(this.state.defaultConversationId, 5);
-    const matched = entries.find(row => {
-      if (targetId) {
-        const rowInputId = row.trigger?.input_id ?? (row as {input_id?: string}).input_id;
-        if (rowInputId === targetId) {
-          return true;
-        }
-      }
-      if (row.state === 'accepted' || row.state === 'running') {
-        return true;
-      }
-      return false;
-    });
-    const latest =
-      matched ??
-      (!targetId || (entries[0]?.prompt && entries[0].prompt === this.state.activePrompt)
-        ? entries[0]
-        : undefined);
-    if (latest) {
-      this.applyTurnRecord(latest);
-    }
-  }
-
-  async pollActiveTurn(): Promise<void> {
-    if (!this.state.activeTurnId) {
-      try {
-        await this.syncLatestTurn();
-        if (!this.state.activeTurnId) {
-          this.stopPolling();
-        }
-      } catch (err) {
-        this.state.error = formatError(err);
-        this.stopPolling();
-      }
-      this.notify();
-      return;
-    }
-    try {
-      const record = await this.transport.textReadTurn(this.state.defaultConversationId, this.state.activeTurnId);
-      if (record) {
-        this.applyTurnRecord(record);
-      }
-    } catch (err) {
-      this.state.error = formatError(err);
-    }
-    this.notify();
-  }
-
-  private applyTurnRecord(record: TextTurnRecord): void {
-    if (record.state === 'accepted' || record.state === 'running') {
-      this.state.activeTurnId = record.turn_id;
-      this.pendingLocalId = null;
-      this.state.presence = 'thinking';
-      return;
-    }
-    this.state.activeTurnId = null;
-    this.pendingLocalId = null;
-    this.stopPolling();
-    const isQuiet = Boolean(this.state.quietUntil && this.state.quietUntil > new Date().toISOString());
-    this.state.presence =
-      this.state.degradedReason
-        ? 'degraded'
-        : this.state.cards.length > 0 && !isQuiet
-          ? 'attention'
-          : this.state.connected
-            ? 'idle'
-            : 'offline';
-
-    if (record.state === 'answered' && record.reply) {
-      this.state.reply = {
-        turnId: record.turn_id,
-        prompt: record.prompt ?? this.state.activePrompt ?? '',
-        text: record.reply.text,
-        state: 'answered',
-      };
-    } else if (record.state === 'failed') {
-      this.state.error = record.error ? formatError(record.error) : 'Не удалось получить ответ';
-    } else if (record.state === 'cancelled') {
-      this.setNotice('Запрос остановлен');
+      await this.prompt.handleEvent(payload);
     }
   }
 }

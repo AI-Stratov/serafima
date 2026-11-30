@@ -30,7 +30,7 @@ pub struct SavePrefsInput {
     pub mic_device: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub struct ActionGateInput {
     pub source_kind: String,
     pub action_kind: String,
@@ -42,10 +42,54 @@ pub struct ActionGateInput {
     pub content_hash: Option<String>,
     pub rewrite_instruction: Option<String>,
     pub project_key: Option<String>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub assigned_to: Option<String>,
+    #[serde(default)]
+    pub is_bookmarked: Option<bool>,
+    #[serde(default)]
+    pub is_public: Option<bool>,
+    #[serde(default)]
+    pub has_seen: Option<bool>,
+}
+
+enum ActionKindMode {
+    Comment,
+    React,
+    SentryUpdate,
 }
 
 fn is_valid_sha256_hex(raw: &str) -> bool {
     raw.len() == 64 && raw.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn insert_sentry_update_fields(payload: &mut Map<String, Value>, input: &ActionGateInput) -> Result<bool, UiError> {
+    let mut has_any = false;
+    if let Some(status) = input.status.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if !matches!(status, "resolved" | "unresolved" | "ignored" | "resolvedInNextRelease") {
+            return Err(UiError::new("bad_request", "Недопустимый статус issue Sentry"));
+        }
+        payload.insert("status".to_string(), Value::String(status.to_string()));
+        has_any = true;
+    }
+    if let Some(assigned) = input.assigned_to.as_deref() {
+        payload.insert("assigned_to".to_string(), Value::String(assigned.trim().to_string()));
+        has_any = true;
+    }
+    if let Some(flag) = input.is_bookmarked {
+        payload.insert("is_bookmarked".to_string(), Value::Bool(flag));
+        has_any = true;
+    }
+    if let Some(flag) = input.is_public {
+        payload.insert("is_public".to_string(), Value::Bool(flag));
+        has_any = true;
+    }
+    if let Some(flag) = input.has_seen {
+        payload.insert("has_seen".to_string(), Value::Bool(flag));
+        has_any = true;
+    }
+    Ok(has_any)
 }
 
 pub fn build_action_gate_request(input: &ActionGateInput) -> Result<(&'static str, &'static str, Value), UiError> {
@@ -54,14 +98,17 @@ pub fn build_action_gate_request(input: &ActionGateInput) -> Result<(&'static st
         return Err(UiError::new("bad_request", "Неизвестная операция черновика"));
     }
 
-    let (provider, command, target_field, is_react) = match (input.source_kind.trim(), input.action_kind.trim()) {
-        ("gitlab", "mr_comment") => ("gitlab", "mr_comment", "mr_url", false),
-        ("gitlab", "mr_react") => ("gitlab", "mr_react", "mr_url", true),
-        ("jira", "issue_comment" | "add_comment") => ("jira", "add_comment", "issue_key", false),
+    let (provider, command, target_field, mode) = match (input.source_kind.trim(), input.action_kind.trim()) {
+        ("gitlab", "mr_comment") => ("gitlab", "mr_comment", "mr_url", ActionKindMode::Comment),
+        ("gitlab", "mr_react") => ("gitlab", "mr_react", "mr_url", ActionKindMode::React),
+        ("jira", "issue_comment" | "add_comment") => ("jira", "add_comment", "issue_key", ActionKindMode::Comment),
+        ("sentry", "issue_update" | "update_issue") => {
+            ("sentry", "update_issue", "issue_id", ActionKindMode::SentryUpdate)
+        }
         _ => {
             return Err(UiError::new(
                 "unsupported",
-                "Это действие поддерживается только для Jira и GitLab",
+                "Это действие поддерживается только для Jira, GitLab и Sentry",
             ));
         }
     };
@@ -75,27 +122,14 @@ pub fn build_action_gate_request(input: &ActionGateInput) -> Result<(&'static st
     payload.insert("operation".to_string(), Value::String(op.to_string()));
     payload.insert(target_field.to_string(), Value::String(target.to_string()));
 
-    if let Some(project_key) = input
-        .project_key
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
+    if let Some(project_key) = input.project_key.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         payload.insert("project_key".to_string(), Value::String(project_key.to_string()));
     }
 
     let clean_body = input.body.as_deref().map(str::trim).filter(|s| !s.is_empty());
     let clean_emoji = input.emoji.as_deref().map(str::trim).filter(|s| !s.is_empty());
-    let clean_token = input
-        .preview_token
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let clean_hash = input
-        .content_hash
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
+    let clean_token = input.preview_token.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let clean_hash = input.content_hash.as_deref().map(str::trim).filter(|s| !s.is_empty());
     let clean_rewrite = input
         .rewrite_instruction
         .as_deref()
@@ -103,25 +137,39 @@ pub fn build_action_gate_request(input: &ActionGateInput) -> Result<(&'static st
         .filter(|s| !s.is_empty());
 
     match op {
-        "preview" => {
-            if is_react {
+        "preview" => match mode {
+            ActionKindMode::React => {
                 let emoji = clean_emoji.ok_or_else(|| UiError::new("bad_request", "Выбери реакцию"))?;
                 if !matches!(emoji, "thumbsup" | "eyes" | "white_check_mark") {
                     return Err(UiError::new("bad_request", "Недопустимая реакция"));
                 }
                 payload.insert("emoji".to_string(), Value::String(emoji.to_string()));
-            } else {
+            }
+            ActionKindMode::Comment => {
                 let body = clean_body.ok_or_else(|| UiError::new("bad_request", "Текст комментария пуст"))?;
                 payload.insert("body".to_string(), Value::String(body.to_string()));
             }
+            ActionKindMode::SentryUpdate => {
+                if !insert_sentry_update_fields(&mut payload, input)? {
+                    return Err(UiError::new(
+                        "bad_request",
+                        "Укажи хотя бы одно поле изменения issue Sentry",
+                    ));
+                }
+                if let Some(body) = clean_body {
+                    payload.insert("body".to_string(), Value::String(body.to_string()));
+                }
+            }
+        },
+        "rewrite" if matches!(mode, ActionKindMode::React) => {
+            return Err(UiError::new("unsupported", "У реакции нет текста для пересборки"));
         }
         "rewrite" => {
             let token = clean_token.ok_or_else(|| {
                 UiError::new("preview_token_invalid", "Нет токена черновика - собери черновик заново")
             })?;
-            let instruction = clean_rewrite.ok_or_else(|| {
-                UiError::new("bad_request", "Напиши короткую правку для пересборки черновика")
-            })?;
+            let instruction = clean_rewrite
+                .ok_or_else(|| UiError::new("bad_request", "Напиши короткую правку для пересборки черновика"))?;
             payload.insert("preview_token".to_string(), Value::String(token.to_string()));
             payload.insert(
                 "rewrite_instruction".to_string(),
@@ -129,26 +177,35 @@ pub fn build_action_gate_request(input: &ActionGateInput) -> Result<(&'static st
             );
         }
         "confirm" => {
-            let token = clean_token.ok_or_else(|| {
-                UiError::new("confirmation_required", "Для отправки нужен серверный черновик")
-            })?;
+            let token = clean_token
+                .ok_or_else(|| UiError::new("confirmation_required", "Для отправки нужен серверный черновик"))?;
             let hash = clean_hash
                 .filter(|h| is_valid_sha256_hex(h))
                 .ok_or_else(|| UiError::new("content_hash_mismatch", "Некорректная подпись черновика"))?;
             payload.insert("preview_token".to_string(), Value::String(token.to_string()));
             payload.insert("content_hash".to_string(), Value::String(hash.to_string()));
-            if is_react {
-                if let Some(emoji) = clean_emoji {
-                    payload.insert("emoji".to_string(), Value::String(emoji.to_string()));
+            match mode {
+                ActionKindMode::React => {
+                    if let Some(emoji) = clean_emoji {
+                        payload.insert("emoji".to_string(), Value::String(emoji.to_string()));
+                    }
                 }
-            } else if let Some(body) = clean_body {
-                payload.insert("body".to_string(), Value::String(body.to_string()));
+                ActionKindMode::Comment => {
+                    if let Some(body) = clean_body {
+                        payload.insert("body".to_string(), Value::String(body.to_string()));
+                    }
+                }
+                ActionKindMode::SentryUpdate => {
+                    insert_sentry_update_fields(&mut payload, input)?;
+                    if let Some(body) = clean_body {
+                        payload.insert("body".to_string(), Value::String(body.to_string()));
+                    }
+                }
             }
         }
         "cancel" => {
-            let token = clean_token.ok_or_else(|| {
-                UiError::new("preview_token_invalid", "Нет токена черновика для отмены")
-            })?;
+            let token =
+                clean_token.ok_or_else(|| UiError::new("preview_token_invalid", "Нет токена черновика для отмены"))?;
             payload.insert("preview_token".to_string(), Value::String(token.to_string()));
         }
         _ => unreachable!(),
@@ -496,11 +553,9 @@ pub async fn ui_tray_source_comment(
         operation: "confirm".to_string(),
         target: input.target,
         body: Some(input.body),
-        emoji: None,
         preview_token: input.preview_token,
         content_hash: input.content_hash,
-        rewrite_instruction: None,
-        project_key: None,
+        ..ActionGateInput::default()
     };
     ui_tray_action_gate(controller, runtime, gate_input).await
 }
@@ -526,12 +581,10 @@ pub async fn ui_tray_gitlab_react(
         action_kind: "mr_react".to_string(),
         operation: "confirm".to_string(),
         target: mr_url,
-        body: None,
         emoji: Some(emoji),
         preview_token,
         content_hash,
-        rewrite_instruction: None,
-        project_key: None,
+        ..ActionGateInput::default()
     };
     ui_tray_action_gate(controller, runtime, input).await
 }

@@ -11,6 +11,8 @@ import type {
 export interface ActionGateHost {
   readonly transport: TrayTransport;
   readonly state: TrayStoreState;
+  beginPreview(): number;
+  currentPreview(seq: number): boolean;
   syncPopoverPin(): Promise<void>;
   setNotice(text: string | null): void;
   notify(): void;
@@ -22,6 +24,7 @@ async function runPreview(
   request: ActionGateRequest,
   executedNotice: string,
 ): Promise<ActionGateResponse | null> {
+  const seq = host.beginPreview();
   if (!host.transport.actionGate) {
     host.state.error = 'Предпросмотр черновика недоступен';
     host.notify();
@@ -30,25 +33,29 @@ async function runPreview(
   host.state.error = null;
   try {
     const response = await host.transport.actionGate(request);
+    if (!host.currentPreview(seq)) return null;
     if (response.executed || response.status === 'executed') {
       host.state.actionDraft = null;
       await host.syncPopoverPin();
-      host.setNotice(executedNotice);
+      if (host.currentPreview(seq)) host.setNotice(executedNotice);
     } else if (response.draft) {
       host.state.actionDraft = {
         cardId: card.suggestion_id,
         response,
-        busy: false,
+        pending: null,
         error: null,
       };
       await host.syncPopoverPin();
     } else {
-      host.state.actionDraft = null;
-      await host.syncPopoverPin();
+      host.state.error = 'Сервер не вернул черновик - попробуй ещё раз';
+      host.notify();
+      return null;
     }
+    if (!host.currentPreview(seq)) return null;
     host.notify();
     return response;
   } catch (err) {
+    if (!host.currentPreview(seq)) return null;
     host.state.error = formatError(err);
     host.notify();
     return null;
@@ -117,10 +124,10 @@ export async function rewriteActionDraftAction(
   const active = host.state.actionDraft;
   const draft = active?.response.draft;
   const clean = instruction.trim();
-  if (!active || !draft || !draft.preview_token || !clean || !host.transport.actionGate) {
+  if (!active || active.pending || !draft || draft.action_kind === 'mr_react' || !draft.preview_token || !clean || !host.transport.actionGate) {
     return null;
   }
-  active.busy = true;
+  active.pending = 'rewrite';
   active.error = null;
   host.notify();
   try {
@@ -136,6 +143,8 @@ export async function rewriteActionDraftAction(
       request.project_key = draft.project_key;
     }
     const next = await host.transport.actionGate(request);
+    if (host.state.actionDraft !== active) return null;
+    active.pending = null;
     if (next.executed || next.status === 'executed') {
       host.state.actionDraft = null;
       await host.syncPopoverPin();
@@ -144,15 +153,19 @@ export async function rewriteActionDraftAction(
       host.state.actionDraft = {
         cardId: active.cardId,
         response: next,
-        busy: false,
+        pending: null,
         error: null,
       };
+    } else {
+      host.state.actionDraft = null;
+      await host.syncPopoverPin();
+      host.setNotice('Черновик закрыт');
     }
     host.notify();
     return next;
   } catch (err) {
-    if (host.state.actionDraft) {
-      host.state.actionDraft.busy = false;
+    if (host.state.actionDraft === active) {
+      active.pending = null;
       host.state.actionDraft.error = formatError(err);
     }
     host.notify();
@@ -165,10 +178,10 @@ export async function confirmActionDraftAction(
 ): Promise<ActionGateResponse | null> {
   const active = host.state.actionDraft;
   const draft = active?.response.draft;
-  if (!active || !draft || !draft.preview_token || !host.transport.actionGate) {
+  if (!active || active.pending || !draft || !draft.preview_token || !host.transport.actionGate) {
     return null;
   }
-  active.busy = true;
+  active.pending = 'confirm';
   active.error = null;
   host.notify();
   try {
@@ -190,6 +203,8 @@ export async function confirmActionDraftAction(
       request.emoji = draft.payload.emoji;
     }
     const next = await host.transport.actionGate(request);
+    if (host.state.actionDraft !== active) return null;
+    active.pending = null;
     if (next.executed || next.status === 'executed') {
       const label =
         draft.action_kind === 'mr_react'
@@ -202,15 +217,19 @@ export async function confirmActionDraftAction(
       host.state.actionDraft = {
         cardId: active.cardId,
         response: next,
-        busy: false,
+        pending: null,
         error: null,
       };
+    } else {
+      host.state.actionDraft = null;
+      await host.syncPopoverPin();
+      host.setNotice('Черновик закрыт');
     }
     host.notify();
     return next;
   } catch (err) {
-    if (host.state.actionDraft) {
-      host.state.actionDraft.busy = false;
+    if (host.state.actionDraft === active) {
+      active.pending = null;
       host.state.actionDraft.error = formatError(err);
     }
     host.notify();
@@ -220,6 +239,7 @@ export async function confirmActionDraftAction(
 
 export async function cancelActionDraftAction(host: ActionGateHost): Promise<void> {
   const active = host.state.actionDraft;
+  if (active?.pending) return;
   const draft = active?.response.draft;
   host.state.actionDraft = null;
   await host.syncPopoverPin();

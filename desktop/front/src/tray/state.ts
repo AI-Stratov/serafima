@@ -3,15 +3,15 @@ import type {
   ActiveTask,
   ContextRule,
   DiagnosticEntry,
-  GitLabSourceStatus,
   HotkeyState,
-  JiraSourceStatus,
   SettingsTab,
   SourcesStatus,
   SuggestionCard,
   TrayPrefs,
   TrayPresence,
 } from './types';
+
+export type LoadState = {kind: 'idle' | 'loading' | 'ready'} | {kind: 'error'; message: string};
 
 export interface TrayStoreState {
   serverId: string;
@@ -30,7 +30,11 @@ export interface TrayStoreState {
   micBusy: boolean;
   micDevices: string[];
   sources: SourcesStatus | null;
-  sourcesLoaded: boolean;
+  eventsError: string | null;
+  feedLoad: LoadState;
+  sourcesLoad: LoadState;
+  textPollError: string | null;
+  blockedPrompt: {message: string; action: 'retry' | 'discard' | null} | null;
   settingsTab: SettingsTab;
   draft: string;
   activeTurnId: string | null;
@@ -77,7 +81,11 @@ export function initialTrayState(): TrayStoreState {
     micBusy: false,
     micDevices: [],
     sources: null,
-    sourcesLoaded: false,
+    eventsError: null,
+    feedLoad: {kind: 'idle'},
+    sourcesLoad: {kind: 'idle'},
+    textPollError: null,
+    blockedPrompt: null,
     settingsTab: 'sources',
     draft: '',
     activeTurnId: null,
@@ -100,7 +108,10 @@ export function anySourceConfigured(sources: SourcesStatus | null): boolean {
   return Boolean(
     sources.gitlab?.configured ||
     sources.jira?.configured ||
-    sources.confluence?.configured,
+    sources.confluence?.configured ||
+    sources.sentry?.configured ||
+    sources.mail_calendar?.configured ||
+    (sources.telegram && 'configured' in sources.telegram && sources.telegram.configured),
   );
 }
 
@@ -140,31 +151,4 @@ export function cardActionTarget(
     }
   }
   return null;
-}
-
-export function emptyGitLabStatus(): GitLabSourceStatus {
-  return {
-    available: false,
-    configured: false,
-    instance_url: null,
-    resource_revision: 'g1',
-    watch: {available: false},
-    error: null,
-  };
-}
-
-export function emptyJiraStatus(): JiraSourceStatus {
-  return {
-    available: false,
-    managed: false,
-    configured: false,
-    token_configured: false,
-    base_url: null,
-    ca_file: null,
-    poll_jql: '',
-    poll_interval_seconds: 0,
-    token_revision: 'j1',
-    settings_revision: 's1',
-    error: null,
-  };
 }

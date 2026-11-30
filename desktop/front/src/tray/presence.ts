@@ -13,8 +13,15 @@ const SOURCE_LABELS: Readonly<Record<string, string>> = {
   jira: 'Jira',
   gitlab: 'GitLab',
   confluence: 'Confluence',
+  sentry: 'Sentry',
+  caldav: 'Календарь',
+  telegram: 'Telegram',
   voice: 'Голос',
   voice_bridge: 'Голос',
+  user_ui: 'Записано вручную',
+  company_context: 'Правила команды',
+  suggestions_feedback: 'Отзывы на карточки',
+  rule: 'Правило',
 };
 
 export function formatSourceLabel(sourceKind: string): string {
@@ -63,25 +70,20 @@ export function presenceLabel(state: PresenceSnapshot): string {
   return 'На связи, срочного нет';
 }
 
-export function widgetStatusLabel(state: {
-  readonly connected: boolean;
-  readonly presence: TrayPresence;
-  readonly quietUntil: string | null;
-  readonly cardCount: number;
-}): string {
-  if (!state.connected || state.presence === 'offline') {
-    return 'Нет связи с сервером';
+export type VoicePhase = 'idle' | 'recording' | 'transcribing';
+export type OrbState = 'idle' | 'listening' | 'working' | 'attention' | 'degraded' | 'offline';
+
+export function orbPresentation(state: PresenceSnapshot, voice: VoicePhase): {state: OrbState; label: string} {
+  if (voice === 'recording') return {state: 'listening', label: 'Слушаю'};
+  if (!state.connected || state.presence === 'offline') return {state: 'offline', label: 'Нет связи с сервером'};
+  if (state.presence === 'degraded') return {state: 'degraded', label: 'Есть сбой источника'};
+  if (voice === 'transcribing') return {state: 'working', label: 'Распознаю речь'};
+  if (state.presence === 'thinking' || state.activeTurnId || state.activeTasks?.length) {
+    return {state: 'working', label: 'Разбираю вопрос'};
   }
-  if (state.presence === 'degraded') {
-    return 'Есть сбой источника';
-  }
-  if (state.quietUntil) {
-    return 'Тихий режим';
-  }
-  if (state.cardCount > 0) {
-    return `Открыто: ${state.cardCount}`;
-  }
-  return 'Всё спокойно';
+  if (state.quietUntil) return {state: 'idle', label: 'Тихий режим'};
+  if (state.presence === 'attention') return {state: 'attention', label: 'Есть важное'};
+  return {state: 'idle', label: 'На связи'};
 }
 
 export function applyDocumentTheme(theme: ThemePreference): void {

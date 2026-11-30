@@ -1,7 +1,16 @@
+import type {
+  MailCalendarSourceStatus,
+  SentrySourceStatus,
+  TelegramFullSourceStatus,
+  WorkSourcesTransportSlice,
+} from './workSourcesTypes';
+
+export * from './workSourcesTypes';
+
 export type TrayPresence = 'idle' | 'thinking' | 'attention' | 'degraded' | 'offline';
 export type ThemePreference = 'auto' | 'light' | 'dark';
 export type TrayFeedbackVerdict = 'useful' | 'noise' | 'wrong';
-export type SettingsTab = 'sources' | 'general';
+export type SettingsTab = 'sources' | 'general' | 'memory';
 
 export type ActionGateOperation = 'preview' | 'rewrite' | 'confirm' | 'cancel';
 export type ActionGateStatus = 'preview' | 'escalated' | 'executed' | 'cancelled';
@@ -63,7 +72,7 @@ export interface ActionGateRequest {
 export interface ActiveActionDraft {
   cardId: string;
   response: ActionGateResponse;
-  busy: boolean;
+  pending: 'rewrite' | 'confirm' | null;
   error: string | null;
 }
 
@@ -147,7 +156,7 @@ export interface GitLabWatchState {
   url?: string | null;
   resource_revision?: string;
   account?: unknown;
-  last_error?: unknown;
+  reason_code?: string | null;
 }
 
 export interface GitLabSourceStatus {
@@ -209,11 +218,32 @@ export interface VoiceSourceStatus {
   error: string | null;
 }
 
+export type TelegramChatMode = 'urgent' | 'digest';
+
+export interface TelegramChat {
+  chat_id: string;
+  mode: TelegramChatMode;
+  title?: string;
+}
+
+export interface TelegramSaveInput {
+  settings_revision: string;
+  allowed_chats: TelegramChat[];
+}
+
+export interface TelegramSourceStatus extends TelegramSaveInput {
+  managed: boolean;
+  configured: boolean;
+}
+
 export interface SourcesStatus {
+  telegram?: TelegramFullSourceStatus | {error: {code: string; message: string}};
   gitlab: GitLabSourceStatus;
   jira: JiraSourceStatus;
   confluence?: ConfluenceSourceStatus;
   voice?: VoiceSourceStatus;
+  sentry?: SentrySourceStatus;
+  mail_calendar?: MailCalendarSourceStatus;
 }
 
 export interface ContextRule {
@@ -233,6 +263,13 @@ export interface RuleUpsertInput {
   enabled?: boolean;
 }
 
+export interface OutboxCommand {
+  local_id: string;
+  state: 'pending' | 'confirmed' | 'blocked';
+  receipt?: {turn_id?: string} | null;
+  error?: string | null;
+}
+
 export interface TextReply {
   reply_id: string;
   text: string;
@@ -248,10 +285,11 @@ export interface TextTurnRecord {
   error?: {code?: string; message?: string} | null;
 }
 
-export interface TrayTransport {
+export interface TrayTransport extends WorkSourcesTransportSlice {
   getState(): Promise<TrayRuntimeState>;
   getFeed(): Promise<TrayFeedResponse>;
   getSources(): Promise<SourcesStatus>;
+  saveTelegram?(input: TelegramSaveInput): Promise<TelegramSourceStatus>;
   saveGitLab(input: {
     base_url: string;
     token: string;
@@ -343,9 +381,9 @@ export interface TrayTransport {
     autostart_enabled: boolean;
   }>;
   micDevices?: () => Promise<string[]>;
-  micStart?: () => Promise<void>;
-  micCancel?: () => Promise<void>;
-  micStopAndTranscribe?: (language?: string) => Promise<{status: string; text: string}>;
+  micStart?: () => Promise<number | null>;
+  micCancel?: (session: number) => Promise<void>;
+  micStopAndTranscribe?: (session: number, language?: string) => Promise<{status: string; text: string}>;
   openSettings?: (tab?: SettingsTab) => Promise<void>;
   closeSettings?: () => Promise<void>;
   getDiagnostics?: () => Promise<DiagnosticEntry[]>;
@@ -354,10 +392,11 @@ export interface TrayTransport {
   openUrl(url: string): Promise<void>;
   hide(): Promise<void>;
   setPinned(pinned: boolean): Promise<void>;
-  textSnapshot(): Promise<{connected: boolean; default_conversation_id?: string}>;
+  textSnapshot(): Promise<{connected: boolean; default_conversation_id?: string; commands?: OutboxCommand[]}>;
   textSubmit(conversationId: string, text: string): Promise<{local_id: string}>;
   textCancel(conversationId: string, turnId: string): Promise<void>;
-  textReadHistory(conversationId: string, limit?: number): Promise<TextTurnRecord[]>;
+  textRetry(localId: string): Promise<void>;
+  textDiscard(localId: string): Promise<void>;
   textReadTurn(conversationId: string, turnId: string): Promise<TextTurnRecord | null>;
   onEvent(handler: (name: string, payload: unknown) => void): Promise<() => void>;
 }

@@ -7,7 +7,7 @@ use serde_json::json;
 use tauri_plugin_global_shortcut::Shortcut;
 
 use super::hotkey::apply_hotkey_with;
-use super::sources::gitlab_source_from;
+use super::sources::{gitlab_source_from, optional_source};
 use super::*;
 
 fn temp_dir(name: &str) -> PathBuf {
@@ -207,11 +207,8 @@ fn build_action_gate_request_matches_wire_contract_and_omits_nulls() {
         operation: "preview".into(),
         target: "SIG-1692".into(),
         body: Some("Проверю после созвона".into()),
-        emoji: None,
-        preview_token: None,
-        content_hash: None,
-        rewrite_instruction: None,
         project_key: Some("SIG".into()),
+        ..ActionGateInput::default()
     })
     .unwrap();
     assert_eq!(preview.0, "jira");
@@ -226,19 +223,21 @@ fn build_action_gate_request_matches_wire_contract_and_omits_nulls() {
     assert!(!obj.contains_key("rewrite_instruction"));
     assert!(!obj.contains_key("emoji"));
 
-    let rewrite = build_action_gate_request(&ActionGateInput {
+    let mut rewrite_input = ActionGateInput {
         source_kind: "gitlab".into(),
         action_kind: "mr_comment".into(),
         operation: "rewrite".into(),
         target: "https://git.example/team/app/-/merge_requests/12".into(),
-        body: None,
-        emoji: None,
         preview_token: Some("ag_tok_1".into()),
-        content_hash: None,
         rewrite_instruction: Some("короче".into()),
-        project_key: None,
-    })
-    .unwrap();
+        ..ActionGateInput::default()
+    };
+    let rewrite = build_action_gate_request(&rewrite_input).unwrap();
+    rewrite_input.action_kind = "mr_react".into();
+    assert_eq!(
+        build_action_gate_request(&rewrite_input).unwrap_err().code,
+        "unsupported"
+    );
     assert_eq!(rewrite.0, "gitlab");
     assert_eq!(rewrite.1, "mr_comment");
     let robj = rewrite.2.as_object().unwrap();
@@ -253,12 +252,10 @@ fn build_action_gate_request_matches_wire_contract_and_omits_nulls() {
         action_kind: "mr_react".into(),
         operation: "confirm".into(),
         target: "https://git.example/team/app/-/merge_requests/12".into(),
-        body: None,
         emoji: Some("thumbsup".into()),
         preview_token: Some("ag_tok_2".into()),
         content_hash: Some(valid_hash.clone()),
-        rewrite_instruction: None,
-        project_key: None,
+        ..ActionGateInput::default()
     })
     .unwrap();
     assert_eq!(confirm.0, "gitlab");
@@ -276,11 +273,9 @@ fn build_action_gate_request_matches_wire_contract_and_omits_nulls() {
         operation: "confirm".into(),
         target: "SIG-1".into(),
         body: Some("hi".into()),
-        emoji: None,
         preview_token: Some("ag_tok_3".into()),
         content_hash: Some("not-a-sha256".into()),
-        rewrite_instruction: None,
-        project_key: None,
+        ..ActionGateInput::default()
     });
     assert_eq!(bad_confirm.unwrap_err().code, "content_hash_mismatch");
 
@@ -290,16 +285,71 @@ fn build_action_gate_request_matches_wire_contract_and_omits_nulls() {
         action_kind: "issue_comment".into(),
         operation: "cancel".into(),
         target: "SIG-1".into(),
-        body: None,
-        emoji: None,
         preview_token: Some("ag_tok_4".into()),
-        content_hash: None,
-        rewrite_instruction: None,
-        project_key: None,
+        ..ActionGateInput::default()
     })
     .unwrap();
     assert_eq!(cancel.2["operation"], "cancel");
     assert_eq!(cancel.2["preview_token"], "ag_tok_4");
+
+    // Sentry issue update preview + confirm + invalid status guard
+    let sentry_preview = build_action_gate_request(&ActionGateInput {
+        source_kind: "sentry".into(),
+        action_kind: "issue_update".into(),
+        operation: "preview".into(),
+        target: "4291".into(),
+        status: Some("resolved".into()),
+        assigned_to: Some("dev@example.org".into()),
+        project_key: Some("acme".into()),
+        ..ActionGateInput::default()
+    })
+    .unwrap();
+    assert_eq!(sentry_preview.0, "sentry");
+    assert_eq!(sentry_preview.1, "update_issue");
+    assert_eq!(sentry_preview.2["issue_id"], "4291");
+    assert_eq!(sentry_preview.2["status"], "resolved");
+    assert_eq!(sentry_preview.2["assigned_to"], "dev@example.org");
+    assert_eq!(sentry_preview.2["project_key"], "acme");
+
+    let sentry_bad = build_action_gate_request(&ActionGateInput {
+        source_kind: "sentry".into(),
+        action_kind: "update_issue".into(),
+        operation: "preview".into(),
+        target: "4291".into(),
+        status: Some("closed".into()),
+        ..ActionGateInput::default()
+    });
+    assert_eq!(sentry_bad.unwrap_err().code, "bad_request");
+
+    let sentry_empty = build_action_gate_request(&ActionGateInput {
+        source_kind: "sentry".into(),
+        action_kind: "issue_update".into(),
+        operation: "preview".into(),
+        target: "4291".into(),
+        ..ActionGateInput::default()
+    });
+    assert_eq!(sentry_empty.unwrap_err().code, "bad_request");
+}
+
+#[tokio::test]
+async fn optional_source_skips_absent_instances_and_preserves_failure() {
+    let failed = || async { Err::<(), _>(crate::ui::UiError::new("disconnected", "Нет связи")) };
+    let mut polled = false;
+    let skipped = optional_source(&[], "telegram", async {
+        polled = true;
+        Ok(())
+    })
+    .await;
+    assert!(skipped.is_none());
+    assert!(!polled);
+    assert_eq!(
+        optional_source(&["telegram".into()], "telegram", failed())
+            .await
+            .unwrap()
+            .unwrap_err()
+            .code,
+        "disconnected"
+    );
 }
 
 #[test]
@@ -311,6 +361,7 @@ fn gitlab_source_from_builds_watch_url_and_defaults_gw1() {
     }));
     let watch = Ok(json!({
         "enabled": true,
+        "reason_code": "account_changed",
         "project": {
             "instance_url": "https://git.example.ru/",
             "path_with_namespace": "team/service",
@@ -320,6 +371,7 @@ fn gitlab_source_from_builds_watch_url_and_defaults_gw1() {
     let source = gitlab_source_from(conn, watch);
     assert_eq!(source["watch"]["url"], "https://git.example.ru/team/service");
     assert_eq!(source["watch"]["resource_revision"], "gw1");
+    assert_eq!(source["watch"]["reason_code"], "account_changed");
 }
 
 #[test]

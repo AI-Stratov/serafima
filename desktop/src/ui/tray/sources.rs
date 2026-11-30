@@ -1,5 +1,6 @@
 //! Source connection status projections and credential/settings mutations for tray UI.
 
+use std::future::Future;
 use std::sync::atomic::Ordering;
 
 use serde::Deserialize;
@@ -86,7 +87,7 @@ pub(crate) fn gitlab_source_from(conn: Result<Value, UiError>, watch: Result<Val
                     "url": watch_url_from(&w),
                     "resource_revision": w.get("resource_revision").and_then(Value::as_str).unwrap_or("gw1"),
                     "account": w.get("account"),
-                    "last_error": w.get("last_error"),
+                    "reason_code": w.get("reason_code").and_then(Value::as_str),
                 }),
                 Err(_) => json!({ "available": false }),
             };
@@ -219,21 +220,72 @@ pub(crate) fn voice_source_from(conn: Result<Value, UiError>) -> Value {
     }
 }
 
+pub(super) async fn optional_source<T>(
+    instances: &[String],
+    id: &str,
+    load: impl Future<Output = Result<T, UiError>>,
+) -> Option<Result<T, UiError>> {
+    if instances.iter().any(|instance| instance == id) {
+        Some(load.await)
+    } else {
+        None
+    }
+}
+
 #[tauri::command]
 pub async fn ui_tray_sources_status(controller: State<'_, Controller>) -> Result<Value, UiError> {
-    let (gl_conn, gl_watch, jira_conn, conf_conn, voice_conn) = tokio::join!(
+    let catalog = controller.catalog_get().await?;
+    let instances = &catalog.instance_ids;
+    let (gl_conn, gl_watch, jira_conn, conf_conn, voice_conn, sentry_conn, mail_cal_conn, telegram_conn) = tokio::join!(
         controller.direct_query("gitlab", "connection", json!({})),
         controller.direct_query("gitlab", "watch_status", json!({})),
         controller.direct_query("jira", "connection", json!({})),
-        controller.direct_query("confluence", "connection", json!({})),
-        controller.direct_query("voice_bridge", "connection", json!({})),
+        optional_source(
+            instances,
+            "confluence",
+            controller.direct_query("confluence", "connection", json!({}))
+        ),
+        optional_source(
+            instances,
+            "voice_bridge",
+            controller.direct_query("voice_bridge", "connection", json!({}))
+        ),
+        optional_source(
+            instances,
+            "sentry",
+            controller.direct_query("sentry", "connection", json!({}))
+        ),
+        optional_source(
+            instances,
+            "mail_calendar",
+            controller.direct_query("mail_calendar", "connection", json!({}))
+        ),
+        optional_source(
+            instances,
+            super::telegram::INSTANCE,
+            controller.direct_query(super::telegram::INSTANCE, "connection", json!({}))
+        ),
     );
-    Ok(json!({
+    let mut sources = json!({
         "gitlab": gitlab_source_from(gl_conn, gl_watch),
         "jira": jira_source_from(jira_conn),
-        "confluence": confluence_source_from(conf_conn),
-        "voice": voice_source_from(voice_conn),
-    }))
+    });
+    if let Some(connection) = conf_conn {
+        sources["confluence"] = confluence_source_from(connection);
+    }
+    if let Some(connection) = voice_conn {
+        sources["voice"] = voice_source_from(connection);
+    }
+    if let Some(connection) = sentry_conn {
+        sources["sentry"] = super::work_sources::sentry_source_from(connection);
+    }
+    if let Some(connection) = mail_cal_conn {
+        sources["mail_calendar"] = super::work_sources::mail_calendar_source_from(connection);
+    }
+    if let Some(connection) = telegram_conn {
+        sources["telegram"] = super::work_sources::telegram_full_source_from(connection);
+    }
+    Ok(sources)
 }
 
 #[tauri::command]

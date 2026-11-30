@@ -1,6 +1,9 @@
 <script setup lang="ts">
-import {reactive, ref, watch} from 'vue';
+import {computed, reactive, ref, watch} from 'vue';
 import SourceConnectionCard from './SourceConnectionCard.vue';
+import TelegramChats from './sources/TelegramChats.vue';
+import WorkSourcesSettings from './WorkSourcesSettings.vue';
+import MemoryTab from './memory/MemoryTab.vue';
 import TrayGeneralSettings from './TrayGeneralSettings.vue';
 import type {
   ContextRule,
@@ -8,9 +11,13 @@ import type {
   HotkeyState,
   SettingsTab,
   SourcesStatus,
-  ThemePreference,
+  TelegramSaveInput,
+  TelegramSourceStatus,
+  TrayTransport,
   TrayPrefs,
+  WorkSourcesActions,
 } from './types';
+import {formatError} from './errors';
 import {useActionFeedback} from './useActionFeedback';
 
 const DEFAULT_JQL = 'assignee = currentUser() AND resolution = Unresolved ORDER BY updated DESC';
@@ -23,7 +30,11 @@ const props = defineProps<{
   autostartEnabled: boolean;
   quietUntil: string | null;
   rules: ContextRule[];
+  savePrefs: (prefs: Parameters<TrayTransport['savePrefs']>[0]) => Promise<boolean>;
+  toggleRule: (ruleId: string, enabled: boolean) => Promise<void>;
   sources: SourcesStatus | null;
+  workSources?: WorkSourcesActions;
+  saveTelegram?: (input: TelegramSaveInput) => Promise<TelegramSourceStatus>;
   saveGitLab: (input: {base_url: string; token: string}) => Promise<unknown>;
   removeGitLab: () => Promise<unknown>;
   checkGitLab: () => Promise<Record<string, unknown>>;
@@ -74,21 +85,22 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   changeTab: [tab: SettingsTab];
-  savePrefs: [
-    next: {
-      hotkey: string;
-      sound_enabled: boolean;
-      autostart: boolean;
-      theme: ThemePreference;
-      widget_enabled: boolean;
-      mic_device: string | null;
-    },
-  ];
   setQuiet: [minutes: number | null];
-  toggleRule: [ruleId: string, enabled: boolean];
   clearDiagnostics: [];
-  close: [];
 }>();
+
+const sourceErrors = computed(() => {
+  const sources = props.sources;
+  const unavailable = (source?: {available: boolean; error: string | null}) =>
+    source && !source.available ? formatError(source.error || 'Не удалось загрузить настройки источника') : undefined;
+  return {
+    gitlab: unavailable(sources?.gitlab),
+    jira: unavailable(sources?.jira),
+    confluence: unavailable(sources?.confluence),
+    voice: unavailable(sources?.voice),
+    telegram: sources?.telegram && 'error' in sources.telegram ? formatError(sources.telegram.error) : undefined,
+  };
+});
 
 const gitlabStatus = useActionFeedback();
 const jiraStatus = useActionFeedback();
@@ -192,7 +204,7 @@ function onSaveGitLab(): Promise<void> {
 function onCheckGitLab(): Promise<void> {
   return gitlabStatus.run(async () => {
     const res = await props.checkGitLab();
-    const who = (res?.account as {username?: string} | undefined)?.username;
+    const who = typeof res.username === 'string' ? res.username : '';
     return who ? `Связь есть (${who})` : 'Связь с GitLab подтверждена';
   });
 }
@@ -205,6 +217,17 @@ function onRemoveGitLab(): Promise<void> {
   });
 }
 
+function watchReasonLabel(code: string): string {
+  switch (code) {
+    case 'account_changed': return 'Аккаунт GitLab изменился. Проверь подключение и включи наблюдение снова.';
+    case 'not_configured': return 'Для наблюдения нужен токен GitLab.';
+    case 'rate_limited': return 'GitLab ограничил частоту запросов. Наблюдение продолжится позже.';
+    case 'gitlab_timeout': return 'GitLab не ответил при проверке новых запросов на слияние.';
+    case 'watch_item_capacity': return 'Очередь наблюдения заполнена. Новые запросы появятся после обработки текущих.';
+    default: return 'Не удалось обновить наблюдение. Проверь подключение к GitLab.';
+  }
+}
+
 function onSaveWatch(): Promise<void> {
   return gitlabStatus.run(async () => {
     await props.configureGitLabWatch({
@@ -213,7 +236,7 @@ function onSaveWatch(): Promise<void> {
     });
     gitlabDirty.value = false;
     if (gitlabForm.watchEnabled) {
-      return 'Наблюдение за MR включено';
+      return 'Наблюдение за запросами на слияние включено';
     }
     return gitlabForm.watchUrl.trim()
       ? 'Наблюдение выключено - поставь галочку выше, чтобы включить'
@@ -353,7 +376,7 @@ function onCheckVoice(): Promise<void> {
   return voiceStatus.run(async () => {
     const res = await checkFn();
     const latency = typeof res?.latency_ms === 'number' ? ` (${res.latency_ms} мс)` : '';
-    return `STT отвечает${latency}`;
+    return `Сервис распознавания отвечает${latency}`;
   });
 }
 
@@ -365,7 +388,7 @@ function onRemoveVoiceToken(): Promise<void> {
   return voiceStatus.run(async () => {
     await removeFn();
     voiceForm.sttToken = '';
-    return 'Токен STT удалён';
+    return 'Токен речевого сервиса удалён';
   });
 }
 </script>
@@ -391,12 +414,22 @@ function onRemoveVoiceToken(): Promise<void> {
       >
         Общее
       </button>
+      <button
+        type="button"
+        role="tab"
+        :aria-selected="tab === 'memory'"
+        :class="['tray-tab', {'tray-tab--active': tab === 'memory'}]"
+        @click="emit('changeTab', 'memory')"
+      >
+        Память
+      </button>
     </div>
 
-    <template v-if="tab === 'sources'">
+    <template v-if="tab === 'sources' && sources">
       <SourceConnectionCard
         title="GitLab"
         :connected="Boolean(sources?.gitlab?.configured)"
+        :load-error="sourceErrors.gitlab"
         :message="gitlabStatus.state.message"
         :is-error="gitlabStatus.state.isError"
       >
@@ -412,7 +445,7 @@ function onRemoveVoiceToken(): Promise<void> {
         </label>
 
         <label class="tray-settings-row">
-          <span>Токен доступа (PAT)</span>
+          <span>Личный токен доступа</span>
           <input
             v-model="gitlabForm.token"
             type="password"
@@ -445,17 +478,20 @@ function onRemoveVoiceToken(): Promise<void> {
             :disabled="gitlabStatus.state.busy"
             @click="onRemoveGitLab"
           >
-            Отключить
+            Удалить токен
           </button>
         </template>
 
         <template #extra>
+          <p v-if="sources.gitlab.watch.reason_code" class="tray-card-meta" role="status">
+            {{ watchReasonLabel(sources.gitlab.watch.reason_code) }}
+          </p>
           <label class="tray-settings-check">
-            <span>Следить за входящими MR</span>
+            <span>Следить за входящими запросами на слияние</span>
             <input v-model="gitlabForm.watchEnabled" type="checkbox" @change="gitlabDirty = true">
           </label>
           <label class="tray-settings-row">
-            <span>URL проекта (или MR) для наблюдения</span>
+            <span>Ссылка на проект или запрос на слияние</span>
             <input
               v-model="gitlabForm.watchUrl"
               type="url"
@@ -468,7 +504,7 @@ function onRemoveVoiceToken(): Promise<void> {
             <button
               type="button"
               class="tray-chip-btn"
-              :disabled="gitlabStatus.state.busy || !sources?.gitlab?.configured"
+              :disabled="gitlabStatus.state.busy || !sources.gitlab.watch.available || !sources.gitlab.configured"
               @click="onSaveWatch"
             >
               Сохранить наблюдение
@@ -480,6 +516,7 @@ function onRemoveVoiceToken(): Promise<void> {
       <SourceConnectionCard
         title="Jira Server / Data Center"
         :connected="Boolean(sources?.jira?.configured)"
+        :load-error="sourceErrors.jira"
         :message="jiraStatus.state.message"
         :is-error="jiraStatus.state.isError"
       >
@@ -495,17 +532,17 @@ function onRemoveVoiceToken(): Promise<void> {
         </label>
 
         <label class="tray-settings-row">
-          <span>Токен доступа (PAT)</span>
+          <span>Личный токен доступа</span>
           <input
             v-model="jiraForm.token"
             type="password"
             class="tray-input tray-input--secret"
-            :placeholder="sources?.jira?.token_configured ? 'Сохранён - оставь пустым или введи новый' : 'Personal Access Token'"
+            :placeholder="sources?.jira?.token_configured ? 'Сохранён - оставь пустым или введи новый' : 'Личный токен доступа'"
           >
         </label>
 
         <label class="tray-settings-row">
-          <span>JQL-фильтр задач</span>
+          <span>Поисковый запрос Jira (JQL)</span>
           <input
             v-model="jiraForm.pollJql"
             type="text"
@@ -582,9 +619,10 @@ function onRemoveVoiceToken(): Promise<void> {
       </SourceConnectionCard>
 
       <SourceConnectionCard
-        v-if="sources?.confluence?.available"
+        v-if="sources?.confluence"
         title="Confluence"
         :connected="Boolean(sources?.confluence?.configured)"
+        :load-error="sourceErrors.confluence"
         :message="confluenceStatus.state.message"
         :is-error="confluenceStatus.state.isError"
       >
@@ -600,12 +638,12 @@ function onRemoveVoiceToken(): Promise<void> {
         </label>
 
         <label class="tray-settings-row">
-          <span>Токен доступа (PAT)</span>
+          <span>Личный токен доступа</span>
           <input
             v-model="confluenceForm.token"
             type="password"
             class="tray-input tray-input--secret"
-            :placeholder="sources?.confluence?.token_configured ? 'Сохранён - оставь пустым или введи новый' : 'Personal Access Token'"
+            :placeholder="sources?.confluence?.token_configured ? 'Сохранён - оставь пустым или введи новый' : 'Личный токен доступа'"
           >
         </label>
 
@@ -669,17 +707,33 @@ function onRemoveVoiceToken(): Promise<void> {
         </template>
       </SourceConnectionCard>
 
+      <TelegramChats
+        v-if="sources.telegram && saveTelegram && !workSources"
+        :key="serverId"
+        :source="'error' in sources.telegram ? null : sources.telegram"
+        :load-error="sourceErrors.telegram"
+        :save="saveTelegram"
+      />
+
+      <WorkSourcesSettings
+        v-if="workSources"
+        :sources="sources"
+        :actions="workSources"
+        :server-id="serverId"
+      />
+
       <SourceConnectionCard
-        v-if="sources?.voice?.available"
-        title="Голос (STT/TTS) и Стакчан"
+        v-if="sources?.voice"
+        title="Голос и Стакчан"
         :connected="Boolean(sources?.voice?.stt_configured)"
-        connected-label="STT готов"
-        disconnected-label="STT не задан"
+        connected-label="Распознавание настроено"
+        disconnected-label="Распознавание не настроено"
+        :load-error="sourceErrors.voice"
         :message="voiceStatus.state.message"
         :is-error="voiceStatus.state.isError"
       >
         <label class="tray-settings-row">
-          <span>URL сервиса распознавания (STT)</span>
+          <span>Адрес сервиса распознавания речи</span>
           <input
             v-model="voiceForm.sttUrl"
             type="url"
@@ -690,7 +744,7 @@ function onRemoveVoiceToken(): Promise<void> {
         </label>
 
         <label class="tray-settings-row">
-          <span>Токен STT/TTS (опционально)</span>
+          <span>Токен речевого сервиса (если нужен)</span>
           <input
             v-model="voiceForm.sttToken"
             type="password"
@@ -701,7 +755,7 @@ function onRemoveVoiceToken(): Promise<void> {
 
         <div class="tray-card-actions">
           <label class="tray-settings-row tray-settings-row--grow">
-            <span>Модель STT</span>
+            <span>Модель распознавания</span>
             <input v-model="voiceForm.sttModel" type="text" class="tray-input" @input="voiceDirty = true">
           </label>
           <label class="tray-settings-row tray-settings-row--narrow">
@@ -717,7 +771,7 @@ function onRemoveVoiceToken(): Promise<void> {
 
         <div v-if="voiceForm.wsEnabled" class="tray-card-actions">
           <label class="tray-settings-row tray-settings-row--port">
-            <span>Порт WS</span>
+            <span>Порт WebSocket</span>
             <input v-model.number="voiceForm.port" type="number" min="1024" max="65535" class="tray-input" @input="voiceDirty = true">
           </label>
           <label class="tray-settings-row tray-settings-row--grow">
@@ -732,12 +786,12 @@ function onRemoveVoiceToken(): Promise<void> {
             class="tray-quiet-link"
             @click="voiceForm.showTts = !voiceForm.showTts"
           >
-            {{ voiceForm.showTts ? 'Скрыть озвучку (TTS)' : 'Синтез речи (TTS) для Стакчана' }}
+            {{ voiceForm.showTts ? 'Скрыть озвучку' : 'Озвучка для Стакчана' }}
           </button>
         </div>
         <template v-if="voiceForm.showTts">
           <label class="tray-settings-row">
-            <span>URL TTS</span>
+            <span>Адрес сервиса озвучки</span>
             <input
               v-model="voiceForm.ttsUrl"
               type="url"
@@ -748,7 +802,7 @@ function onRemoveVoiceToken(): Promise<void> {
           </label>
           <div class="tray-card-actions">
             <label class="tray-settings-row tray-settings-row--grow">
-              <span>Модель TTS</span>
+              <span>Модель озвучки</span>
               <input v-model="voiceForm.ttsModel" type="text" class="tray-input" @input="voiceDirty = true">
             </label>
             <label class="tray-settings-row tray-settings-row--port">
@@ -773,7 +827,7 @@ function onRemoveVoiceToken(): Promise<void> {
             :disabled="voiceStatus.state.busy || !sources?.voice?.stt_configured"
             @click="onCheckVoice"
           >
-            Проверить STT
+            Проверить распознавание
           </button>
           <button
             v-if="sources?.voice?.stt_token_configured"
@@ -788,8 +842,9 @@ function onRemoveVoiceToken(): Promise<void> {
       </SourceConnectionCard>
     </template>
 
+    <MemoryTab v-else-if="tab === 'memory'" :key="serverId" :server-id="serverId ?? ''" />
     <TrayGeneralSettings
-      v-else
+      v-else-if="tab === 'general'"
       :prefs="prefs"
       :hotkey="hotkey"
       :autostart-enabled="autostartEnabled"
@@ -801,11 +856,10 @@ function onRemoveVoiceToken(): Promise<void> {
       :diagnostics="diagnostics"
       :server-id="serverId"
       :connected="connected"
-      @save-prefs="next => emit('savePrefs', next)"
+      :save-prefs="savePrefs"
       @set-quiet="mins => emit('setQuiet', mins)"
-      @toggle-rule="(id, enabled) => emit('toggleRule', id, enabled)"
+      :toggle-rule="toggleRule"
       @clear-diagnostics="emit('clearDiagnostics')"
-      @close="emit('close')"
     />
   </section>
 </template>

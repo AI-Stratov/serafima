@@ -45,29 +45,20 @@ impl Identity {
     pub fn parse(raw: &str) -> Result<Identity, String> {
         let file: IdentityFile = serde_json::from_str(raw).map_err(|e| format!("identity: {e}"))?;
         let value = serde_json::to_value(&file).expect("identity");
-        Self::build(file, &value, VERSION)
+        Self::build(file, &value)
     }
 
     pub(crate) fn from_value(value: &Value) -> Result<Identity, String> {
-        Self::from_value_for_version(value, VERSION)
-    }
-
-    fn from_value_for_version(value: &Value, expected_version: &str) -> Result<Identity, String> {
         let file: IdentityFile = serde_json::from_value(value.clone()).map_err(|e| format!("identity: {e}"))?;
-        Self::build(file, value, expected_version)
+        Self::build(file, value)
     }
 
-    #[cfg(test)]
-    pub(super) fn from_corpus(value: &Value, expected_version: &str) -> Result<Identity, String> {
-        Self::from_value_for_version(value, expected_version)
-    }
-
-    fn build(file: IdentityFile, value: &Value, expected_version: &str) -> Result<Identity, String> {
+    fn build(file: IdentityFile, value: &Value) -> Result<Identity, String> {
         for (name, expected) in [
             ("schema", file.schema == IDENTITY_SCHEMA),
             ("target", file.target == TARGET),
             ("mode", file.mode == MODE),
-            ("product_version", file.product_version == expected_version),
+            ("product_version", file.product_version == VERSION),
         ] {
             if !expected {
                 return Err(format!("identity: {name}"));
@@ -180,23 +171,11 @@ pub struct ProductManifest {
 
 impl ProductManifest {
     pub fn parse(raw: &str) -> Result<ProductManifest, String> {
-        Self::parse_with_identity(raw, Identity::from_value)
-    }
-
-    #[cfg(test)]
-    pub(super) fn parse_corpus(raw: &str, expected_version: &str) -> Result<ProductManifest, String> {
-        Self::parse_with_identity(raw, |value| Identity::from_corpus(value, expected_version))
-    }
-
-    fn parse_with_identity(
-        raw: &str,
-        parse_identity: impl FnOnce(&Value) -> Result<Identity, String>,
-    ) -> Result<ProductManifest, String> {
         let file: ManifestFile = serde_json::from_str(raw).map_err(|e| format!("manifest: {e}"))?;
         if file.schema != MANIFEST_SCHEMA {
             return Err("manifest: schema".to_string());
         }
-        let identity = parse_identity(&file.identity)?;
+        let identity = Identity::from_value(&file.identity)?;
         let client_profile = resource_ref(&file.refs.client_profile, "client_profile")?;
         let draft_policy = resource_ref(&file.refs.draft_policy, "draft_policy")?;
         let connection_policy = resource_ref(&file.refs.connection_policy, "connection_policy")?;

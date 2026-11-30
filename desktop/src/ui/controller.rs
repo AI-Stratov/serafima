@@ -292,6 +292,7 @@ impl Controller {
         op: &str,
         instance_id: &str,
         extra: serde_json::Map<String, Value>,
+        request_id: &str,
     ) -> Result<Value, UiError> {
         for attempt in 0..2 {
             let catalog = if attempt == 0 {
@@ -306,7 +307,7 @@ impl Controller {
                 .ok_or_else(|| UiError::new("bad_catalog", "в каталоге нет host_epoch"))?
                 .to_string();
             let mut wire = serde_json::Map::with_capacity(extra.len() + 4);
-            wire.insert("request_id".into(), json!(journal::new_request_id()));
+            wire.insert("request_id".into(), json!(request_id));
             wire.insert("host_epoch".into(), json!(host_epoch));
             wire.insert("catalog_revision".into(), json!(catalog.revision));
             wire.insert("instance_id".into(), json!(instance_id));
@@ -333,7 +334,8 @@ impl Controller {
         let mut extra = serde_json::Map::with_capacity(2);
         extra.insert("query_id".into(), json!(query_id));
         extra.insert("input".into(), input);
-        self.direct_catalog_rpc(OP_QUERY, instance_id, extra).await
+        self.direct_catalog_rpc(OP_QUERY, instance_id, extra, &journal::new_request_id())
+            .await
     }
 
     pub async fn direct_command(&self, instance_id: &str, command_id: &str, input: Value) -> Result<Value, UiError> {
@@ -348,11 +350,30 @@ impl Controller {
         input: Value,
         expected_resource_revision: &str,
     ) -> Result<Value, UiError> {
+        self.direct_command_with_request(
+            instance_id,
+            command_id,
+            input,
+            expected_resource_revision,
+            &journal::new_request_id(),
+        )
+        .await
+    }
+
+    pub async fn direct_command_with_request(
+        &self,
+        instance_id: &str,
+        command_id: &str,
+        input: Value,
+        expected_resource_revision: &str,
+        request_id: &str,
+    ) -> Result<Value, UiError> {
         let mut extra = serde_json::Map::with_capacity(3);
         extra.insert("command_id".into(), json!(command_id));
         extra.insert("expected_resource_revision".into(), json!(expected_resource_revision));
         extra.insert("input".into(), input);
-        self.direct_catalog_rpc(OP_COMMAND, instance_id, extra).await
+        self.direct_catalog_rpc(OP_COMMAND, instance_id, extra, request_id)
+            .await
     }
 
     pub async fn direct_gitlab_credentials(&self, operation: &str, input: Value) -> Result<Value, UiError> {

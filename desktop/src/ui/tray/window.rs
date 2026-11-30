@@ -6,6 +6,7 @@ use serde_json::json;
 use tauri::{AppHandle, Emitter, LogicalPosition, Manager, Monitor, WebviewWindow};
 
 use super::prefs::{TrayPrefs, save_prefs};
+use super::surface;
 use super::{TrayRuntime, debug_log, emit_surfaces, now_millis};
 use crate::ui::UiError;
 
@@ -157,7 +158,8 @@ fn find_active_monitor(window: &WebviewWindow, app: &AppHandle) -> Option<Monito
                     }
                 })
                 .collect();
-            if let Some(idx) = select_monitor_index_for_point(&rects, (cursor.x.round() as i32, cursor.y.round() as i32))
+            if let Some(idx) =
+                select_monitor_index_for_point(&rects, (cursor.x.round() as i32, cursor.y.round() as i32))
             {
                 return monitors.into_iter().nth(idx);
             }
@@ -222,57 +224,68 @@ fn position_popover(window: &WebviewWindow, app: &AppHandle, anchor: Option<Tray
     }
 }
 
-pub fn show_popover(app: &AppHandle, anchor: Option<TrayAnchor>) {
-    let runtime = app.state::<TrayRuntime>();
-    let cached_anchor = *runtime.last_tray_anchor.lock().unwrap();
-    let resolved_anchor = resolve_popover_anchor(anchor, cached_anchor);
-    debug_log(&format!(
-        "show_popover requested anchor={anchor:?} cached={cached_anchor:?} resolved={resolved_anchor:?}"
-    ));
+enum PopoverAction {
+    Show,
+    Hide,
+    Toggle,
+}
+
+fn update_popover(app: &AppHandle, action: PopoverAction, anchor: Option<TrayAnchor>) {
     let handle = app.clone();
     let dispatch = app.run_on_main_thread(move || {
         let Some(window) = handle.get_webview_window(POPOVER_LABEL) else {
-            debug_log("show_popover missing popover window");
             return;
         };
-        let rt = handle.state::<TrayRuntime>();
-        rt.last_shown_ms.store(now_millis(), Ordering::Relaxed);
-        let ws_res = window.set_visible_on_all_workspaces(true);
-        position_popover(&window, &handle, resolved_anchor);
+        let runtime = handle.state::<TrayRuntime>();
+        let show = match action {
+            PopoverAction::Toggle => match window.is_visible() {
+                Ok(visible) => !visible,
+                Err(err) => {
+                    debug_log(&format!("popover visibility: {err}"));
+                    return;
+                }
+            },
+            PopoverAction::Show => true,
+            PopoverAction::Hide => false,
+        };
+        if !show {
+            if window.hide().is_ok() {
+                surface::set_visible(&handle, &runtime, POPOVER_LABEL, false);
+                super::voice::cancel_recording(&handle, &runtime, None);
+            }
+            return;
+        }
+        let cached = *runtime.last_tray_anchor.lock().unwrap();
+        let anchor = resolve_popover_anchor(anchor, cached);
+        runtime.last_shown_ms.store(now_millis(), Ordering::Relaxed);
+        let _ = window.set_visible_on_all_workspaces(true);
+        position_popover(&window, &handle, anchor);
         activate_macos_window(&window, true);
-        let show_res = window.show();
-        let focus_res = window.set_focus();
+        if let Err(err) = window.show() {
+            debug_log(&format!("popover show: {err}"));
+            return;
+        }
+        let _ = window.set_focus();
         activate_macos_window(&window, true);
-        rt.last_shown_ms.store(now_millis(), Ordering::Relaxed);
-        let vis = window.is_visible();
-        debug_log(&format!(
-            "show_popover applied ws={ws_res:?} show={show_res:?} focus={focus_res:?} is_visible={vis:?}"
-        ));
-        let _ = window.emit("tray://opened", json!({ "ts": now_millis() }));
+        runtime.last_shown_ms.store(now_millis(), Ordering::Relaxed);
+        surface::set_visible(&handle, &runtime, POPOVER_LABEL, true);
+        let _ = handle.emit_to(POPOVER_LABEL, "tray://opened", json!({ "ts": now_millis() }));
     });
     if let Err(err) = dispatch {
-        debug_log(&format!("show_popover run_on_main_thread err={err:?}"));
+        debug_log(&format!("popover dispatch: {err}"));
     }
+}
+
+pub fn show_popover(app: &AppHandle, anchor: Option<TrayAnchor>) {
+    update_popover(app, PopoverAction::Show, anchor);
 }
 
 pub fn hide_popover(app: &AppHandle) {
-    let handle = app.clone();
-    let _ = app.run_on_main_thread(move || {
-        if let Some(window) = handle.get_webview_window(POPOVER_LABEL) {
-            let _ = window.hide();
-        }
-    });
+    update_popover(app, PopoverAction::Hide, None);
 }
 
 pub fn toggle_popover(app: &AppHandle, anchor: Option<TrayAnchor>) {
-    let Some(window) = app.get_webview_window(POPOVER_LABEL) else {
-        return;
-    };
-    if window.is_visible().unwrap_or(false) {
-        hide_popover(app);
-    } else {
-        show_popover(app, anchor);
-    }
+    update_popover(app, PopoverAction::Toggle, anchor);
 }
 
 fn position_settings_default(window: &WebviewWindow, app: &AppHandle) {
@@ -306,10 +319,10 @@ pub fn show_settings(app: &AppHandle, tab: Option<&str>) {
         activate_macos_window(&window, false);
         let _ = window.set_focus();
         let payload = match tab_owned.as_deref() {
-            Some("general") => json!({ "tab": "general" }),
+            Some("general" | "memory") => json!({ "tab": tab_owned }),
             _ => json!({ "tab": "sources" }),
         };
-        let _ = window.emit("tray://settings-tab", payload);
+        let _ = handle.emit_to(SETTINGS_LABEL, "tray://settings-tab", payload);
     });
     if let Err(err) = dispatch {
         debug_log(&format!("show_settings run_on_main_thread err={err:?}"));
@@ -355,15 +368,19 @@ pub fn show_widget(app: &AppHandle) {
         if !runtime.widget_positioned.swap(true, Ordering::Relaxed) {
             position_widget_default(&window, &handle);
         }
-        let _ = window.show();
+        if window.show().is_ok() {
+            surface::set_visible(&handle, &runtime, WIDGET_LABEL, true);
+        }
     });
 }
 
 pub fn hide_widget(app: &AppHandle) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
-        if let Some(window) = handle.get_webview_window(WIDGET_LABEL) {
-            let _ = window.hide();
+        if let Some(window) = handle.get_webview_window(WIDGET_LABEL)
+            && window.hide().is_ok()
+        {
+            surface::set_visible(&handle, &handle.state::<TrayRuntime>(), WIDGET_LABEL, false);
         }
     });
 }

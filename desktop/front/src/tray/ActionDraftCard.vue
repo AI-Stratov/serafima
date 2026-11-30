@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import {computed, ref} from 'vue';
+import {computed, ref, watch} from 'vue';
 import {formatSourceLabel} from './presence';
-import type {ActionGateResponse} from './types';
+import type {ActionGateResponse, ActiveActionDraft} from './types';
 
 const props = defineProps<{
   response: ActionGateResponse;
-  busy?: boolean;
+  pending?: ActiveActionDraft['pending'];
   error?: string | null;
 }>();
 
@@ -16,6 +16,8 @@ const emit = defineEmits<{
 }>();
 
 const rewriteInstruction = ref('');
+const busy = computed(() => Boolean(props.pending));
+watch(() => props.response.draft?.preview_token, () => { rewriteInstruction.value = ''; });
 
 const draft = computed(() => props.response.draft);
 const sourceLabel = computed(() => (draft.value ? formatSourceLabel(draft.value.source_kind) : ''));
@@ -35,20 +37,20 @@ const escalationNote = computed(() => {
   return 'Нужна твоя проверка перед отправкой';
 });
 
-const canConfirm = computed(() => Boolean(draft.value?.preview_token && draft.value?.content_hash && !props.busy));
+const canRewrite = computed(() => Boolean(draft.value?.preview_token && draft.value.action_kind !== 'mr_react'));
+const canConfirm = computed(() => Boolean(draft.value?.preview_token && draft.value?.content_hash && !busy.value));
 
 function onRewriteSubmit(): void {
   const clean = rewriteInstruction.value.trim();
-  if (!clean || props.busy || !draft.value?.preview_token) {
+  if (!clean || busy.value || !canRewrite.value) {
     return;
   }
   emit('rewrite', clean);
-  rewriteInstruction.value = '';
 }
 
 function onConfirm(): void {
   const current = draft.value;
-  if (!current?.preview_token || !current.content_hash || props.busy) {
+  if (!current?.preview_token || !current.content_hash || busy.value) {
     return;
   }
   emit('confirm', {
@@ -61,7 +63,8 @@ function onConfirm(): void {
 <template>
   <section
     v-if="draft"
-    :class="['tray-draft-card', {'tray-draft-card--escalated': isEscalated, 'tray-draft-card--busy': busy}]"
+    :class="['tray-draft-card', {'tray-draft-card--escalated': isEscalated, 'tray-draft-card--rewriting': pending === 'rewrite'}]"
+    :aria-busy="busy"
     aria-label="Черновик действия"
   >
     <div class="tray-draft-head">
@@ -83,9 +86,10 @@ function onConfirm(): void {
     </div>
 
     <form
-      v-if="draft.preview_token"
+      v-if="canRewrite"
       class="tray-draft-rewrite"
       @submit.prevent="onRewriteSubmit"
+      @keydown.esc.stop.prevent="rewriteInstruction = ''"
     >
       <input
         v-model="rewriteInstruction"
@@ -100,7 +104,7 @@ function onConfirm(): void {
         class="tray-chip-btn"
         :disabled="busy || !rewriteInstruction.trim()"
       >
-        {{ busy ? '…' : 'Пересобрать' }}
+        {{ pending === 'rewrite' ? 'Пересобираю…' : 'Пересобрать' }}
       </button>
     </form>
 
@@ -115,7 +119,7 @@ function onConfirm(): void {
         :disabled="!canConfirm"
         @click="onConfirm"
       >
-        {{ busy ? 'Отправляю…' : 'Отправить' }}
+        {{ pending === 'confirm' ? 'Отправляю…' : 'Отправить' }}
       </button>
       <button
         type="button"
@@ -123,7 +127,7 @@ function onConfirm(): void {
         :disabled="busy"
         @click="emit('cancel')"
       >
-        Отменить
+        Отмена
       </button>
     </div>
   </section>

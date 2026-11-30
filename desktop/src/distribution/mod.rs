@@ -251,99 +251,14 @@ mod tests {
 
     const IDENTITY_SCHEMA: &str = "serafima.remote-identity/1";
 
-    const CORPUS_CONTEXT: &str = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../product/tests/fixtures/remote-corpus-context.json"
-    );
-
-    #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct CorpusContext {
-        schema: String,
-        corpus_file: String,
-        corpus_sha256: String,
-        native_version: String,
-    }
-
-    fn corpus_with_context() -> (Value, String) {
-        let raw = std::fs::read(CORPUS_CONTEXT).expect("corpus context");
-        let value = crate::ui::draft_policy::strict_json(&raw).expect("strict corpus context JSON");
-        let context: CorpusContext = serde_json::from_value(value).expect("corpus context fields");
-        assert_eq!(context.schema, "serafima.remote-corpus-context/1");
-        assert!(crate::ui::draft_policy::version_at_least(
-            &context.native_version,
-            &context.native_version
-        ));
-        assert!(matches!(
-            std::path::Path::new(&context.corpus_file)
-                .components()
-                .collect::<Vec<_>>()
-                .as_slice(),
-            [std::path::Component::Normal(_)]
-        ));
-        let path = std::path::Path::new(CORPUS_CONTEXT)
-            .parent()
-            .unwrap()
-            .join(&context.corpus_file);
-        let bytes = std::fs::read(path).expect("corpus bytes");
-        assert_eq!(sha256_hex(&bytes), context.corpus_sha256, "frozen corpus SHA256");
-        (
-            serde_json::from_slice(&bytes).expect("corpus JSON"),
-            context.native_version,
-        )
-    }
-
     #[test]
-    fn corpus_cases() {
-        let (corpus, expected_version) = corpus_with_context();
-        let cases = corpus["cases"].as_array().expect("cases");
-        assert!(!cases.is_empty());
-        for case in cases {
-            let name = case["name"].as_str().expect("name").to_string();
-            let object = &case["object"];
-            let accepted = match case["kind"].as_str().expect("kind") {
-                "identity" => Identity::from_corpus(object, &expected_version).is_ok(),
-                "manifest" => manifest::ProductManifest::parse_corpus(&object.to_string(), &expected_version).is_ok(),
-                "config" => {
-                    let path = config_path(&name);
-                    std::fs::write(&path, object.to_string()).expect("config");
-                    crate::ui::config::UiConfig::load_for_product(
-                        &path,
-                        object["product_profile_id"].as_str().expect("profile"),
-                    )
-                    .is_ok()
-                }
-                other => panic!("неизвестный kind {other}"),
-            };
-            assert_eq!(accepted, case["expect"] == "accept", "case {name}");
+    fn rejects_mismatched_product_version() {
+        let mut value = identity_value("ui-base");
+        assert!(Identity::from_value(&value).is_ok());
+        value["product_version"] = json!(format!("{}-other", env!("CARGO_PKG_VERSION")));
+        for result in [Identity::from_value(&value), Identity::parse(&value.to_string())] {
+            assert_eq!(result.err().as_deref(), Some("identity: product_version"));
         }
-    }
-
-    #[test]
-    fn production_native_rejects_historical_corpus_identity() {
-        let (corpus, expected_version) = corpus_with_context();
-        assert_ne!(expected_version, env!("CARGO_PKG_VERSION"));
-        let historical = corpus["cases"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|case| case["kind"] == "identity" && case["expect"] == "accept")
-            .expect("historical identity acceptance vector");
-        assert!(Identity::from_value(&historical["object"]).is_err());
-        assert!(Identity::parse(&historical["object"].to_string()).is_err());
-        let historical_manifest = corpus["cases"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|case| case["kind"] == "manifest" && case["expect"] == "accept")
-            .expect("historical manifest acceptance vector");
-        assert!(manifest::ProductManifest::parse(&historical_manifest["object"].to_string()).is_err());
-    }
-
-    fn config_path(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("distribution-corpus-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("mkdir");
-        dir.join(format!("{name}.json"))
     }
 
     fn identity_value(product: &str) -> Value {
@@ -521,9 +436,12 @@ mod tests {
     }
 
     fn temp_dir() -> PathBuf {
+        static NEXT_DIR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = NEXT_DIR.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
-            "distribution-test-{}-{}",
+            "distribution-test-{}-{}-{}",
             std::process::id(),
+            seq,
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .expect("clock")

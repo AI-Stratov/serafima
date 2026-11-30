@@ -38,7 +38,7 @@ const statusText = computed(() => presenceLabel(uiState));
 const dotClass = computed(() => `tray-dot tray-dot--${uiState.presence}`);
 
 function onWindowKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape') {
+  if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing) {
     event.preventDefault();
     void controller.closeSettings();
   }
@@ -82,6 +82,10 @@ onUnmounted(() => {
     </header>
 
     <section class="tray-body" aria-label="Параметры подключений и приложения">
+      <div v-if="uiState.eventsError" class="tray-banner tray-banner--error" role="status">
+        Обновления приостановлены. {{ uiState.eventsError }}
+        <button type="button" class="tray-quiet-link" @click="controller.subscribeEvents()">Подключить снова</button>
+      </div>
       <div v-if="uiState.error" class="tray-banner tray-banner--error">
         {{ uiState.error }}
       </div>
@@ -89,6 +93,15 @@ onUnmounted(() => {
         {{ uiState.notice }}
       </div>
 
+      <template v-if="uiState.settingsTab === 'sources'">
+        <div v-if="uiState.sourcesLoad.kind === 'loading' || uiState.sourcesLoad.kind === 'idle'" class="tray-banner" role="status">
+          Загружаю настройки источников…
+        </div>
+        <div v-else-if="uiState.sourcesLoad.kind === 'error'" class="tray-banner tray-banner--error" role="status">
+          Не удалось обновить источники. {{ uiState.sourcesLoad.message }}
+          <button type="button" class="tray-quiet-link" @click="controller.loadSources()">Повторить</button>
+        </div>
+      </template>
       <TraySettings
         :tab="uiState.settingsTab"
         :prefs="uiState.prefs"
@@ -97,6 +110,7 @@ onUnmounted(() => {
         :quiet-until="uiState.quietUntil"
         :rules="uiState.rules"
         :sources="uiState.sources"
+        :work-sources="controller.workSourcesActions()"
         :diagnostics="uiState.diagnostics"
         :server-id="uiState.serverId"
         :connected="uiState.connected"
@@ -104,6 +118,7 @@ onUnmounted(() => {
         :remove-git-lab="() => controller.removeGitLab()"
         :check-git-lab="() => controller.checkGitLab()"
         :configure-git-lab-watch="input => controller.configureGitLabWatch(input)"
+        :save-telegram="input => controller.saveTelegram(input)"
         :save-jira="input => controller.saveJira(input)"
         :remove-jira-token="() => controller.removeJiraToken()"
         :check-jira="() => controller.checkJira()"
@@ -118,11 +133,10 @@ onUnmounted(() => {
         :mic-devices="uiState.micDevices"
         :app-version="uiState.appVersion"
         @change-tab="tab => { controller.state.settingsTab = tab; syncFromController(); }"
-        @save-prefs="next => controller.savePrefs(next).then(syncFromController)"
+        :save-prefs="next => controller.savePrefs(next)"
         @set-quiet="mins => controller.setQuietMinutes(mins).then(syncFromController)"
-        @toggle-rule="(id, enabled) => controller.toggleRule(id, enabled).then(syncFromController)"
+        :toggle-rule="(id, enabled) => controller.toggleRule(id, enabled)"
         @clear-diagnostics="controller.clearDiagnostics().then(syncFromController)"
-        @close="controller.closeSettings()"
       />
     </section>
   </main>

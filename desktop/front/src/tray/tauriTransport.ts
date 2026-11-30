@@ -2,15 +2,24 @@ import type {
   ActionGateResponse,
   ConfluenceSourceStatus,
   ContextRule,
+  OutboxCommand,
   DiagnosticEntry,
   GitLabSourceStatus,
   JiraSourceStatus,
+  MailCalendarCheckResult,
+  MailCalendarSourceStatus,
+  SentryCheckResult,
+  SentrySourceStatus,
   SourcesStatus,
+  TelegramCheckResult,
+  TelegramFullSourceStatus,
+  TelegramSourceStatus,
   TextTurnRecord,
   TrayFeedResponse,
   TrayRuntimeState,
   TrayTransport,
   VoiceSourceStatus,
+  WorkSourcePollResponse,
 } from './types';
 
 interface GlobalTauriApi {
@@ -25,15 +34,28 @@ interface GlobalTauriApi {
   };
 }
 
+export function getTrayApi(): GlobalTauriApi | undefined {
+  if (typeof window === 'undefined') return undefined;
+  return (window as unknown as {readonly __TAURI__?: GlobalTauriApi}).__TAURI__;
+}
+
+export async function releaseTrayListener(unlisten: () => void): Promise<void> {
+  try {
+    await unlisten();
+  } catch {
+    return;
+  }
+}
+
 function tauriApi(): GlobalTauriApi {
-  const api = (window as unknown as {readonly __TAURI__?: GlobalTauriApi}).__TAURI__;
+  const api = getTrayApi();
   if (!api) {
-    throw new Error('Окружение Tauri недоступно');
+    throw new Error('desktop_unavailable');
   }
   return api;
 }
 
-function invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+export async function invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   return tauriApi().core.invoke<T>(command, args);
 }
 
@@ -49,6 +71,7 @@ export function createTauriTrayTransport(): TrayTransport {
     getState: () => invoke<TrayRuntimeState>('ui_tray_state'),
     getFeed: () => invoke<TrayFeedResponse>('ui_tray_feed'),
     getSources: () => invoke<SourcesStatus>('ui_tray_sources_status'),
+    saveTelegram: input => invoke<TelegramSourceStatus>('ui_tray_telegram_save', {input}),
     saveGitLab: ({base_url, token, expected_revision}) =>
       invoke<GitLabSourceStatus>('ui_tray_gitlab_save', {
         baseUrl: base_url,
@@ -87,6 +110,29 @@ export function createTauriTrayTransport(): TrayTransport {
         tokenRevision: token_revision,
       }),
     checkVoice: () => invoke<Record<string, unknown>>('ui_tray_voice_check'),
+    saveSentry: input => invoke<SentrySourceStatus>('ui_tray_sentry_save', {input}),
+    removeSentryToken: token_revision =>
+      invoke<SentrySourceStatus>('ui_tray_sentry_remove_token', {
+        tokenRevision: token_revision,
+      }),
+    checkSentry: () => invoke<SentryCheckResult>('ui_tray_sentry_check'),
+    pollSentryNow: () => invoke<WorkSourcePollResponse>('ui_tray_sentry_poll'),
+    saveMailCalendar: input =>
+      invoke<MailCalendarSourceStatus>('ui_tray_mail_calendar_save', {input}),
+    removeMailCalendarSecret: token_revision =>
+      invoke<MailCalendarSourceStatus>('ui_tray_mail_calendar_remove_secret', {
+        tokenRevision: token_revision,
+      }),
+    checkMailCalendar: () => invoke<MailCalendarCheckResult>('ui_tray_mail_calendar_check'),
+    pollMailCalendarNow: () => invoke<WorkSourcePollResponse>('ui_tray_mail_calendar_poll'),
+    saveTelegramFull: input =>
+      invoke<TelegramFullSourceStatus>('ui_tray_telegram_full_save', {input}),
+    removeTelegramSession: token_revision =>
+      invoke<TelegramFullSourceStatus>('ui_tray_telegram_remove_session', {
+        tokenRevision: token_revision,
+      }),
+    checkTelegram: () => invoke<TelegramCheckResult>('ui_tray_telegram_check'),
+    pollTelegramNow: () => invoke<WorkSourcePollResponse>('ui_tray_telegram_poll'),
     actionGate: input => invoke<ActionGateResponse>('ui_tray_action_gate', {input}),
     postSourceComment: ({source_kind, target, body, confirmed, preview_token, content_hash}) =>
       invoke<Record<string, unknown>>('ui_tray_source_comment', {
@@ -160,11 +206,11 @@ export function createTauriTrayTransport(): TrayTransport {
         },
       }),
     micDevices: () => invoke<string[]>('ui_tray_mic_devices'),
-    micStart: () => invoke<void>('ui_tray_mic_start'),
-    micCancel: () => invoke<void>('ui_tray_mic_cancel'),
-    micStopAndTranscribe: language =>
+    micStart: () => invoke<number | null>('ui_tray_mic_start'),
+    micCancel: session => invoke<void>('ui_tray_mic_cancel', {session}),
+    micStopAndTranscribe: (session, language) =>
       invoke<{status: string; text: string}>('ui_tray_mic_stop_and_transcribe', {
-        language: language ?? null,
+        session, language: language ?? null,
       }),
     openSettings: tab => invoke<void>('ui_tray_open_settings', {tab: tab ?? null}),
     closeSettings: () => invoke<void>('ui_tray_hide_settings'),
@@ -179,12 +225,13 @@ export function createTauriTrayTransport(): TrayTransport {
     hide: () => invoke<void>('ui_tray_hide'),
     setPinned: pinned => invoke<void>('ui_tray_set_pinned', {pinned}),
     textSnapshot: async () => {
-      const snap = await invoke<{connected: boolean; hello?: {default_conversation_id?: string}}>(
+      const snap = await invoke<{connected: boolean; hello?: {default_conversation_id?: string}; commands: OutboxCommand[]}>(
         'ui_text_snapshot',
       );
       return {
         connected: Boolean(snap.connected),
         default_conversation_id: snap.hello?.default_conversation_id,
+        commands: snap.commands,
       };
     },
     textSubmit: (conversationId, text) =>
@@ -198,16 +245,8 @@ export function createTauriTrayTransport(): TrayTransport {
       }),
     textCancel: (conversationId, turnId) =>
       invoke<void>('ui_text_cancel', {conversationId, turnId}),
-    textReadHistory: async (conversationId, limit = 5) => {
-      const res = await invoke<{entries?: TextTurnRecord[]}>('ui_text_read', {
-        kind: 'history',
-        conversationId,
-        turnId: null,
-        beforeSeq: null,
-        limit,
-      });
-      return res?.entries ?? [];
-    },
+    textRetry: localId => invoke<void>('ui_text_retry', {localId}),
+    textDiscard: localId => invoke<void>('ui_text_discard', {localId}),
     textReadTurn: async (conversationId, turnId) => {
       const res = await invoke<{entries?: TextTurnRecord[]}>('ui_text_read', {
         kind: 'get',
@@ -231,14 +270,20 @@ export function createTauriTrayTransport(): TrayTransport {
         'tray://opened',
         'ui://text-event',
       ];
-      const unlisteners = await Promise.all(
-        names.map(eventName => listen(eventName, ev => handler(eventName, ev.payload))),
+      const settled = await Promise.allSettled(
+        names.map(async eventName => listen(eventName, ev => handler(eventName, ev.payload))),
       );
-      return () => {
-        for (const unlisten of unlisteners) {
-          unlisten();
+      const detach = () => {
+        for (const sub of settled) {
+          if (sub.status === 'fulfilled') sub.value();
         }
       };
+      const failure = settled.find(sub => sub.status === 'rejected');
+      if (failure) {
+        detach();
+        throw failure.reason;
+      }
+      return detach;
     },
   };
 }

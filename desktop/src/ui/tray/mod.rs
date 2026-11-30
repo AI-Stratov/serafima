@@ -3,10 +3,14 @@
 mod commands;
 mod hotkey;
 mod icons;
+mod memory;
 mod prefs;
 mod sources;
+mod surface;
+mod telegram;
 mod voice;
 mod window;
+mod work_sources;
 
 #[cfg(test)]
 mod tests;
@@ -53,6 +57,13 @@ pub use window::{
     resolve_popover_anchor, select_monitor_index_for_point, should_hide_on_blur, should_ignore_click_after_blur,
     show_popover, show_settings, show_widget, toggle_popover,
 };
+pub use work_sources::{
+    MailCalendarSaveInput, SentrySaveInput, TelegramAllowedChat, TelegramChatId, TelegramFullSaveInput,
+    ui_tray_mail_calendar_check, ui_tray_mail_calendar_poll, ui_tray_mail_calendar_remove_secret,
+    ui_tray_mail_calendar_save, ui_tray_sentry_check, ui_tray_sentry_poll, ui_tray_sentry_remove_token,
+    ui_tray_sentry_save, ui_tray_telegram_check, ui_tray_telegram_full_save, ui_tray_telegram_poll,
+    ui_tray_telegram_remove_session,
+};
 
 use hotkey::try_register_startup_hotkey;
 use window::{POPOVER_LABEL, SETTINGS_LABEL, WIDGET_LABEL, set_widget_enabled};
@@ -80,6 +91,7 @@ pub struct TrayRuntime {
     pub(crate) urgent_seeded: AtomicBool,
     pub(crate) widget_positioned: AtomicBool,
     pub(crate) settings_positioned: AtomicBool,
+    surfaces: Mutex<surface::Surfaces>,
     pub(crate) mic_starting: AtomicBool,
     pub(crate) recorder: Mutex<crate::mic::Slot<crate::mic::Recorder>>,
     pub(crate) last_shown_ms: AtomicU64,
@@ -109,6 +121,7 @@ impl TrayRuntime {
             urgent_seeded: AtomicBool::new(false),
             widget_positioned: AtomicBool::new(false),
             settings_positioned: AtomicBool::new(false),
+            surfaces: Mutex::default(),
             mic_starting: AtomicBool::new(false),
             recorder: Mutex::new(crate::mic::Slot::default()),
             last_shown_ms: AtomicU64::new(0),
@@ -261,6 +274,7 @@ pub fn run(controller: Controller, context: ::tauri::Context<::tauri::Wry>) -> R
         .manage(runtime)
         .invoke_handler(::tauri::generate_handler![
             commands::ui_tray_state,
+            surface::ui_tray_surface,
             commands::ui_tray_feed,
             commands::ui_tray_mutate,
             commands::ui_tray_feedback,
@@ -284,6 +298,7 @@ pub fn run(controller: Controller, context: ::tauri::Context<::tauri::Wry>) -> R
             commands::ui_tray_open_url,
             commands::ui_tray_hide,
             sources::ui_tray_sources_status,
+            telegram::ui_tray_telegram_save,
             sources::ui_tray_gitlab_save,
             sources::ui_tray_gitlab_remove,
             sources::ui_tray_gitlab_check,
@@ -298,9 +313,26 @@ pub fn run(controller: Controller, context: ::tauri::Context<::tauri::Wry>) -> R
             sources::ui_tray_voice_save,
             sources::ui_tray_voice_remove_token,
             sources::ui_tray_voice_check,
+            work_sources::ui_tray_sentry_save,
+            work_sources::ui_tray_sentry_remove_token,
+            work_sources::ui_tray_sentry_check,
+            work_sources::ui_tray_sentry_poll,
+            work_sources::ui_tray_mail_calendar_save,
+            work_sources::ui_tray_mail_calendar_remove_secret,
+            work_sources::ui_tray_mail_calendar_check,
+            work_sources::ui_tray_mail_calendar_poll,
+            work_sources::ui_tray_telegram_full_save,
+            work_sources::ui_tray_telegram_remove_session,
+            work_sources::ui_tray_telegram_check,
+            work_sources::ui_tray_telegram_poll,
             commands::ui_tray_action_gate,
             commands::ui_tray_source_comment,
             commands::ui_tray_gitlab_react,
+            memory::ui_tray_memory_available,
+            memory::ui_tray_memory_list,
+            memory::ui_tray_memory_get,
+            memory::ui_tray_memory_apply,
+            memory::ui_tray_memory_status,
             text_commands::ui_text_snapshot,
             text_commands::ui_text_directory_refresh,
             text_commands::ui_text_submit,

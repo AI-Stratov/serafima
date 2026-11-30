@@ -1,9 +1,11 @@
-import {emptyGitLabStatus, emptyJiraStatus, type TrayStoreState} from './state';
+import type {TrayStoreState} from './state';
 import type {
   ConfluenceSourceStatus,
   GitLabSourceStatus,
   JiraSourceStatus,
   SourcesStatus,
+  TelegramSaveInput,
+  TelegramSourceStatus,
   TrayFeedResponse,
   TrayTransport,
   VoiceSourceStatus,
@@ -13,36 +15,32 @@ export interface SourcesHost {
   readonly transport: TrayTransport;
   readonly state: TrayStoreState;
   loadSources(): Promise<void>;
-  applyFeed(feed: TrayFeedResponse): void;
-  notify(): void;
+  applyFeed(feed: TrayFeedResponse): Promise<void>;
+  applySources(patch: Partial<SourcesStatus>): Promise<void>;
 }
 
-function mergedSources(state: TrayStoreState, patch: Partial<SourcesStatus>): SourcesStatus {
-  return {
-    gitlab: state.sources?.gitlab ?? emptyGitLabStatus(),
-    jira: state.sources?.jira ?? emptyJiraStatus(),
-    confluence: state.sources?.confluence,
-    voice: state.sources?.voice,
-    ...patch,
-  };
-}
-
-async function updateSourceSlice<K extends keyof SourcesStatus>(
+async function updateSourceSlice<K extends keyof SourcesStatus, T extends NonNullable<SourcesStatus[K]>>(
   host: SourcesHost,
   key: K,
-  action: () => Promise<NonNullable<SourcesStatus[K]>>,
-): Promise<NonNullable<SourcesStatus[K]>> {
-  let next: NonNullable<SourcesStatus[K]>;
+  action: () => Promise<T>,
+): Promise<T> {
+  let next: T;
   try {
     next = await action();
   } catch (err) {
     await host.loadSources();
     throw err;
   }
-  host.state.sources = mergedSources(host.state, {[key]: next} as Partial<SourcesStatus>);
-  host.state.sourcesLoaded = true;
-  host.notify();
+  await host.applySources({[key]: next});
   return next;
+}
+
+export async function saveTelegramSource(host: SourcesHost, input: TelegramSaveInput): Promise<TelegramSourceStatus> {
+  const save = host.transport.saveTelegram;
+  if (!save) {
+    throw new Error('Настройки Telegram недоступны');
+  }
+  return await updateSourceSlice(host, 'telegram', () => save(input));
 }
 
 export async function saveGitLabSource(
@@ -111,8 +109,7 @@ export async function removeJiraTokenSource(host: SourcesHost): Promise<JiraSour
 
 export async function pollJiraNowSource(host: SourcesHost): Promise<Record<string, unknown>> {
   const out = await host.transport.pollJiraNow();
-  host.applyFeed(out.feed);
-  host.notify();
+  await host.applyFeed(out.feed);
   return out.poll;
 }
 

@@ -1,0 +1,47 @@
+[
+  {
+    "id": "popover-normal-light",
+    "url": "http://127.0.0.1:4199/?surface=popover&fixture=normal&theme=light",
+    "width": 404,
+    "height": 540,
+    "theme": "light",
+    "scrollbar": "overlay",
+    "reducedMotion": false
+  },
+  {
+    "id": "popover-overflow-dark-15px",
+    "url": "http://127.0.0.1:4199/?surface=popover&fixture=overflow&theme=dark",
+    "width": 404,
+    "height": 540,
+    "theme": "dark",
+    "scrollbar": "classic_15px",
+    "reducedMotion": false
+  },
+  {
+    "id": "widget-overflow-dark",
+    "url": "http://127.0.0.1:4199/?surface=widget&fixture=overflow&theme=dark",
+    "width": 280,
+    "height": 108,
+    "theme": "dark",
+    "scrollbar": "overlay",
+    "reducedMotion": false
+  },
+  {
+    "id": "settings-sources-light-15px",
+    "url": "http://127.0.0.1:4199/?surface=settings&tab=sources&fixture=normal&theme=light",
+    "width": 520,
+    "height": 640,
+    "theme": "light",
+    "scrollbar": "classic_15px",
+    "reducedMotion": false
+  },
+  {
+    "id": "settings-memory-dark-15px",
+    "url": "http://127.0.0.1:4199/?surface=settings&tab=memory&fixture=overflow&theme=dark",
+    "width": 520,
+    "height": 640,
+    "theme": "dark",
+    "scrollbar": "classic_15px",
+    "reducedMotion": true
+  }
+]

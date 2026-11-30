@@ -8,11 +8,16 @@ import {
   type TrayStoreState,
 } from './client';
 import {formatDegradedReason} from './errors';
-import {applyDocumentTheme, bindSystemThemeWatcher, presenceLabel} from './presence';
+import {applyDocumentTheme, bindSystemThemeWatcher, orbPresentation} from './presence';
 import type {SuggestionCard as SuggestionCardModel} from './types';
+import {POPOVER_CARD_LIMIT} from './suggestionPresentation';
 import ActionDraftCard from './ActionDraftCard.vue';
 import ReplyCard from './ReplyCard.vue';
+import PresenceOrb from './PresenceOrb.vue';
+import TrayIcon from './TrayIcon.vue';
+import {useTraySurface} from './useTraySurface';
 import SuggestionCard from './SuggestionCard.vue';
+import './trayMotion.css';
 
 const props = defineProps<{
   controller?: TrayController;
@@ -41,13 +46,21 @@ watch(
   {immediate: true},
 );
 
-const statusText = computed(() => presenceLabel(uiState));
+const {surfaceVisible, reducedMotion, voice, level} = useTraySurface();
+const orb = computed(() => orbPresentation(uiState, voice.value));
 const degradedText = computed(() => formatDegradedReason(uiState.degradedReason));
-const isThinking = computed(() => uiState.activeTurnId !== null || uiState.presence === 'thinking');
-const dotClass = computed(() => `tray-dot tray-dot--${uiState.presence}`);
+const isThinking = computed(() => uiState.activePrompt !== null);
 const needsSourcesSetup = computed(
-  () => uiState.connected && uiState.sourcesLoaded && !anySourceConfigured(uiState.sources),
+  () => uiState.connected && uiState.sourcesLoad.kind === 'ready' && !anySourceConfigured(uiState.sources),
 );
+
+const visibleCards = computed(() => uiState.cards.slice(0, POPOVER_CARD_LIMIT));
+
+function leavingCard(element: Element) {
+  if (typeof document === 'undefined') return;
+  if (element.contains(document.activeElement)) promptInput.value?.focus();
+  element.setAttribute('inert', '');
+}
 
 async function submitPrompt(): Promise<void> {
   controller.state.draft = uiState.draft;
@@ -65,79 +78,71 @@ function onPromptKeydown(event: KeyboardEvent): void {
   if (event.key === 'Enter' && !event.shiftKey) {
     event.preventDefault();
     void submitPrompt();
-  } else if (event.key === 'Escape') {
-    event.preventDefault();
-    void controller.hide();
   }
 }
 
 function onWindowKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape') {
-    if (uiState.micRecording) {
-      void controller.cancelVoiceInput().then(syncFromController);
-      return;
-    }
-    if (uiState.actionDraft) {
-      void controller.cancelActionDraft().then(syncFromController);
-      return;
-    }
+  if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.repeat) return;
+  if (uiState.micBusy || uiState.micRecording) {
+    releasePointer();
+    void controller.cancelVoiceInput();
+  } else if (uiState.actionDraft) {
+    void controller.cancelActionDraft();
+  } else {
     void controller.hide();
   }
 }
 
-const micPointerPressed = ref(false);
+let micPointer: number | null = null;
+const micLabel = computed(() => uiState.micRecording ? 'Завершить запись' : 'Голосовой ввод');
+
+function releasePointer(): void {
+  micPointer = null;
+  window.removeEventListener('pointerup', onPointerUp);
+  window.removeEventListener('pointercancel', onPointerCancel);
+}
 
 async function stopVoiceRecording(): Promise<void> {
-  micPointerPressed.value = false;
-  if (typeof window !== 'undefined') {
-    window.removeEventListener('pointerup', onGlobalPointerUp);
-    window.removeEventListener('pointercancel', onGlobalPointerUp);
-  }
   const text = await controller.stopAndTranscribeVoice();
-  syncFromController();
-  if (text) {
-    void nextTick(() => promptInput.value?.focus());
-  }
+  if (text && surfaceVisible.value) await nextTick(() => promptInput.value?.focus());
 }
 
-function onGlobalPointerUp(): void {
-  micPointerPressed.value = false;
-  if (typeof window !== 'undefined') {
-    window.removeEventListener('pointerup', onGlobalPointerUp);
-    window.removeEventListener('pointercancel', onGlobalPointerUp);
-  }
-  if (uiState.micRecording) {
-    void stopVoiceRecording();
-  }
+function onPointerUp(event: PointerEvent): void {
+  if (event.pointerId !== micPointer) return;
+  releasePointer();
+  if (uiState.micRecording) void stopVoiceRecording();
+  else void controller.cancelVoiceInput();
 }
 
-async function onMicPointerDown(): Promise<void> {
-  if (uiState.micBusy || uiState.micRecording) {
-    return;
-  }
-  micPointerPressed.value = true;
-  if (typeof window !== 'undefined') {
-    window.addEventListener('pointerup', onGlobalPointerUp, {once: true});
-    window.addEventListener('pointercancel', onGlobalPointerUp, {once: true});
-  }
-  await controller.startVoiceInput();
-  syncFromController();
-  if (!micPointerPressed.value && uiState.micRecording) {
-    await controller.cancelVoiceInput();
-    syncFromController();
-  }
+function onPointerCancel(event: PointerEvent): void {
+  if (event.pointerId !== micPointer) return;
+  releasePointer();
+  void controller.cancelVoiceInput();
+}
+
+function onMicPointerDown(event: PointerEvent): void {
+  if (event.button !== 0 || micPointer !== null || uiState.micBusy || uiState.micRecording) return;
+  micPointer = event.pointerId;
+  window.addEventListener('pointerup', onPointerUp);
+  window.addEventListener('pointercancel', onPointerCancel);
+  void controller.startVoiceInput();
 }
 
 function onMicToggle(): void {
-  if (uiState.micBusy) {
-    return;
-  }
-  if (uiState.micRecording) {
-    void stopVoiceRecording();
-  } else {
-    void controller.startVoiceInput().then(syncFromController);
-  }
+  if (uiState.micBusy || micPointer !== null) return;
+  if (uiState.micRecording) void stopVoiceRecording();
+  else void controller.startVoiceInput();
 }
+
+watch(surfaceVisible, visible => {
+  if (!visible) {
+    releasePointer();
+    void controller.cancelVoiceInput();
+  }
+});
 
 onMounted(async () => {
   applyDocumentTheme(uiState.prefs.theme);
@@ -156,23 +161,20 @@ onUnmounted(() => {
   unbindThemeWatcher = null;
   if (typeof window !== 'undefined') {
     window.removeEventListener('keydown', onWindowKeydown);
-    window.removeEventListener('pointerup', onGlobalPointerUp);
-    window.removeEventListener('pointercancel', onGlobalPointerUp);
+    releasePointer();
   }
-  if (uiState.micRecording) {
-    void controller.cancelVoiceInput();
-  }
+  void controller.cancelVoiceInput();
   controller.dispose();
 });
 </script>
 
 <template>
-  <main class="tray-root" aria-label="Серафима">
+  <main class="tray-root" :data-moving="surfaceVisible && !reducedMotion" aria-label="Серафима">
     <header class="tray-header">
       <div class="tray-identity">
-        <span :class="dotClass" aria-hidden="true" />
+        <PresenceOrb :state="orb.state" :level="level" :visible="surfaceVisible" :reduced-motion="reducedMotion" :size="28" />
         <span class="tray-title">Серафима</span>
-        <span class="tray-status-text">{{ statusText }}</span>
+        <span class="tray-status-text" role="status">{{ orb.label }}</span>
       </div>
     </header>
 
@@ -191,21 +193,25 @@ onUnmounted(() => {
           type="button"
           :class="['tray-mic-btn', {'tray-mic-btn--recording': uiState.micRecording}]"
           :disabled="uiState.micBusy"
+          :aria-label="micLabel"
+          :aria-busy="uiState.micBusy"
           :aria-pressed="uiState.micRecording"
           :title="uiState.micRecording ? 'Отпусти, чтобы распознать' : 'Удерживай для голосового ввода'"
           @pointerdown.prevent="onMicPointerDown"
-          @keydown.enter.prevent="onMicToggle"
-          @keydown.space.prevent="onMicToggle"
+          @click="event => { if (event.detail === 0) onMicToggle(); }"
+          @keydown.enter.prevent="event => { if (!event.repeat) onMicToggle(); }"
+          @keydown.space.prevent="event => { if (!event.repeat) onMicToggle(); }"
         >
-          {{ uiState.micBusy ? '…' : uiState.micRecording ? 'Говори' : 'Мик' }}
+          <TrayIcon name="mic" />
         </button>
         <button
           v-if="isThinking"
           type="button"
           class="tray-btn tray-btn--danger"
+          :disabled="!uiState.activeTurnId"
           @click="controller.cancelPrompt().then(syncFromController)"
         >
-          Остановить
+          {{ uiState.blockedPrompt ? 'В очереди' : uiState.activeTurnId ? 'Остановить' : 'Жду подтверждения…' }}
         </button>
         <button
           v-else
@@ -232,8 +238,31 @@ onUnmounted(() => {
           Настроить
         </button>
       </div>
+      <div v-if="uiState.eventsError" class="tray-banner tray-banner--error" role="status">
+        Обновления приостановлены. {{ uiState.eventsError }}
+        <button type="button" class="tray-quiet-link" @click="controller.subscribeEvents()">Подключить снова</button>
+      </div>
       <div v-if="uiState.error" class="tray-banner tray-banner--error">
         {{ uiState.error }}
+      </div>
+      <div v-if="uiState.blockedPrompt" class="tray-banner tray-banner--error" role="status">
+        Не удалось отправить запрос. {{ uiState.blockedPrompt.message }}
+        <div class="tray-card-actions">
+          <button type="button" class="tray-quiet-link" :disabled="Boolean(uiState.blockedPrompt.action)" @click="controller.resolveBlockedPrompt('retry')">
+            Повторить отправку
+          </button>
+          <button type="button" class="tray-quiet-link" :disabled="Boolean(uiState.blockedPrompt.action)" @click="controller.resolveBlockedPrompt('discard')">
+            Убрать из очереди
+          </button>
+        </div>
+      </div>
+      <div v-if="uiState.textPollError" class="tray-banner tray-banner--error" role="status">
+        Не удалось проверить ответ. {{ uiState.textPollError }}
+        <button type="button" class="tray-quiet-link" @click="controller.pollActiveTurn()">Проверить ответ</button>
+      </div>
+      <div v-if="uiState.feedLoad.kind === 'error'" class="tray-banner tray-banner--error" role="status">
+        Не удалось обновить события. {{ uiState.feedLoad.message }}
+        <button type="button" class="tray-quiet-link" @click="controller.refreshFeed()">Повторить</button>
       </div>
       <div v-if="uiState.notice" class="tray-banner">
         {{ uiState.notice }}
@@ -242,7 +271,7 @@ onUnmounted(() => {
       <ActionDraftCard
         v-if="uiState.actionDraft?.response.draft"
         :response="uiState.actionDraft.response"
-        :busy="uiState.actionDraft.busy"
+        :pending="uiState.actionDraft.pending"
         :error="uiState.actionDraft.error"
         @rewrite="instruction => controller.rewriteActionDraft(instruction).then(syncFromController)"
         @confirm="controller.confirmActionDraft().then(syncFromController)"
@@ -262,20 +291,32 @@ onUnmounted(() => {
         @open-url="url => controller.openCardUrl(url).then(syncFromController)"
       />
 
-      <SuggestionCard
-        v-for="card in uiState.cards"
-        :key="card.suggestion_id"
-        :card="card"
-        @open-url="url => controller.openCardUrl(url).then(syncFromController)"
-        @ask="handleAskCard"
-        @act="(id, action) => controller.actOnCard(id, action).then(syncFromController)"
-        @feedback="(id, verdict, note) => controller.sendFeedback(id, verdict, note).then(syncFromController)"
-        @preview-comment="(targetCard, body) => controller.previewCardComment(targetCard, body).then(syncFromController)"
-        @preview-react="(targetCard, emoji) => controller.previewGitLabReact(targetCard, emoji).then(syncFromController)"
-      />
+      <TransitionGroup
+        name="tray-suggestion" tag="div" class="tray-cards"
+        :css="surfaceVisible && !reducedMotion"
+        @before-leave="leavingCard"
+      >
+        <div v-for="card in visibleCards" :key="card.suggestion_id" class="tray-card-slot">
+          <div class="tray-slot-clip">
+            <SuggestionCard
+              :card="card"
+              @open-url="url => controller.openCardUrl(url).then(syncFromController)"
+              @ask="handleAskCard"
+              @act="(id, action) => controller.actOnCard(id, action).then(syncFromController)"
+              :visible="surfaceVisible"
+              :save-feedback="(id, verdict, note) => controller.sendFeedback(id, verdict, note)"
+              :preview-comment="controller.previewCardComment.bind(controller)"
+              :preview-react="controller.previewGitLabReact.bind(controller)"
+            />
+          </div>
+        </div>
+      </TransitionGroup>
 
-      <div v-if="!uiState.reply && !uiState.actionDraft && uiState.cards.length === 0" class="tray-empty">
-        <template v-if="!uiState.connected || uiState.presence === 'offline'">
+      <div v-if="!uiState.reply && !uiState.actionDraft && uiState.cards.length === 0 && uiState.feedLoad.kind !== 'error'" class="tray-empty">
+        <template v-if="uiState.feedLoad.kind !== 'ready'">
+          Загружаю события…
+        </template>
+        <template v-else-if="!uiState.connected || uiState.presence === 'offline'">
           Нет связи с сервером. Когда соединение восстановится, здесь появятся важные сигналы.
         </template>
         <template v-else-if="needsSourcesSetup">
@@ -295,7 +336,7 @@ onUnmounted(() => {
           {{ uiState.quietSummary }}
         </template>
         <template v-else>
-          Всё спокойно. Срочного внимания сейчас ничего не требует.
+          Сейчас всё спокойно.
         </template>
       </div>
     </section>
