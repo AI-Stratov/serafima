@@ -2,7 +2,6 @@ import asyncio
 import json
 import socket
 import sqlite3
-from pathlib import Path
 
 import pytest
 from dataclasses import replace

@@ -226,9 +226,7 @@ async def test_actual_listing_shape_optional_diff_refs_and_fixed_server_defaults
         if mutation is None:
             result = await WatchReader(client).list_open(project)
             assert result[0]["mr_iid"] == 728 and result[0]["diff_refs"] is None
-            assert (
-                result[0]["mr_url"] == ROOT + "/team/sample-web/-/merge_requests/728"
-            )
+            assert result[0]["mr_url"] == ROOT + "/team/sample-web/-/merge_requests/728"
         else:
             with pytest.raises(SnapshotError):
                 await WatchReader(client).list_open(project)

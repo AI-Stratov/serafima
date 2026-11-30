@@ -106,7 +106,9 @@ async def main() -> int:
 
     try:
         while True:
-            line = await asyncio.get_running_loop().run_in_executor(None, sys.stdin.readline)
+            line = await asyncio.get_running_loop().run_in_executor(
+                None, sys.stdin.readline
+            )
             if not line:
                 break
             request = json.loads(line)

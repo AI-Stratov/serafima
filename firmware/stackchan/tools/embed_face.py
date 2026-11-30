@@ -1,4 +1,5 @@
 """Кадры лица из face/ в массивы для прошивки: PNG лежат в репозитории, Chrome и node при сборке не нужны."""
+
 import json
 import os
 
@@ -15,7 +16,9 @@ def png_size(data):
 
 
 def array(name, data):
-    rows = [", ".join(str(b) for b in data[i:i + 32]) for i in range(0, len(data), 32)]
+    rows = [
+        ", ".join(str(b) for b in data[i : i + 32]) for i in range(0, len(data), 32)
+    ]
     return "const uint8_t %s[] = {\n%s};\n" % (name, ",\n".join(rows))
 
 
@@ -40,31 +43,57 @@ def generate():
             elif kind == "base":
                 cells.append(layer("k_%s_base" % pose, part, 0, 0))
             else:
-                cells.append(layer("k_%s_%s" % (pose, kind), part["file"], part["x"], part["y"]))
+                cells.append(
+                    layer("k_%s_%s" % (pose, kind), part["file"], part["x"], part["y"])
+                )
         motion = entry.get("motion")
         if motion:
             steps = ", ".join("%d, %d" % (dx, dy) for dx, dy in motion["steps"])
             blobs.append("const int8_t k_%s_motion[] = {%s};\n" % (pose, steps))
-            cells.append("{k_%s_motion, %d, %d}" % (pose, len(motion["steps"]), motion["period"]))
+            cells.append(
+                "{k_%s_motion, %d, %d}" % (pose, len(motion["steps"]), motion["period"])
+            )
         else:
             cells.append("{}")
         loops = entry.get("loops", [])
         for i, loop in enumerate(loops):
-            frames = [layer("k_%s_loop%d_%d" % (pose, i, k), file, loop["x"], loop["y"]) for k, file in enumerate(loop["frames"])]
-            blobs.append("const Layer k_%s_loop%d[] = {%s};\n" % (pose, i, ", ".join(frames)))
+            frames = [
+                layer("k_%s_loop%d_%d" % (pose, i, k), file, loop["x"], loop["y"])
+                for k, file in enumerate(loop["frames"])
+            ]
+            blobs.append(
+                "const Layer k_%s_loop%d[] = {%s};\n" % (pose, i, ", ".join(frames))
+            )
         if loops:
-            blobs.append("const Loop k_%s_loops[] = {%s};\n" % (pose, ", ".join(
-                "{k_%s_loop%d, %d, %d}" % (pose, i, len(loop["frames"]), loop["period"]) for i, loop in enumerate(loops))))
+            blobs.append(
+                "const Loop k_%s_loops[] = {%s};\n"
+                % (
+                    pose,
+                    ", ".join(
+                        "{k_%s_loop%d, %d, %d}"
+                        % (pose, i, len(loop["frames"]), loop["period"])
+                        for i, loop in enumerate(loops)
+                    ),
+                )
+            )
             cells.append("k_%s_loops, %d" % (pose, len(loops)))
         else:
             cells.append("nullptr, 0")
-        table.append("    {sima::Face::%s, %s}," % (pose[0].upper() + pose[1:], ", ".join(cells)))
+        table.append(
+            "    {sima::Face::%s, %s}," % (pose[0].upper() + pose[1:], ", ".join(cells))
+        )
     color = int(manifest["background"].lstrip("#"), 16)
     return "".join(blobs) + (
         "const Frames kFrames[] = {\n%s\n};\n"
         "const uint32_t kBackground = 0x%06X;\n"
         "const int kFrameWidth = %d;\nconst int kFrameHeight = %d;\nconst int kPad = %d;\n"
-    ) % ("\n".join(table), color, manifest["width"], manifest["height"], manifest["pad"])
+    ) % (
+        "\n".join(table),
+        color,
+        manifest["width"],
+        manifest["height"],
+        manifest["pad"],
+    )
 
 
 os.makedirs(target, exist_ok=True)
