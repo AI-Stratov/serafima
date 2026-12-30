@@ -163,21 +163,19 @@ async def materialize_turn(
                 {},
             )
         sources.append((turn_id, cast(int, source["execution_seq"]), group))
-    blocks: list[JsonObject] = []
-    if row.source_kind not in ("work_result", "change_outcome"):
-        collected = await context_client.collect(
-            {
-                "conversation_ref": {
-                    "provider_instance_id": store.provider_instance_id,
-                    "conversation_id": conversation_id,
-                },
-                "turn_id": row.turn_id,
-                "query": trigger_text(row),
-                "max_chars": cast(int, limits["max_context_chars"]),
+    collected = await context_client.collect(
+        {
+            "conversation_ref": {
+                "provider_instance_id": store.provider_instance_id,
+                "conversation_id": conversation_id,
             },
-            context,
-        )
-        blocks = cast("list[JsonObject]", collected["blocks"])
+            "turn_id": row.turn_id,
+            "query": trigger_text(row),
+            "max_chars": cast(int, limits["max_context_chars"]),
+        },
+        context,
+    )
+    blocks = cast("list[JsonObject]", collected["blocks"])
     source_prompt = cast(str, basis["source_prompt"])
     messages, used = prepare_sc_messages(
         sources,
@@ -217,7 +215,6 @@ async def process_turn(
     max_prepared_chars: int,
     context_client: ScopedAssistantContextClient,
     agent_client: AgentClient | AgentV1Client,
-    reaction_agent_client: AgentClient,
     context: CallContext | None,
     register_cancel_event: Callable[[], None],
 ) -> JsonObject:
@@ -293,16 +290,9 @@ async def process_turn(
         if cancelled():
             store.finish(conversation_id, turn_id, state="cancelled")
             return view("cancelled")
-        agent = (
-            reaction_agent_client
-            if cast("SCTurnRow", row).source_kind in ("work_result", "change_outcome")
-            else agent_client
-        )
+        agent = agent_client
         try:
-            if (
-                isinstance(agent_client, AgentV1Client)
-                and cast("SCTurnRow", row).source_kind == "user_input"
-            ):
+            if isinstance(agent_client, AgentV1Client):
                 output = await agent_client.execute_v1(
                     cast("list[JsonObject]", materialization["prepared_messages"]),
                     {

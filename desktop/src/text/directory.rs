@@ -175,7 +175,8 @@ impl DirectoryCache {
     }
 }
 
-pub(crate) fn validate_readonly(config: &TextConfig) -> Result<(), String> {
+#[cfg(all(test, unix))]
+fn validate_readonly(config: &TextConfig) -> Result<(), String> {
     crate::client_state::validate_atomic_temporary(&config.data_dir.join(FILE_NAME))?;
     let cache = DirectoryCache::open(&config.data_dir, config);
     match cache.diagnostic {

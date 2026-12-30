@@ -35,6 +35,7 @@ export class PromptRequest {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private inFlight: Promise<void> | null = null;
   private failures = 0;
+  private lastStreamSeq = 0;
   private disposed = false;
 
   constructor(
@@ -94,6 +95,39 @@ export class PromptRequest {
     if (request.localId !== event.localId) return;
     this.acceptDelivery(event.delivery);
     if (event.delivery.kind === 'confirmed') await this.retry();
+  }
+
+  handleStreamEvent(payload: unknown): void {
+    const request = this.request;
+    if (!request || !payload || typeof payload !== 'object') return;
+    const raw = payload as {
+      conversation_id?: unknown;
+      turn_id?: unknown;
+      delta?: unknown;
+      seq?: unknown;
+      reset?: unknown;
+      done?: unknown;
+    };
+    if (typeof raw.turn_id !== 'string' || !raw.turn_id) return;
+    if (raw.conversation_id !== undefined && raw.conversation_id !== request.conversationId) return;
+    if (this.state.activeTurnId && raw.turn_id !== this.state.activeTurnId) return;
+    const seq = typeof raw.seq === 'number' && Number.isFinite(raw.seq) ? raw.seq : 0;
+    if (seq > 0 && seq <= this.lastStreamSeq && !raw.reset) return;
+    if (seq > 0) this.lastStreamSeq = seq;
+    const delta = typeof raw.delta === 'string' ? raw.delta : '';
+    const reset = Boolean(raw.reset);
+    const done = Boolean(raw.done);
+    if (!delta && !reset && !done) return;
+    const prev = this.state.reply && this.state.reply.turnId === raw.turn_id ? this.state.reply.text : '';
+    const nextText = reset ? delta : prev + delta;
+    if (!nextText && !done) return;
+    this.state.reply = {
+      turnId: raw.turn_id,
+      prompt: this.state.activePrompt ?? '',
+      text: nextText,
+      state: 'streaming',
+    };
+    this.notify();
   }
 
   private acceptDelivery(delivery: Delivery): void {
@@ -230,6 +264,7 @@ export class PromptRequest {
     this.state.activePrompt = null;
     this.state.textPollError = null;
     this.failures = 0;
+    this.lastStreamSeq = 0;
     this.restorePresence();
   }
 

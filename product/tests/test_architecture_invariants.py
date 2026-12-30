@@ -10,7 +10,11 @@ from pathlib import Path
 
 from packaging.version import Version
 
-from composition.personal_assistant import FORBIDDEN_PERSONAL_DISTRIBUTIONS
+from composition._types import Provider
+from composition.personal_assistant import (
+    FORBIDDEN_PERSONAL_DISTRIBUTIONS,
+    build_personal_assistant_profile,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PLATFORM_ROOT = REPO_ROOT / "platform"
@@ -160,3 +164,213 @@ def test_tray_modules_stay_decomposed_and_use_canonical_design_tokens() -> None:
 
     tray_css = (vue_tray_dir / "tray.css").read_text(encoding="utf-8")
     assert "--s-ink" not in tray_css
+
+
+def _strip_fenced_code(text: str) -> str:
+    lines: list[str] = []
+    in_fence = False
+    for line in text.splitlines():
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+            continue
+        if not in_fence:
+            lines.append(line)
+    return "\n".join(lines)
+
+
+def test_every_plugin_package_is_covered_by_dev_check_and_ci() -> None:
+    dev_check = (PRODUCT_ROOT / "ops" / "dev-check.sh").read_text(encoding="utf-8")
+    ci_yml = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(
+        encoding="utf-8"
+    )
+    plugin_tomls = sorted(PLUGINS_ROOT.rglob("pyproject.toml"))
+    missing_dev: list[str] = []
+    missing_ci: list[str] = []
+    for toml_path in plugin_tomls:
+        pkg_dir = toml_path.parent
+        if pkg_dir == PLUGINS_ROOT:
+            continue
+        rel = pkg_dir.relative_to(PLUGINS_ROOT).as_posix()
+        if rel not in dev_check:
+            missing_dev.append(rel)
+        if rel not in ci_yml:
+            missing_ci.append(rel)
+    assert not missing_dev, f"Plugins missing from dev-check.sh: {missing_dev}"
+    assert not missing_ci, f"Plugins missing from ci.yml: {missing_ci}"
+
+
+def test_public_docs_evals_and_makefile_hygiene() -> None:
+    makefile_path = REPO_ROOT / "Makefile"
+    assert makefile_path.is_file(), "Root Makefile is required"
+    makefile_text = makefile_path.read_text(encoding="utf-8")
+    for target in (
+        "hygiene:",
+        "invariants:",
+        "eval-offline:",
+        "test-pkg:",
+        "check-fast:",
+        "check:",
+    ):
+        assert target in makefile_text, f"Makefile missing target {target}"
+
+    required_docs = (
+        REPO_ROOT / "README.md",
+        REPO_ROOT / "ARCHITECTURE.md",
+        REPO_ROOT / "CONTRIBUTING.md",
+        REPO_ROOT / "ROADMAP.md",
+        REPO_ROOT / "CHANGELOG.md",
+        REPO_ROOT / "docs" / "experiments" / "README.md",
+        REPO_ROOT / "docs" / "architecture" / "requirements.toml",
+        REPO_ROOT / "docs" / "architecture" / "capabilities.toml",
+    )
+    for doc_path in required_docs:
+        assert doc_path.is_file(), f"Missing public doc: {doc_path}"
+
+    scan_paths = [
+        *required_docs,
+        *sorted((REPO_ROOT / "docs").rglob("*.md")),
+        *sorted((REPO_ROOT / "docs").rglob("*.toml")),
+        *sorted((REPO_ROOT / "evals").rglob("*.py")),
+    ]
+    em_dash_hits: list[str] = []
+    seen: set[Path] = set()
+    for path in scan_paths:
+        if path in seen:
+            continue
+        seen.add(path)
+        body = _strip_fenced_code(path.read_text(encoding="utf-8"))
+        if "\u2014" in body:
+            em_dash_hits.append(path.relative_to(REPO_ROOT).as_posix())
+    assert not em_dash_hits, f"Em-dash found in public docs/evals: {em_dash_hits}"
+
+
+def _load_dual_graph() -> tuple[dict[str, object], dict[str, object]]:
+    req_path = REPO_ROOT / "docs" / "architecture" / "requirements.toml"
+    cap_path = REPO_ROOT / "docs" / "architecture" / "capabilities.toml"
+    req_data = tomllib.loads(req_path.read_text(encoding="utf-8"))
+    cap_data = tomllib.loads(cap_path.read_text(encoding="utf-8"))
+    return req_data, cap_data
+
+
+def test_dual_graph_every_plugin_maps_to_valid_requirement() -> None:
+    req_data, cap_data = _load_dual_graph()
+    requirements = req_data.get("requirements", {})
+    anti_requirements = req_data.get("anti_requirements", {})
+    capabilities = cap_data.get("capabilities", {})
+    assert isinstance(requirements, dict) and requirements
+    assert isinstance(anti_requirements, dict) and anti_requirements
+    assert isinstance(capabilities, dict) and capabilities
+
+    allowed_wiring = {
+        "prod",
+        "opt_in_prod",
+        "eval_only",
+        "test_fixture",
+        "dead_scheduled_removal",
+    }
+    covered_packages: set[str] = set()
+    for cap_id, meta in capabilities.items():
+        pkg = meta["package"]
+        covered_packages.add(pkg)
+        wiring = meta["wiring"]
+        assert wiring in allowed_wiring, f"{cap_id}: invalid wiring {wiring!r}"
+        satisfies = meta.get("satisfies", [])
+        if wiring in ("prod", "opt_in_prod"):
+            assert satisfies, f"{cap_id}: active wiring requires non-empty satisfies"
+        for req_id in satisfies:
+            assert (
+                req_id not in anti_requirements
+            ), f"{cap_id} satisfies forbidden anti-requirement {req_id}"
+            assert req_id in requirements, f"{cap_id} references unknown {req_id}"
+
+    for toml_path in sorted(PLUGINS_ROOT.rglob("pyproject.toml")):
+        pkg_dir = toml_path.parent
+        if pkg_dir == PLUGINS_ROOT:
+            continue
+        rel = pkg_dir.relative_to(REPO_ROOT).as_posix()
+        assert rel in covered_packages, f"Plugin {rel} missing from capabilities.toml"
+
+
+def test_dual_graph_prod_wiring_matches_personal_assistant_composition() -> None:
+    _, cap_data = _load_dual_graph()
+    capabilities = cap_data["capabilities"]
+    assert isinstance(capabilities, dict)
+
+    profile = build_personal_assistant_profile(
+        model=Provider(
+            "serafima-model-openai-compat",
+            "serafima_model_openai_compat.plugin:create",
+            {},
+        ),
+        gitlab_config={"connection_dir_env": "SERAFIMA_GITLAB_CONN_DIR"},
+        jira_config={"connection_dir_env": "SERAFIMA_JIRA_CONN_DIR"},
+        confluence_config={"connection_dir_env": "SERAFIMA_CONFLUENCE_CONN_DIR"},
+        voice_bridge_config={
+            "ws_enabled": False,
+            "connection_dir_env": "SERAFIMA_VOICE_CONN_DIR",
+        },
+        sentry_config={"connection_dir_env": "SERAFIMA_SENTRY_CONN_DIR"},
+        mail_calendar_config={"connection_dir_env": "SERAFIMA_MAIL_CALENDAR_CONN_DIR"},
+        telegram_config={"connection_dir_env": "SERAFIMA_TELEGRAM_CONN_DIR"},
+        gateway_config={"server_id_env": "SERAFIMA_PERSONAL_SERVER_ID"},
+        company_context_config={"knowledge_dir": "/tmp/knowledge"},
+    )
+    plugins = profile["plugins"]
+    present_dists = {str(row["distribution"]) for row in plugins}
+    dist_to_ids: dict[str, set[str]] = {}
+    for row in plugins:
+        dist_to_ids.setdefault(str(row["distribution"]), set()).add(str(row["id"]))
+
+    failure_areas = profile["failure_areas"]
+    areas = {area["area_id"]: area for area in failure_areas["areas"]}
+    core_ids = set(areas["core"]["instance_ids"])
+
+    for cap_id, meta in capabilities.items():
+        if meta["wiring"] != "prod":
+            continue
+        dist = meta["distribution"]
+        if dist and meta["package"].startswith("plugins/"):
+            assert dist in present_dists, f"{cap_id} ({dist}) not wired in prod profile"
+        if meta.get("connector"):
+            inst_ids = dist_to_ids.get(dist, set())
+            assert inst_ids, f"{cap_id} connector missing instance id"
+            for inst_id in inst_ids:
+                assert (
+                    inst_id not in core_ids
+                ), f"Connector {cap_id} ({inst_id}) leaked into core failure_area"
+                assert inst_id in areas, f"Connector {cap_id} missing isolated area"
+
+    declared_active_dists = {
+        str(meta["distribution"])
+        for meta in capabilities.values()
+        if meta["wiring"] in ("prod", "opt_in_prod") and meta.get("distribution")
+    }
+    undocumented_dists = sorted(present_dists - declared_active_dists)
+    assert not undocumented_dists, (
+        "Production profile wires distributions not declared active in "
+        f"capabilities.toml: {undocumented_dists}"
+    )
+
+
+def test_dual_graph_rule_domains_have_single_canonical_owner() -> None:
+    _, cap_data = _load_dual_graph()
+    capabilities = cap_data["capabilities"]
+    assert isinstance(capabilities, dict)
+
+    canonical_owners: dict[str, list[str]] = {}
+    for cap_id, meta in capabilities.items():
+        domain = meta.get("rule_domain")
+        if not domain:
+            continue
+        if meta.get("canonical"):
+            canonical_owners.setdefault(domain, []).append(cap_id)
+        else:
+            dup_target = meta.get("legacy_duplicate_of")
+            wave = meta.get("remediation_wave")
+            assert (
+                dup_target in capabilities
+            ), f"{cap_id}: non-canonical owner must set valid legacy_duplicate_of"
+            assert wave, f"{cap_id}: non-canonical owner must set remediation_wave"
+
+    duplicates = {k: v for k, v in canonical_owners.items() if len(v) > 1}
+    assert not duplicates, f"Multiple canonical owners for rule_domain: {duplicates}"

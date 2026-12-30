@@ -1,15 +1,19 @@
+"""OpenAI-compatible model client backed by the official openai.AsyncOpenAI SDK."""
+
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import hashlib
 import json
 import math
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import cast
+from typing import Any, cast
 
 import httpx
+import openai
 
 from serafima_plugin_api import ServiceError
 from serafima_plugin_api.context import JsonObject, JsonValue
@@ -27,6 +31,11 @@ from .response import AssemblyResult, ResponseAssembler
 from .sse import SseEvent, SseFramer
 
 Emit = Callable[[str, JsonObject], Awaitable[None]]
+OnDelta = Callable[[str], Awaitable[None]]
+
+_CAPTURE_SHA256: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "serafima_openai_request_sha256", default=None
+)
 
 _ERROR_PHASE: tuple[tuple[type[httpx.HTTPError], str], ...] = (
     (httpx.ConnectTimeout, "connect"),
@@ -106,6 +115,7 @@ def _assemble_json_completion(
             "model_protocol_error", "message.content должен быть строкой или null", {}
         )
     tool_calls_out: list[JsonObject] = []
+    seen_ids: set[str] = set()
     raw_tools = msg.get("tool_calls") or []
     if not isinstance(raw_tools, list):
         raise ServiceError(
@@ -133,6 +143,13 @@ def _assemble_json_completion(
             raise ServiceError(
                 "model_protocol_error", "tool_call требует id и function.name", {}
             )
+        if call_id in seen_ids:
+            raise ServiceError(
+                "model_protocol_error",
+                f"дублирующийся tool_call_id: {call_id}",
+                {},
+            )
+        seen_ids.add(call_id)
         if isinstance(args_raw, str):
             try:
                 args_obj = json.loads(args_raw)
@@ -167,12 +184,24 @@ def _assemble_json_completion(
     usage_raw = parsed.get("usage")
     usage: JsonObject | None = None
     if isinstance(usage_raw, dict):
+        prompt_details = usage_raw.get("prompt_tokens_details")
+        completion_details = usage_raw.get("completion_tokens_details")
+        cached_raw = (
+            prompt_details.get("cached_tokens")
+            if isinstance(prompt_details, dict)
+            else None
+        )
+        reasoning_raw = (
+            completion_details.get("reasoning_tokens")
+            if isinstance(completion_details, dict)
+            else None
+        )
         usage = {
             "prompt_tokens": _opt_int(usage_raw.get("prompt_tokens")),
             "completion_tokens": _opt_int(usage_raw.get("completion_tokens")),
             "total_tokens": _opt_int(usage_raw.get("total_tokens")),
-            "cached_prompt_tokens": None,
-            "reasoning_tokens": None,
+            "cached_prompt_tokens": _opt_int(cached_raw),
+            "reasoning_tokens": _opt_int(reasoning_raw),
         }
     model = parsed.get("model") if isinstance(parsed.get("model"), str) else None
     fp = (
@@ -208,6 +237,7 @@ class OpenAICompatClient:
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self._config = config
+        self._has_token = bool(token)
         if transport is None:
             transport = httpx.AsyncHTTPTransport(
                 retries=0,
@@ -215,12 +245,17 @@ class OpenAICompatClient:
                 limits=httpx.Limits(max_connections=config.max_concurrent_requests),
                 trust_env=False,
             )
-        headers: dict[str, str] = {}
-        if token:
-            headers["Authorization"] = f"Bearer {token}"
-        self._client = httpx.AsyncClient(
+
+        async def _on_request(request: httpx.Request) -> None:
+            # Strip SDK placeholder Authorization header in keyless local mode.
+            if not self._has_token and "authorization" in request.headers:
+                del request.headers["authorization"]
+            body = request.content
+            if body:
+                _CAPTURE_SHA256.set(hashlib.sha256(body).hexdigest())
+
+        self._http = httpx.AsyncClient(
             transport=transport,
-            headers=headers,
             timeout=httpx.Timeout(
                 connect=config.connect_timeout_seconds,
                 read=config.read_idle_timeout_seconds,
@@ -230,14 +265,34 @@ class OpenAICompatClient:
             limits=httpx.Limits(max_connections=config.max_concurrent_requests),
             follow_redirects=False,
             trust_env=False,
+            event_hooks={"request": [_on_request]},
         )
+        sdk_key = token if token else "keyless"
+        self._sdk = openai.AsyncOpenAI(
+            api_key=sdk_key,
+            base_url=config.chat_base_url,
+            http_client=self._http,
+            max_retries=0,
+        )
+        if config.embeddings_base_url == config.chat_base_url:
+            self._embed_sdk = self._sdk
+        else:
+            self._embed_sdk = openai.AsyncOpenAI(
+                api_key=sdk_key,
+                base_url=config.embeddings_base_url,
+                http_client=self._http,
+                max_retries=0,
+            )
         self._semaphore = asyncio.Semaphore(config.max_concurrent_requests)
 
     async def close(self) -> None:
-        await self._client.aclose()
+        await self._http.aclose()
 
     async def complete(
-        self, payload: JsonObject, emit: Emit | None = None
+        self,
+        payload: JsonObject,
+        emit: Emit | None = None,
+        on_delta: OnDelta | None = None,
     ) -> CallResult:
         config = self._config
         chat_url = config.chat_endpoint_url
@@ -250,6 +305,7 @@ class OpenAICompatClient:
         )
         acquired = False
         send_started: float | None = None
+        capture_token = _CAPTURE_SHA256.set(None)
         try:
             async with asyncio.timeout(config.request_deadline_seconds):
                 wire = build_request(
@@ -259,6 +315,17 @@ class OpenAICompatClient:
                 )
                 diag.wire_body = wire.body
                 diag.request_sha256 = wire.sha256
+                sdk_kwargs: dict[str, Any] = {
+                    "model": config.model_alias,
+                    "messages": wire.body["messages"],
+                    "max_tokens": wire.body["max_tokens"],
+                    "stream": True,
+                    "extra_headers": {
+                        "Accept": "text/event-stream, application/json",
+                    },
+                }
+                if "tools" in wire.body:
+                    sdk_kwargs["tools"] = wire.body["tools"]
                 async with self._semaphore:
                     acquired = True
                     diag.queue_wait_ms = _ms(time.monotonic() - started)
@@ -266,30 +333,59 @@ class OpenAICompatClient:
                         await emit("model.request", request_event(diag))
                     diag.http_attempt_started = 1
                     send_started = time.monotonic()
-                    async with self._client.stream(
-                        "POST",
-                        chat_url,
-                        headers={
-                            "Content-Type": "application/json",
-                            "Accept": "text/event-stream, application/json",
-                        },
-                        content=wire.payload,
-                    ) as response:
+                    async with self._sdk.chat.completions.with_streaming_response.create(
+                        **sdk_kwargs
+                    ) as sdk_resp:
+                        response = sdk_resp.http_response
+                        wire_sha = _CAPTURE_SHA256.get()
+                        if wire_sha:
+                            diag.request_sha256 = wire_sha
                         diag.status = response.status_code
                         diag.provider_request_id = _request_id(response)
                         if response.status_code != 200:
                             raise _status_error(response.status_code)
                         content_type = response.headers.get("content-type", "").lower()
                         if "application/json" in content_type:
-                            raw_bytes = await self._read_json_bytes(response)
+                            raw_bytes = await self._read_json_bytes(sdk_resp)
                             elapsed = _ms(time.monotonic() - send_started)
                             diag.first_event_ms = elapsed
                             diag.first_content_ms = elapsed
                             result = _assemble_json_completion(raw_bytes, diag)
+                            content_text = cast(
+                                "str | None",
+                                cast(JsonObject, result.output["message"]).get(
+                                    "content"
+                                ),
+                            )
+                            if on_delta is not None and content_text:
+                                await on_delta(content_text)
                         else:
                             result = await self._read_stream(
-                                response, diag, send_started
+                                sdk_resp, diag, send_started, on_delta=on_delta
                             )
+        except openai.APIStatusError as exc:
+            wire_sha = _CAPTURE_SHA256.get()
+            if wire_sha:
+                diag.request_sha256 = wire_sha
+            diag.status = exc.status_code
+            diag.provider_request_id = _request_id(exc.response)
+            _durations(diag, started, send_started)
+            error = _status_error(exc.status_code)
+            diag.error_code = error.code
+            await self._fail(emit, diag)
+            raise error from None
+        except openai.APITimeoutError as exc:
+            _durations(diag, started, send_started)
+            error = _sdk_network_error(exc, timeout=True)
+            diag.error_code = error.code
+            await self._fail(emit, diag)
+            raise error from None
+        except openai.APIConnectionError as exc:
+            _durations(diag, started, send_started)
+            error = _sdk_network_error(exc, timeout=False)
+            diag.error_code = error.code
+            await self._fail(emit, diag)
+            raise error from None
         except httpx.HTTPError as exc:
             _durations(diag, started, send_started)
             error = _network_error(exc)
@@ -310,6 +406,8 @@ class OpenAICompatClient:
             diag.error_code = exc.code
             await self._fail(emit, diag)
             raise
+        finally:
+            _CAPTURE_SHA256.reset(capture_token)
         diag.observed_model = result.observed_model
         diag.system_fingerprint = result.system_fingerprint
         diag.usage = result.usage
@@ -351,31 +449,33 @@ class OpenAICompatClient:
                 "размер запроса эмбеддингов превышает лимит",
                 {"measured_bytes": len(body_bytes), "limit": config.max_request_bytes},
             )
-        url = config.embeddings_endpoint_url
         started = time.monotonic()
         try:
             async with asyncio.timeout(config.request_deadline_seconds):
                 async with self._semaphore:
-                    response = await self._client.post(
-                        url,
-                        headers={
-                            "Content-Type": "application/json",
-                            "Accept": "application/json",
-                        },
-                        content=body_bytes,
+                    raw_resp = (
+                        await self._embed_sdk.embeddings.with_raw_response.create(
+                            model=resolved_model,
+                            input=texts,
+                        )
                     )
-                    if response.status_code != 200:
-                        raise _status_error(response.status_code)
-                    if len(response.content) > config.max_response_bytes:
+                    http_resp = raw_resp.http_response
+                    if len(http_resp.content) > config.max_response_bytes:
                         raise ServiceError(
                             "model_response_too_large",
                             "размер ответа эмбеддингов превышает лимит",
                             {
-                                "measured_bytes": len(response.content),
+                                "measured_bytes": len(http_resp.content),
                                 "limit": config.max_response_bytes,
                             },
                         )
-                    parsed = json.loads(response.content.decode("utf-8"))
+                    parsed = json.loads(http_resp.content.decode("utf-8"))
+        except openai.APIStatusError as exc:
+            raise _status_error(exc.status_code) from None
+        except openai.APITimeoutError as exc:
+            raise _sdk_network_error(exc, timeout=True) from None
+        except openai.APIConnectionError as exc:
+            raise _sdk_network_error(exc, timeout=False) from None
         except httpx.HTTPError as exc:
             raise _network_error(exc) from None
         except TimeoutError:
@@ -402,10 +502,29 @@ class OpenAICompatClient:
                 "число эмбеддингов не совпало с размером входа",
                 {},
             )
-        ordered = sorted(
-            data,
-            key=lambda item: (item.get("index", 0) if isinstance(item, dict) else 0),
-        )
+        indices: list[int] = []
+        for item in data:
+            if not isinstance(item, dict):
+                raise ServiceError(
+                    "model_protocol_error",
+                    "элемент data должен быть объектом",
+                    {},
+                )
+            idx = item.get("index")
+            if isinstance(idx, bool) or not isinstance(idx, int):
+                raise ServiceError(
+                    "model_protocol_error",
+                    "элемент data должен содержать целочисленный index",
+                    {},
+                )
+            indices.append(idx)
+        if sorted(indices) != list(range(len(texts))):
+            raise ServiceError(
+                "model_protocol_error",
+                "индексы эмбеддингов должны быть перестановкой 0..N-1",
+                {},
+            )
+        ordered = sorted(data, key=lambda item: item["index"])
         embeddings: list[list[float]] = []
         dims: int | None = None
         for row in ordered:
@@ -465,10 +584,10 @@ class OpenAICompatClient:
             "dimensions": dims or 0,
         }
 
-    async def _read_json_bytes(self, response: httpx.Response) -> bytes:
+    async def _read_json_bytes(self, sdk_resp: Any) -> bytes:
         limit = self._config.max_response_bytes
         buf = bytearray()
-        async for chunk in response.aiter_bytes():
+        async for chunk in sdk_resp.iter_bytes():
             buf += chunk
             if len(buf) > limit:
                 raise ServiceError(
@@ -485,9 +604,11 @@ class OpenAICompatClient:
 
     async def _read_stream(
         self,
-        response: httpx.Response,
+        sdk_resp: Any,
         diag: CallDiagnostics,
         send_started: float,
+        *,
+        on_delta: OnDelta | None = None,
     ) -> AssemblyResult:
         limit = self._config.max_response_bytes
         framer = SseFramer()
@@ -498,7 +619,7 @@ class OpenAICompatClient:
         total = 0
         done = False
 
-        def consume(events: list[SseEvent]) -> bool:
+        async def consume(events: list[SseEvent]) -> bool:
             nonlocal hashed, done
             for event in events:
                 elapsed = _ms(time.monotonic() - send_started)
@@ -507,6 +628,8 @@ class OpenAICompatClient:
                 assembler.feed(event.data)
                 if diag.first_content_ms is None and assembler.content_seen:
                     diag.first_content_ms = elapsed
+                if on_delta is not None and assembler.last_content_delta:
+                    await on_delta(assembler.last_content_delta)
                 if event.data == "[DONE]":
                     done = True
                     break
@@ -517,27 +640,32 @@ class OpenAICompatClient:
                 hashed += take
             return done
 
-        async for chunk in response.aiter_bytes():
-            total += len(chunk)
-            diag.response_bytes = total
-            pending += chunk
-            consume(framer.feed(chunk))
-            if framer.boundary_offset > limit:
-                raise ServiceError(
-                    "model_response_too_large",
-                    "размер ответа превышает лимит",
-                    {"measured_bytes": framer.boundary_offset, "limit": limit},
-                )
-            if done:
-                break
-            if total > limit:
-                raise ServiceError(
-                    "model_response_too_large",
-                    "размер ответа превышает лимит",
-                    {"measured_bytes": total, "limit": limit},
-                )
+        chunk_iter = sdk_resp.iter_bytes()
+        try:
+            async for chunk in chunk_iter:
+                total += len(chunk)
+                diag.response_bytes = total
+                pending += chunk
+                events = framer.feed(chunk)
+                if framer.boundary_offset > limit:
+                    raise ServiceError(
+                        "model_response_too_large",
+                        "размер ответа превышает лимит",
+                        {"measured_bytes": framer.boundary_offset, "limit": limit},
+                    )
+                await consume(events)
+                if done:
+                    break
+                if total > limit:
+                    raise ServiceError(
+                        "model_response_too_large",
+                        "размер ответа превышает лимит",
+                        {"measured_bytes": total, "limit": limit},
+                    )
+        finally:
+            await chunk_iter.aclose()
         if not done:
-            consume(framer.finish())
+            await consume(framer.finish())
         result = assembler.finish()
         diag.response_bytes = hashed
         diag.response_sha256 = digest.hexdigest()
@@ -560,6 +688,21 @@ def _status_error(status: int) -> ServiceError:
         status, ("model_http_error", f"неподдерживаемый статус ответа: {status}")
     )
     return ServiceError(code, message, {"status": status})
+
+
+def _sdk_network_error(exc: BaseException, *, timeout: bool) -> ServiceError:
+    cause = exc.__cause__
+    if isinstance(cause, httpx.HTTPError):
+        return _network_error(cause)
+    if timeout:
+        return ServiceError(
+            "model_timeout", "таймаут при обращении к провайдеру", {"phase": "request"}
+        )
+    return ServiceError(
+        "model_transport_error",
+        "ошибка сети при обращении к провайдеру",
+        {"phase": "request"},
+    )
 
 
 def _network_error(exc: httpx.HTTPError) -> ServiceError:

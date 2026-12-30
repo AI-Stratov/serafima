@@ -63,7 +63,11 @@ class ScEchoModel:
             with self._log.open("a", encoding="utf-8") as log:
                 log.write(json.dumps(messages, ensure_ascii=False) + "\\n")
         text = str(messages[-1]["content"])
-        message = {"role": "assistant", "content": f"Ответ: {text}", "tool_calls": []}
+        if '"rewrite_instruction"' in text:
+            reply_content = json.dumps({"body": "Переписанный черновик"}, ensure_ascii=False)
+        else:
+            reply_content = f"Ответ: {text}"
+        message = {"role": "assistant", "content": reply_content, "tool_calls": []}
         return {"message": message, "finish_reason": "stop"}
 
 
@@ -77,7 +81,7 @@ def create(config, env):
 @pytest.fixture(scope="session")
 def host_env(tmp_path_factory):
     backend = tmp_path_factory.mktemp("sc4b-host")
-    for name in ("application", "common", "domain", "infrastructure"):
+    for name in ("application", "domain", "infrastructure"):
         shutil.copytree(
             HOST_BACKEND / name,
             backend / name,

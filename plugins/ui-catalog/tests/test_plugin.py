@@ -173,3 +173,22 @@ async def test_unknown_instance_in_open(tmp_path) -> None:
     broken = UiCatalogPlugin(("missing",), env)
     with pytest.raises(ConfigError, match="экземпляр не найден: missing"):
         await broken._read({}, None)
+
+
+async def test_settings_schema_returns_flat_json_schema(tmp_path) -> None:
+    plugin, _ = build(tmp_path, foreign=True)
+    await plugin.open()
+    try:
+        schema = await plugin._settings_schema({}, None)
+        assert schema["schema_version"] == 1
+        assert schema["host_epoch"] == "epoch-test"
+        assert schema["catalog_revision"] == "rev-test"
+        sources = schema["sources"]
+        assert isinstance(sources, list) and sources
+        assert all(
+            {"instance_id", "queries", "commands", "cabinet_views", "settings"}
+            <= set(row)
+            for row in sources
+        )
+    finally:
+        await plugin.close()

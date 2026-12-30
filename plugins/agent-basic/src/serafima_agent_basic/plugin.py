@@ -2,19 +2,9 @@ from __future__ import annotations
 
 from serafima_plugin_api import ConfigError, JsonObject, PluginEnv
 from serafima_plugin_api.context import CallContext
-from serafima_plugin_sdk import (
-    Caller,
-    ModelClient,
-    ToolsClient,
-    ToolsV1Client,
-    ToolsV2Client,
-)
+from serafima_plugin_sdk import Caller, ModelClient, ToolsV2Client
 
-from .execution import (
-    AvailableExecutionService,
-    ContextExecutionService,
-    ExecutionService,
-)
+from .execution import AvailableExecutionService
 
 PLUGIN_ID = "serafima.agent-basic"
 _LIMIT_KEYS = ("max_model_calls", "max_tool_calls", "max_output_tokens")
@@ -45,62 +35,16 @@ def _caller(env: PluginEnv, alias: str) -> Caller:
     return invoke
 
 
-def create(config: JsonObject, env: PluginEnv) -> "AgentBasicPlugin":
-    limits = _limits(config)
-    service = ExecutionService(
-        ModelClient(_caller(env, "model")),
-        ToolsClient(_caller(env, "tools_list"), _caller(env, "tools_call")),
-        limits["max_model_calls"],
-        limits["max_tool_calls"],
-        limits["max_output_tokens"],
-    )
-    return AgentBasicPlugin(service)
-
-
-def create_with_context(
-    config: JsonObject, env: PluginEnv
-) -> "AgentBasicContextPlugin":
-    limits = _limits(config)
-    service = ContextExecutionService(
-        ModelClient(_caller(env, "model")),
-        ToolsV1Client(_caller(env, "tools_list"), _caller(env, "tools_call")),
-        limits["max_model_calls"],
-        limits["max_tool_calls"],
-        limits["max_output_tokens"],
-    )
-    return AgentBasicContextPlugin(service)
-
-
-class AgentBasicPlugin:
-    api_version = "0.1"
-    plugin_id = PLUGIN_ID
-    requires = {
-        "model": "model.complete.v0",
-        "tools_list": "tools.list.v0",
-        "tools_call": "tools.call.v0",
-    }
-
-    def __init__(self, service: ExecutionService) -> None:
-        self.provides = {"agent.execute.v0": service}
-        self.contributions: tuple = ()
-
-    async def open(self) -> None:
-        return None
-
-    async def close(self) -> None:
-        return None
-
-
 class AgentBasicContextPlugin:
     api_version = "0.1"
     plugin_id = PLUGIN_ID
     requires = {
         "model": "model.complete.v0",
-        "tools_list": "tools.list.v1",
+        "tools_list": "tools.list.v2",
         "tools_call": "tools.call.v1",
     }
 
-    def __init__(self, service: ContextExecutionService) -> None:
+    def __init__(self, service: AvailableExecutionService) -> None:
         self.provides = {"agent.execute.v1": service}
         self.contributions: tuple = ()
 
@@ -120,6 +64,4 @@ def create_available(config: JsonObject, env: PluginEnv) -> AgentBasicContextPlu
         limits["max_tool_calls"],
         limits["max_output_tokens"],
     )
-    plugin = AgentBasicContextPlugin(service)
-    plugin.requires = {**plugin.requires, "tools_list": "tools.list.v2"}
-    return plugin
+    return AgentBasicContextPlugin(service)

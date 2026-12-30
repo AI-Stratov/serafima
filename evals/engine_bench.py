@@ -47,12 +47,16 @@ MODEL_ART = PackageIdentity(
 
 def _measure_isolated_import(module_path: str) -> dict[str, float]:
     probe = (
-        "import json, resource, time\n"
+        "import json, time\n"
         "t0 = time.perf_counter()\n"
         f"__import__({module_path!r})\n"
         "elapsed_ms = (time.perf_counter() - t0) * 1000.0\n"
-        "usage = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss\n"
-        "rss_mb = usage / (1024 * 1024) if usage > 10_000_000 else usage / 1024\n"
+        "try:\n"
+        "    import resource\n"
+        "    usage = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss\n"
+        "    rss_mb = usage / (1024 * 1024) if usage > 10_000_000 else usage / 1024\n"
+        "except ImportError:\n"
+        "    rss_mb = 0.0\n"
         "print(json.dumps({'cold_start_ms': round(elapsed_ms, 2), 'rss_mb': round(rss_mb, 2)}))\n"
     )
     proc = subprocess.run(

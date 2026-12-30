@@ -385,3 +385,43 @@ def test_wait_failure_and_wait_ready_are_event_driven_without_sleep(
         assert waiter.result() is None
 
     asyncio.run(scenario())
+
+
+def test_buffered_trace_store_batches_and_flushes_reads(tmp_path):
+    store = TraceStore.open_writer(
+        tmp_path / "buffered.sqlite3", store_payloads=True, buffered=True
+    )
+    try:
+        store.begin_epoch("e1", **EPOCH_ARGS)
+        for idx in range(5):
+            cid = f"bc-{idx}"
+            store.start_call(make_record(cid), f'{{"call_id":"{cid}"}}')
+            store.finish_call(
+                cid,
+                "succeeded",
+                '{"state":"succeeded"}',
+                result='{"ok":true}',
+                epoch="e1",
+                provider_instance="alpha",
+            )
+        calls = store.read_calls()
+        assert len(calls) == 5
+        assert all(row["state"] == "succeeded" for row in calls)
+    finally:
+        store.close()
+
+
+def test_buffered_trace_store_writer_exception_never_deadlocks(tmp_path):
+    store = TraceStore.open_writer(
+        tmp_path / "boom.sqlite3", store_payloads=True, buffered=True
+    )
+
+    def boom(_batches):
+        raise RuntimeError("unexpected writer failure")
+
+    store._commit_batches = boom
+    store.start_call(make_record("boom-1"), '{"call_id":"boom-1"}')
+    with pytest.raises(TraceWriteError, match="unexpected writer failure"):
+        store.flush()
+    with pytest.raises(TraceWriteError, match="unexpected writer failure"):
+        store.close()

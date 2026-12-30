@@ -1,7 +1,7 @@
 import pytest
 from serafima_plugin_api import ConfigError
 
-from serafima_agent_basic.plugin import create
+from serafima_agent_basic.plugin import create_available
 
 
 class Env:
@@ -24,4 +24,4 @@ BASE = {"max_model_calls": 1, "max_tool_calls": 1, "max_output_tokens": 1}
 )
 def test_config_is_strict(config):
     with pytest.raises(ConfigError):
-        create(config, Env())
+        create_available(config, Env())

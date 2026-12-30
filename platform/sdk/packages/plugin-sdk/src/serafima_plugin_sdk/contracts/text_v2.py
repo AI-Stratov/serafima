@@ -8,7 +8,6 @@ from serafima_plugin_api.context import JsonObject
 from ._primitives import exact_object as _object
 from .text import _validate_text_entry, validate_text_trigger
 
-TEXT_V2_PROTOCOL = "serafima.text.v2"
 TEXT_V2_EVENT_ID_MAX_BYTES = 1024
 TEXT_V2_SOURCE_REF_MAX_BYTES = 4096
 TEXT_V2_EVENT_KIND_MAX_BYTES = 256

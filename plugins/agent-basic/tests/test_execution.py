@@ -11,9 +11,9 @@ from serafima_plugin_sdk import PluginHarness
 pytestmark = pytest.mark.asyncio
 
 MODEL = "model.complete.v0"
-LIST = "tools.list.v0"
-CALL = "tools.call.v0"
-EXECUTE = "agent.execute.v0"
+LIST = "tools.list.v2"
+CALL = "tools.call.v1"
+EXECUTE = "agent.execute.v1"
 TOOLS = [
     {
         "name": "lookup",
@@ -65,8 +65,18 @@ class RecordingServices:
     async def __call__(self, ref, payload, context):
         self.records.append((ref.contract, copy.deepcopy(payload), context))
         if ref.contract == LIST:
-            assert payload == {}
-            return {"tools": copy.deepcopy(TOOLS)}
+            assert payload == {"invocation_context": None}
+            return {
+                "tools": copy.deepcopy(TOOLS),
+                "providers": [
+                    {
+                        "provider_instance_id": "p1",
+                        "tool_names": [item["name"] for item in TOOLS],
+                        "status": "available",
+                        "reason": None,
+                    }
+                ],
+            }
         assert ref.contract in self.outcomes
         assert self.outcomes[ref.contract], f"Лишний вызов {ref.contract}"
         outcome = self.outcomes[ref.contract].pop(0)
@@ -81,18 +91,22 @@ class RecordingServices:
 
 
 def agent(tmp_path, services, **limits):
-    from serafima_agent_basic.plugin import create
+    from serafima_agent_basic.plugin import create_available
 
     config = {"max_model_calls": 4, "max_tool_calls": 8, "max_output_tokens": 512}
     config.update(limits)
     return PluginHarness(
-        create,
+        create_available,
         config,
         "agent",
         tmp_path / "state",
         identify_package("serafima-agent-basic", "serafima_agent_basic"),
         stubs={"model": services, "tools_list": services, "tools_call": services},
     )
+
+
+def _inp(messages):
+    return {"messages": messages, "invocation_context": None}
 
 
 async def test_two_calls_in_order_and_input_unchanged(tmp_path):
@@ -106,7 +120,7 @@ async def test_two_calls_in_order_and_input_unchanged(tmp_path):
     )
     context = CallContext("run-one", "runtime-agent", "runtime-parent")
     async with agent(tmp_path, services) as harness:
-        output = await harness.invoke(EXECUTE, {"messages": initial}, context)
+        output = await harness.invoke(EXECUTE, _inp(initial), context)
     delta = [
         batch,
         tool_message("c1", {"status": "ok", "content": "первый"}),
@@ -121,8 +135,18 @@ async def test_two_calls_in_order_and_input_unchanged(tmp_path):
     }
     assert initial == before
     assert services.calls(CALL) == [
-        {"name": "lookup", "arguments": {"tag": "one"}, "tool_call_id": "c1"},
-        {"name": "lookup", "arguments": {"tag": "two"}, "tool_call_id": "c2"},
+        {
+            "name": "lookup",
+            "arguments": {"tag": "one"},
+            "tool_call_id": "c1",
+            "invocation_context": None,
+        },
+        {
+            "name": "lookup",
+            "arguments": {"tag": "two"},
+            "tool_call_id": "c2",
+            "invocation_context": None,
+        },
     ]
     assert services.calls(MODEL)[1]["messages"] == initial + delta[:-1]
     assert [kind for kind, _, _ in services.records] == [
@@ -154,7 +178,7 @@ async def test_invalid_batch_rejected_before_any_tool(tmp_path):
         )
         async with agent(tmp_path, services) as harness:
             with pytest.raises(ServiceError) as error:
-                await harness.invoke(EXECUTE, {"messages": initial})
+                await harness.invoke(EXECUTE, _inp(initial))
         assert error.value.code == "model_protocol_error"
         assert services.calls(CALL) == []
         assert len(services.calls(MODEL)) == 1
@@ -170,7 +194,7 @@ async def test_next_batch_never_starts_without_tool_budget(tmp_path):
     )
     async with agent(tmp_path, services, max_tool_calls=2) as harness:
         with pytest.raises(ServiceError) as error:
-            await harness.invoke(EXECUTE, {"messages": history()})
+            await harness.invoke(EXECUTE, _inp(history()))
     assert error.value.code == "agent_tool_limit"
     assert [item["tool_call_id"] for item in services.calls(CALL)] == ["c1"]
     assert len(services.calls(MODEL)) == 2
@@ -184,7 +208,7 @@ async def test_model_limit_has_no_extra_calls(tmp_path):
     )
     async with agent(tmp_path, services, max_model_calls=1) as harness:
         with pytest.raises(ServiceError) as error:
-            await harness.invoke(EXECUTE, {"messages": history()})
+            await harness.invoke(EXECUTE, _inp(history()))
     assert error.value.code == "agent_model_limit"
     assert len(services.calls(MODEL)) == len(services.calls(CALL)) == 1
 
@@ -196,7 +220,7 @@ async def test_incomplete_finish_never_runs_tools(tmp_path):
         )
         async with agent(tmp_path, services) as harness:
             with pytest.raises(ServiceError) as error:
-                await harness.invoke(EXECUTE, {"messages": history()})
+                await harness.invoke(EXECUTE, _inp(history()))
         assert error.value.code == "model_incomplete"
         assert services.calls(CALL) == []
         assert len(services.calls(MODEL)) == 1
@@ -211,7 +235,7 @@ async def test_contradictory_finish_is_protocol_error(tmp_path):
         services = RecordingServices([invalid])
         async with agent(tmp_path, services) as harness:
             with pytest.raises(ServiceError) as error:
-                await harness.invoke(EXECUTE, {"messages": history()})
+                await harness.invoke(EXECUTE, _inp(history()))
         assert error.value.code == "model_protocol_error"
         assert services.calls(CALL) == []
 
@@ -224,7 +248,7 @@ async def test_tool_error_result_is_data_for_model(tmp_path):
         [result],
     )
     async with agent(tmp_path, services) as harness:
-        output = await harness.invoke(EXECUTE, {"messages": history()})
+        output = await harness.invoke(EXECUTE, _inp(history()))
     assert services.calls(MODEL)[1]["messages"] == history() + [
         batch,
         tool_message("c1", result),
@@ -243,7 +267,7 @@ async def test_service_error_stops_batch_and_keeps_code(tmp_path):
     )
     async with agent(tmp_path, services) as harness:
         with pytest.raises(ServiceError) as error:
-            await harness.invoke(EXECUTE, {"messages": history()})
+            await harness.invoke(EXECUTE, _inp(history()))
     assert error.value.code == failure.code
     assert error.value.details == failure.details
     assert [item["tool_call_id"] for item in services.calls(CALL)] == ["c1", "c2"]
@@ -270,9 +294,7 @@ async def assert_cancellation(tmp_path, stage):
     services = RecordingServices(models, [block] if stage == CALL else [])
     context = CallContext("cancel-run", "cancel-agent", None)
     async with agent(tmp_path, services) as harness:
-        task = asyncio.create_task(
-            harness.invoke(EXECUTE, {"messages": history()}, context)
-        )
+        task = asyncio.create_task(harness.invoke(EXECUTE, _inp(history()), context))
         try:
             await asyncio.wait_for(entered.wait(), 2)
             before = list(services.records)
@@ -325,7 +347,7 @@ async def test_concurrent_executes_are_isolated(tmp_path):
         return {"status": "ok", "content": tag}
 
     services = RecordingServices([model] * 4, [tool] * 2)
-    inputs = {tag: {"messages": history(tag)} for tag in contexts}
+    inputs = {tag: _inp(history(tag)) for tag in contexts}
     before = copy.deepcopy(inputs)
     async with agent(tmp_path, services) as harness:
         outputs = await asyncio.gather(
@@ -394,7 +416,7 @@ async def test_exhausted_tool_budget_requests_terminal_answer_with_original_resu
     async with agent(
         tmp_path, services, max_model_calls=2, max_tool_calls=len(results)
     ) as harness:
-        output = await harness.invoke(EXECUTE, {"messages": history()})
+        output = await harness.invoke(EXECUTE, _inp(history()))
     assert services.calls(MODEL)[0]["tools"] == TOOLS
     assert len(services.calls(LIST)) == 1
     assert len(services.calls(CALL)) == len(results)
@@ -420,7 +442,7 @@ async def test_exhausted_budget_still_blocks_a_model_which_calls_unadvertised_to
         tmp_path, services, max_model_calls=2, max_tool_calls=1
     ) as harness:
         with pytest.raises(ServiceError) as error:
-            await harness.invoke(EXECUTE, {"messages": history()})
+            await harness.invoke(EXECUTE, _inp(history()))
     assert error.value.code == "agent_tool_limit"
     assert services.calls(MODEL)[1]["tools"] == []
     assert len(services.calls(CALL)) == 1

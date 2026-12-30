@@ -46,7 +46,6 @@ async def test_overlay_connector_is_published_and_saved(
         gateway_config=pa_gateway_config(server_env),
         company_context_config={"knowledge_dir": str(tmp_path / "knowledge")},
         include_memory=False,
-        include_procedures=False,
         extra_plugins=collect_overlay_plugins(overlay),
     )
     profile = host_env.profile_module.build_profile(raw)

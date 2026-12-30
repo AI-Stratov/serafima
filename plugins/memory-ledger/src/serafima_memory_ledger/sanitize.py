@@ -4,26 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import re
-import unicodedata
 from collections.abc import Mapping, Sequence
 
 from serafima_plugin_sdk.contracts.memory import MEMORY_RECALL_TAG_PREFIX
-
-_BIDI_AND_TAG_CODEPOINTS = frozenset(
-    {
-        0x061C,
-        0x200E,
-        0x200F,
-        0x202A,
-        0x202B,
-        0x202C,
-        0x202D,
-        0x202E,
-        0x2066,
-        0x2067,
-        0x2068,
-        0x2069,
-    }
+from serafima_plugin_sdk.contracts.memory import (  # noqa: F401
+    strip_invisible_unicode as strip_invisible_unicode,
 )
 
 _SECRET_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
@@ -73,26 +58,6 @@ _CANONICAL_REF_RE = re.compile(
 _GITLAB_MR_URL_RE = re.compile(r"https?://[^\s/]+/([^\s?#]+?)/-/merge_requests/(\d+)\b")
 _GITHUB_PR_URL_RE = re.compile(r"https?://[^\s/]+/([^/\s]+/[^/\s]+)/pull/(\d+)\b")
 _MR_BANG_RE = re.compile(r"(?<![A-Za-z0-9])!(\d{1,8})\b")
-
-
-def strip_invisible_unicode(text: str) -> tuple[str, bool]:
-    """Remove invisible Cf/bidi/tag/control characters while preserving newlines and tabs."""
-    out: list[str] = []
-    changed = False
-    for ch in text:
-        code = ord(ch)
-        if code in _BIDI_AND_TAG_CODEPOINTS or 0xE0000 <= code <= 0xE007F:
-            changed = True
-            continue
-        cat = unicodedata.category(ch)
-        if cat == "Cf":
-            changed = True
-            continue
-        if cat == "Cc" and ch not in ("\n", "\r", "\t"):
-            changed = True
-            continue
-        out.append(ch)
-    return "".join(out), changed
 
 
 def mask_secrets(text: str) -> tuple[str, list[str]]:

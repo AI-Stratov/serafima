@@ -37,14 +37,17 @@ class RuntimeLock:
     def release(self) -> None:
         if self._file is None:
             return
-        if os.name == "nt":
-            fd = self._file.fileno()
-            os.lseek(fd, 0, os.SEEK_SET)
-            _msvcrt.locking(fd, _msvcrt.LK_UNLCK, 1)  # type: ignore[attr-defined]
-        else:
-            _fcntl.flock(self._file, _fcntl.LOCK_UN)
-        self._file.close()
-        self._file = None
+        file = self._file
+        try:
+            if os.name == "nt":
+                fd = file.fileno()
+                os.lseek(fd, 0, os.SEEK_SET)
+                _msvcrt.locking(fd, _msvcrt.LK_UNLCK, 1)  # type: ignore[attr-defined]
+            else:
+                _fcntl.flock(file, _fcntl.LOCK_UN)
+        finally:
+            self._file = None
+            file.close()
 
     def __enter__(self) -> RuntimeLock:
         self.acquire()

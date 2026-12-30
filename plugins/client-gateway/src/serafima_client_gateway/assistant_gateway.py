@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import cast
 
 from fastapi import FastAPI
@@ -33,21 +34,22 @@ from .plugin import UiTextGatewayPlugin
 from .ui_server import create_ui_app
 from .ui_wire import PushHub, build_ui_hello, d_hello
 
-_CREDENTIAL_V2_SPECS: tuple[
-    tuple[
-        str,
-        CredentialDescriptor,
-        str,
-        str,
-        str,
-        str,
-        str,
-        str,
-        str,
-    ],
-    ...,
-] = (
-    (
+
+@dataclass(frozen=True)
+class CredentialSourceSpec:
+    config_attr: str
+    descriptor: CredentialDescriptor
+    dir_label: str
+    db_name: str
+    token_prefix: str
+    unavailable_message: str
+    bad_request_message: str
+    invalid_token_message: str
+    stale_token_message: str
+
+
+_CREDENTIAL_V2_SPECS: tuple[CredentialSourceSpec, ...] = (
+    CredentialSourceSpec(
         "jira_connection_dir_env",
         CredentialDescriptor("jira", "jira.token", 16_384, ("replace", "remove")),
         "подключения Jira",
@@ -58,7 +60,7 @@ _CREDENTIAL_V2_SPECS: tuple[
         "Некорректный токен Jira",
         "Состояние токена Jira уже изменилось",
     ),
-    (
+    CredentialSourceSpec(
         "confluence_connection_dir_env",
         CredentialDescriptor(
             "confluence", "confluence.token", 16_384, ("replace", "remove")
@@ -71,7 +73,7 @@ _CREDENTIAL_V2_SPECS: tuple[
         "Некорректный токен Confluence",
         "Состояние токена Confluence уже изменилось",
     ),
-    (
+    CredentialSourceSpec(
         "voice_connection_dir_env",
         CredentialDescriptor(
             "voice_bridge", "voice.stt_token", 16_384, ("replace", "remove")
@@ -84,7 +86,7 @@ _CREDENTIAL_V2_SPECS: tuple[
         "Некорректный токен голосового сервиса",
         "Состояние токена голосового сервиса уже изменилось",
     ),
-    (
+    CredentialSourceSpec(
         "sentry_connection_dir_env",
         CredentialDescriptor("sentry", "sentry.token", 16_384, ("replace", "remove")),
         "подключения Sentry",
@@ -95,7 +97,7 @@ _CREDENTIAL_V2_SPECS: tuple[
         "Некорректный токен Sentry",
         "Состояние токена Sentry уже изменилось",
     ),
-    (
+    CredentialSourceSpec(
         "mail_calendar_connection_dir_env",
         CredentialDescriptor(
             "mail_calendar", "mail_calendar.secret", 16_384, ("replace", "remove")
@@ -108,7 +110,7 @@ _CREDENTIAL_V2_SPECS: tuple[
         "Некорректный секрет почты и календаря",
         "Состояние секрета почты и календаря уже изменилось",
     ),
-    (
+    CredentialSourceSpec(
         "telegram_connection_dir_env",
         CredentialDescriptor(
             "telegram", "telegram.session", 16_384, ("replace", "remove")
@@ -168,30 +170,22 @@ class PersonalAssistantGatewayPlugin(UiTextGatewayPlugin):
                     bad_request_message="Некорректные данные подключения GitLab",
                 )
             adapters: list[CredentialAdapter] = []
-            for (
-                attr_name,
-                descriptor,
-                dir_label,
-                db_name,
-                prefix,
-                unavail_msg,
-                bad_req_msg,
-                bad_tok_msg,
-                stale_msg,
-            ) in _CREDENTIAL_V2_SPECS:
-                env_var = getattr(config, attr_name)
+            for spec in _CREDENTIAL_V2_SPECS:
+                env_var = getattr(config, spec.config_attr)
                 if env_var is None:
                     continue
                 store = TokenOnlyConnectionStore(
-                    resolve_connection_directory(env_var, environ, label=dir_label),
-                    db_name,
-                    token_prefix=prefix,
-                    unavailable_message=unavail_msg,
-                    bad_request_message=bad_req_msg,
-                    invalid_token_message=bad_tok_msg,
-                    stale_token_message=stale_msg,
+                    resolve_connection_directory(
+                        env_var, environ, label=spec.dir_label
+                    ),
+                    spec.db_name,
+                    token_prefix=spec.token_prefix,
+                    unavailable_message=spec.unavailable_message,
+                    bad_request_message=spec.bad_request_message,
+                    invalid_token_message=spec.invalid_token_message,
+                    stale_token_message=spec.stale_token_message,
                 )
-                adapters.append(TokenStoreCredentialAdapter(descriptor, store))
+                adapters.append(TokenStoreCredentialAdapter(spec.descriptor, store))
             self._credential_v2 = CredentialV2(adapters) if adapters else None
         except BaseException:
             self._close_after()

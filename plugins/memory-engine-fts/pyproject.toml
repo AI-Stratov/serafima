@@ -9,6 +9,9 @@ dependencies = [
     "serafima-plugin-sdk>=0.1.7,<0.2",
 ]
 
+[project.entry-points."serafima.memory_engines"]
+fts = "serafima_memory_engine_fts.plugin:create"
+
 [tool.poetry.dependencies]
 serafima-plugin-api = { path = "../../platform/sdk/packages/plugin-api", develop = true }
 serafima-plugin-sdk = { path = "../../platform/sdk/packages/plugin-sdk", develop = true }

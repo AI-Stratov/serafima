@@ -262,7 +262,7 @@ async fn managed_source_status(
         "voice_bridge" => ("voice", voice_source_from(read.await)),
         "sentry" => (instance, super::work_sources::sentry_source_from(read.await)),
         "mail_calendar" => (instance, super::work_sources::mail_calendar_source_from(read.await)),
-        super::telegram::INSTANCE => (instance, super::work_sources::telegram_full_source_from(read.await)),
+        "telegram" => (instance, super::work_sources::telegram_full_source_from(read.await)),
         _ => return None,
     };
     Some((key.to_owned(), value))

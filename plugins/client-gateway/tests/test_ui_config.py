@@ -137,7 +137,7 @@ def test_build_ui_hello_ui_only():
         "type": "hello",
         "protocol": "serafima.ui.v1",
         "server_id": "ui-gw-1",
-        "features": ["catalog.v1"],
+        "features": ["catalog.v1", "settings.schema.v1"],
         "text_hello": None,
     }
 
@@ -155,7 +155,7 @@ def test_build_ui_hello_text_pair():
         key_env=text_config.key_env,
     )
     hello = build_ui_hello("ui-gw-1", d_hello(d_config))
-    assert hello["features"] == ["catalog.v1", "text.v1"]
+    assert hello["features"] == ["catalog.v1", "settings.schema.v1", "text.v1"]
     assert hello["text_hello"] == {
         "type": "hello",
         "protocol": "serafima.text.v1",

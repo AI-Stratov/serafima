@@ -21,42 +21,12 @@ def _bad_request(exc: ConfigError) -> ServiceError:
 
 def entry_trigger(row: SCTurnRow) -> JsonObject:
     request = row.request
-    if row.source_kind == "user_input":
-        return {
-            "source_kind": "user_input",
-            "input_id": request["input_id"],
-            "text": request["text"],
-            "source_ref": request["source_ref"],
-            "reply_to": reply_target(row),
-        }
-    event = cast(JsonObject, row.event)
-    if row.source_kind == "change_outcome":
-        return {
-            "source_kind": "change_outcome",
-            "event_id": request["event_id"],
-            "outcome_ref": event["outcome_ref"],
-            "route_ref": event["route_ref"],
-            "goal": event["goal"],
-            "kind": event["kind"],
-            "reply_to": reply_target(row),
-        }
-    if row.source_kind == "work_failure":
-        return {
-            "source_kind": "work_failure",
-            "event_id": request["event_id"],
-            "failure_ref": event["failure_ref"],
-            "goal": event["goal"],
-            "reply_to": reply_target(row),
-        }
-    payload = cast(JsonObject, event["model_payload"])
     return {
-        "source_kind": "work_result",
-        "event_id": request["event_id"],
-        "accepted_result_ref": event["accepted_result_ref"],
-        "goal": event["goal"],
+        "source_kind": "user_input",
+        "input_id": request["input_id"],
+        "text": request["text"],
+        "source_ref": request["source_ref"],
         "reply_to": reply_target(row),
-        "text_sha256": payload["text_sha256"],
-        "omitted_chars": payload["omitted_chars"],
     }
 
 

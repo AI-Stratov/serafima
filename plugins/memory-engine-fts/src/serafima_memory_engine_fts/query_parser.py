@@ -15,6 +15,68 @@ _GITHUB_PR_URL_RE = re.compile(r"https?://[^\s/]+/([^/\s]+/[^/\s]+)/pull/(\d+)\b
 _MR_BANG_RE = re.compile(r"(?<![A-Za-z0-9])!(\d{1,8})\b")
 
 MAX_FTS_TOKENS = 24
+STOP_WORDS: frozenset[str] = frozenset(
+    {
+        "в",
+        "во",
+        "на",
+        "и",
+        "с",
+        "со",
+        "к",
+        "ко",
+        "о",
+        "об",
+        "у",
+        "а",
+        "но",
+        "из",
+        "от",
+        "до",
+        "по",
+        "за",
+        "не",
+        "ни",
+        "что",
+        "как",
+        "это",
+        "или",
+        "для",
+        "при",
+        "без",
+        "под",
+        "над",
+        "про",
+        "бы",
+        "же",
+        "ли",
+        "то",
+        "a",
+        "an",
+        "the",
+        "in",
+        "on",
+        "at",
+        "to",
+        "of",
+        "for",
+        "by",
+        "with",
+        "from",
+        "is",
+        "are",
+        "was",
+        "were",
+        "be",
+        "or",
+        "and",
+        "not",
+        "as",
+        "it",
+        "this",
+        "that",
+    }
+)
 
 
 def sanitize_fts5_query(query_text: str) -> str | None:
@@ -26,7 +88,7 @@ def sanitize_fts5_query(query_text: str) -> str | None:
     for match in _WORD_RE.finditer(query_text):
         raw = match.group(0)
         lowered = raw.lower()
-        if lowered in seen:
+        if lowered in STOP_WORDS or lowered in seen:
             continue
         seen.add(lowered)
         escaped = raw.replace('"', '""')

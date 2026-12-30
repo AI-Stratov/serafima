@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Awaitable, Callable
-from typing import cast
 
 from serafima_plugin_api import (
     CallContext,
@@ -18,10 +18,10 @@ from serafima_company_context.contracts import parse_config
 from serafima_company_context.service import CompanyContextService
 from serafima_company_context.store import RuleStore
 
+_logger = logging.getLogger(__name__)
 _PACKAGE = "serafima_company_context"
 _MANIFEST = "resources/ui.toml"
 
-ProceduresLoader = Callable[[CallContext | None], Awaitable[list[JsonObject]]]
 MemoryQueryCaller = Callable[[JsonObject, CallContext | None], Awaitable[JsonObject]]
 MemoryAppendCaller = Callable[[JsonObject, CallContext | None], Awaitable[JsonObject]]
 
@@ -31,7 +31,6 @@ class CompanyContextPlugin:
     plugin_id = "serafima.company-context"
     requires: dict[str, str] = {}
     optional_requires: dict[str, str] = {
-        "procedures_skills": "procedures.skills.v1",
         "memory_query": "memory.engine.query.v1",
         "memory_append": "memory.ledger.append.v1",
     }
@@ -42,15 +41,14 @@ class CompanyContextPlugin:
         store: RuleStore,
         env: PluginEnv,
         *,
-        procedures_loader: ProceduresLoader | None = None,
         memory_query: MemoryQueryCaller | None = None,
         memory_append: MemoryAppendCaller | None = None,
     ) -> None:
         self._service = service
         self._store = store
-        self._procedures_loader = procedures_loader
         self._memory_query = memory_query
         self._memory_append = memory_append
+        self._memory_sync_errors = 0
         self.contributions = load_ui_package(_PACKAGE, _MANIFEST, owner=env.artifact)
         self.provides = {
             "assistant.context.collect.v1": self._collect,
@@ -70,12 +68,6 @@ class CompanyContextPlugin:
     async def _collect(
         self, payload: JsonObject, context: CallContext | None
     ) -> JsonObject:
-        extra_procedures: list[JsonObject] | None = None
-        if self._procedures_loader is not None:
-            try:
-                extra_procedures = await self._procedures_loader(context)
-            except (ServiceError, ConfigError, OSError):
-                extra_procedures = []
         memory_pack: JsonObject | None = None
         if self._memory_query is not None and isinstance(payload, dict):
             query = payload.get("query")
@@ -91,6 +83,7 @@ class CompanyContextPlugin:
                         {
                             "query_text": query.strip()[:2000],
                             "token_budget": budget,
+                            "min_trust_tier": "team_peer",
                             "include_conflicts": True,
                         },
                         context,
@@ -99,7 +92,6 @@ class CompanyContextPlugin:
                     memory_pack = None
         return self._service.collect_for_assistant(
             payload,
-            extra_procedures=extra_procedures,
             memory_pack=memory_pack,
         )
 
@@ -167,8 +159,20 @@ class CompanyContextPlugin:
                         context,
                     )
                     self._store.clear_ledger_unit_id(rule_id)
-        except Exception:
-            pass
+        except Exception as exc:
+            self._memory_sync_errors += 1
+            _logger.warning(
+                "company-context memory sync failed rule_id=%s enabled=%s err=%s",
+                rule_id,
+                enabled,
+                exc,
+            )
+            if not enabled:
+                raise ServiceError(
+                    "memory_sync_failed",
+                    f"Не удалось отозвать правило {rule_id} в памяти: {exc}",
+                    {},
+                ) from exc
 
     async def _upsert_rule(
         self, payload: JsonObject, context: CallContext | None
@@ -198,20 +202,8 @@ def create(config: JsonObject, env: PluginEnv) -> CompanyContextPlugin:
     parsed = parse_config(config)
     store = RuleStore(env.state_dir)
     service = CompanyContextService(parsed, store)
-    procedures_loader: ProceduresLoader | None = None
     memory_query: MemoryQueryCaller | None = None
     memory_append: MemoryAppendCaller | None = None
-
-    if has_binding(env, "procedures_skills"):
-
-        async def load_procedures(context: CallContext | None) -> list[JsonObject]:
-            out = await env.call("procedures_skills", {}, context)
-            raw = out.get("skills")
-            if not isinstance(raw, list):
-                return []
-            return [cast(JsonObject, item) for item in raw if isinstance(item, dict)]
-
-        procedures_loader = load_procedures
 
     if has_binding(env, "memory_query"):
 
@@ -235,7 +227,6 @@ def create(config: JsonObject, env: PluginEnv) -> CompanyContextPlugin:
         service,
         store,
         env,
-        procedures_loader=procedures_loader,
         memory_query=memory_query,
         memory_append=memory_append,
     )

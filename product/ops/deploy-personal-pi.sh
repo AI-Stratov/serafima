@@ -76,11 +76,11 @@ PERSONAL_PLUGINS=(
   memory-engine-fts
   company-context
   suggestions
-  procedures
   bridge-stackchan
   tools-router
   ui-catalog
   agent-basic
+  agent-langgraph
   model-openai-compat
   assistant
   client-gateway
@@ -125,6 +125,7 @@ if [[ -n "${OVERLAY_DIR}" ]]; then
     --exclude '.git' --exclude '.venv' --exclude '__pycache__' --exclude '*.pyc' \
     --exclude '.pytest_cache' --exclude '.mypy_cache' --exclude '.hypothesis' \
     --exclude 'tests' --exclude '.DS_Store' \
+    --exclude '*.key' --exclude '*.pem' --exclude '.env*' \
     "${OVERLAY_DIR}/" "${PI_HOST}:${STAGE}/overlay/"
 fi
 
@@ -209,7 +210,7 @@ if [[ ! -x "${VENV_DIR}/bin/python" ]]; then
 fi
 
 TARGET_SITE="${VENV_DIR}/lib/python3.13/site-packages"
-if ! sudo "${VENV_DIR}/bin/python" -c "import fastapi, uvicorn, wsproto, httpx, pydantic, yaml" >/dev/null 2>&1; then
+if ! sudo "${VENV_DIR}/bin/python" -c "import fastapi, uvicorn, wsproto, httpx, pydantic, pydantic_settings, openai, mcp, langgraph" >/dev/null 2>&1; then
   SEED_SITE=""
   for cand in /opt/serafima-next/*/.venv/lib/python3.13/site-packages /opt/serafima-next/*/lib/python3.13/site-packages; do
     if [[ -d "${cand}" ]]; then
@@ -230,7 +231,8 @@ if ! sudo "${VENV_DIR}/bin/python" -c "import fastapi, uvicorn, wsproto, httpx, 
   else
     sudo "${VENV_DIR}/bin/pip" install --quiet \
       fastapi==0.115.12 uvicorn==0.34.2 wsproto==1.2.0 httpx==0.28.1 \
-      pydantic==2.12.5 pydantic-settings==2.9.1 dependency-injector==4.46.0 pyyaml
+      pydantic==2.12.5 pydantic-settings==2.9.1 "openai>=1.60,<3" "mcp>=1.9,<2" \
+      "langgraph>=1.0,<2" "langgraph-checkpoint-sqlite>=3.0,<4"
   fi
 fi
 

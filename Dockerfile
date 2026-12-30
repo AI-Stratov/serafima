@@ -14,25 +14,22 @@ RUN pip install --no-cache-dir --upgrade pip poetry-core==2.2.1 && \
     pip install --no-cache-dir \
       "httpx==0.28.1" \
       "wsproto==1.2.0" \
-      "websockets==15.0.1" \
-      "cryptography>=44,<47" \
       "pydantic==2.12.5" \
       "pydantic-settings==2.9.1" \
-      "dependency-injector==4.46.0" \
-      "prometheus-fastapi-instrumentator==7.1.0" \
-      "prometheus-client>=0.21,<0.22" \
-      "sentry-sdk==2.27.0" \
       "fastapi==0.115.12" \
       "uvicorn==0.34.2" \
-      "tomli-w>=1.0,<2" \
+      "openai>=1.60,<3" \
+      "mcp>=1.9,<2" \
       "langgraph>=1.0,<2" \
-      "langgraph-checkpoint-sqlite>=3.0,<4" \
-      "pytest==8.3.5" \
-      "pytest-asyncio==0.26.0"
+      "langgraph-checkpoint-sqlite>=3.0,<4"
 
 COPY platform /app/platform
 COPY plugins /app/plugins
-COPY product /app/product
+COPY product/composition /app/product/composition
+COPY product/data /app/product/data
+COPY product/ops /app/product/ops
+COPY product/serve_personal_assistant.py /app/product/serve_personal_assistant.py
+COPY product/VERSION /app/product/VERSION
 
 RUN pip install --no-cache-dir --no-deps --no-build-isolation \
       -e /app/platform/sdk/packages/plugin-api \
@@ -46,7 +43,6 @@ RUN pip install --no-cache-dir --no-deps --no-build-isolation \
       -e /app/plugins/assistant \
       -e /app/plugins/company-context \
       -e /app/plugins/suggestions \
-      -e /app/plugins/procedures \
       -e /app/plugins/memory-ledger \
       -e /app/plugins/memory-engine-fts \
       -e /app/plugins/bridge-stackchan \
@@ -55,8 +51,7 @@ RUN pip install --no-cache-dir --no-deps --no-build-isolation \
       -e /app/plugins/integration-confluence \
       -e /app/plugins/integration-sentry \
       -e /app/plugins/integration-mail-calendar \
-      -e /app/plugins/integration-telegram \
-      -e /app/plugins/examples/formatter && \
+      -e /app/plugins/integration-telegram && \
     useradd --create-home --shell /bin/bash serafima && \
     mkdir -p /data /knowledge && \
     chown -R serafima:serafima /data /knowledge /app

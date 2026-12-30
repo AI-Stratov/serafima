@@ -49,14 +49,34 @@ class ModelConfig:
         return resolve_chat_url(self.endpoint_url)
 
     @property
+    def chat_base_url(self) -> str:
+        return _strip_suffix_to_base_url(self.chat_endpoint_url, _CHAT_SUFFIX)
+
+    @property
     def embeddings_endpoint_url(self) -> str:
         if self.embeddings_url is not None:
             return self.embeddings_url
         return resolve_embeddings_url(self.endpoint_url)
 
     @property
+    def embeddings_base_url(self) -> str:
+        return _strip_suffix_to_base_url(
+            self.embeddings_endpoint_url, _EMBEDDINGS_SUFFIX
+        )
+
+    @property
     def resolved_embedding_model(self) -> str:
         return self.embedding_model or self.model_alias
+
+
+def _strip_suffix_to_base_url(url: str, suffix: str) -> str:
+    parts = urlsplit(url)
+    path = parts.path.rstrip("/")
+    if path.endswith(suffix):
+        path = path[: -len(suffix)]
+    if not path:
+        path = "/v1"
+    return urlunsplit((parts.scheme, parts.netloc, path, "", ""))
 
 
 def resolve_chat_url(raw_url: str) -> str:

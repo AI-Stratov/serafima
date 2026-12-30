@@ -54,13 +54,22 @@ fn discover_remote_config(app_support: &Path) -> Option<(PathBuf, bool)> {
     candidates.into_iter().next().map(|p| (p, true))
 }
 
-fn app_support_dir(home: &Path) -> PathBuf {
+fn app_support_dir_with(home: &Path, app_data: Option<&Path>) -> PathBuf {
     #[cfg(target_os = "macos")]
     {
+        let _ = app_data;
         home.join("Library").join("Application Support")
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
     {
+        if let Some(dir) = app_data.filter(|p| !p.as_os_str().is_empty()) {
+            return dir.to_path_buf();
+        }
+        home.join("AppData").join("Roaming")
+    }
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    {
+        let _ = app_data;
         home.join(".config")
     }
 }
@@ -69,6 +78,7 @@ fn load_tray_config_with(
     config_path: Option<&str>,
     env_value: Option<&str>,
     home: Option<&Path>,
+    app_data: Option<&Path>,
 ) -> Result<UiConfig, String> {
     if let Some(path) = config_path {
         return UiConfig::load_for_tray(Path::new(path));
@@ -80,7 +90,7 @@ fn load_tray_config_with(
         }
     }
     if let Some(home_dir) = home {
-        let support = app_support_dir(home_dir);
+        let support = app_support_dir_with(home_dir, app_data);
         if let Some((path, shared_bundle)) = discover_remote_config(&support) {
             let mut cfg = UiConfig::load_for_tray(&path)?;
             if shared_bundle {
@@ -97,8 +107,14 @@ fn load_tray_config_with(
 
 fn load_tray_config(config_path: Option<&str>) -> Result<UiConfig, String> {
     let env_val = std::env::var(ENV_VAR).ok();
+    #[cfg(target_os = "windows")]
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from);
+    #[cfg(not(target_os = "windows"))]
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    load_tray_config_with(config_path, env_val.as_deref(), home.as_deref())
+    let app_data = std::env::var_os("APPDATA").map(PathBuf::from);
+    load_tray_config_with(config_path, env_val.as_deref(), home.as_deref(), app_data.as_deref())
 }
 
 fn main() {
@@ -169,10 +185,17 @@ mod tests {
     }
 
     #[test]
+    fn app_support_dir_returns_non_empty_path() {
+        let root = Path::new("/tmp/serafima-home");
+        let support = app_support_dir_with(root, None);
+        assert!(support.components().count() >= 2);
+    }
+
+    #[test]
     fn auto_discovery_reuses_working_remote_with_isolated_tray_state() {
         let root = std::env::temp_dir().join(format!("serafima-tray-autodiscover-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let support = app_support_dir(&root);
+        let support = app_support_dir_with(&root, None);
         let remote_bundle = support.join("dev.serafima.remote");
         std::fs::create_dir_all(&remote_bundle).unwrap();
         let remote_json = serde_json::json!({
@@ -185,7 +208,7 @@ mod tests {
         });
         std::fs::write(remote_bundle.join("remote.json"), remote_json.to_string()).unwrap();
 
-        let cfg = load_tray_config_with(None, None, Some(&root)).unwrap();
+        let cfg = load_tray_config_with(None, None, Some(&root), None).unwrap();
         assert_eq!(cfg.server_id, "pi-working");
         assert_eq!(cfg.data_dir, support.join("dev.serafima.tray").join("state"));
         let _ = std::fs::remove_dir_all(&root);

@@ -17,9 +17,8 @@ from .application.review import ReviewService
 from .domain.models import Revision
 from .domain.ports import ReportStorageError, SnapshotError
 from .infrastructure.reports import ReportStore
-from .rechecks import Rechecks
-from .recheck_contracts import REASONS
 from .watch_contracts import (
+    REASONS,
     WatchRelation,
     canonical_sha256,
     configure_input,
@@ -77,11 +76,9 @@ class Watcher:
         self.finished = asyncio.Event()
         self.active_id: str | None = None
         self.checked: tuple[int, str, bool] | None = None
-        self.rechecks = Rechecks(self)
 
     def open(self) -> None:
         self.store.open()
-        self.rechecks.store.open()
 
     def _context_resolver(self):
         resolver = getattr(self.plugin, "_context_resolver", None)
@@ -385,7 +382,6 @@ class Watcher:
                 if self.active_id is not None:
                     self.store.finish(self.active_id, "unknown", "interrupted")
                     self.active_id = None
-                self.rechecks.store.interrupt()
             finally:
                 self.finished.set()
 
@@ -398,8 +394,6 @@ class Watcher:
         if self.tasks:
             await self.finished.wait()
         self.tasks = []
-        self.rechecks.store.interrupt()
-        self.rechecks.store.close()
         self.store.close()
         for result in results:
             if isinstance(result, BaseException) and not isinstance(
@@ -464,7 +458,6 @@ class Watcher:
         policy = self.store.policy()
         if not policy["enabled"]:
             return
-        self.rechecks.store.resource_revision()
         selected = self.plugin._store.snapshot()
         if selected is None:
             self.store.phase("paused", "not_configured")
@@ -491,7 +484,6 @@ class Watcher:
                     if not matched:
                         self.store.phase("paused", "account_changed")
                         return
-                    self.rechecks.store.checked(selected.resource_revision, account)
                 if not self.store.inbox_full():
                     rows = await discovery.list_scope(policy)
         with self.plugin._store.fence(selected.resource_revision):
@@ -545,10 +537,6 @@ class Watcher:
 
     async def process_once(self) -> bool:
         async with self.analysis_lock:
-            explicit = self.rechecks.store.claim()
-            if explicit is not None:
-                await self.rechecks.execute(explicit)
-                return True
             policy = self.store.policy()
             inbox_full = self.store.inbox_full()
             if not self._processing_enabled(policy):
@@ -622,13 +610,6 @@ class Watcher:
                 with self.plugin._store.fence(selected.resource_revision):
                     if not self.store.active(item["inbox_id"], policy["revision"]):
                         raise SnapshotError("watch_changed")
-                    self.rechecks.publish(
-                        item["project"],
-                        item["revision"],
-                        policy["account"],
-                        selected,
-                        report,
-                    )
                     ref = self._ref(item, report)
                     status = report["status"]
                     mapped = {
@@ -730,9 +711,7 @@ class Watcher:
     def _cached(
         self, project: JsonObject, pin: JsonObject, url: str, *, watch: bool = False
     ) -> dict | None:
-        explicit = self.rechecks.cached(project, pin, url)
-        if explicit is not None:
-            return explicit
+        _ = watch
         previous = self.store.previous_attempt(project, pin)
         if previous is not None and previous["report_id"] is None:
             raise ServiceError(
@@ -745,9 +724,6 @@ class Watcher:
                 identifier(pin["mr_iid"]),
             )
             if revision(value["revision"]) == pin and value["web_url"] == url:
-                self.rechecks.publication_current(
-                    project, pin, value["report_id"], required=watch
-                )
                 if (
                     value["status"] == "reviewed"
                     and not value["coverage"]["reviewed_files"]
@@ -767,9 +743,6 @@ class Watcher:
             and latest["web_url"] == url
             and (latest["status"] != "reviewed" or latest["coverage"]["reviewed_files"])
         ):
-            self.rechecks.publication_current(
-                project, pin, latest["report_id"], required=watch
-            )
             return latest
         if previous is not None:
             raise ServiceError(
@@ -795,13 +768,6 @@ class Watcher:
                     if not snapshot.is_current or not await reader.is_current(snapshot):
                         raise SnapshotError("revision_changed")
                     return cached
-                account = self.store.policy()["account"]
-                self.rechecks.store.preflight_publication(
-                    item["project"],
-                    item["revision"],
-                    account,
-                    selected.resource_revision,
-                )
                 fence = lambda: self.fence(selected, policy_revision, item["inbox_id"])
                 return await ReviewService(
                     reader,
@@ -844,11 +810,8 @@ class Watcher:
                         ):
                             raise SnapshotError("revision_changed")
                         return cast(JsonObject, cached)
-                    account = await WatchReader(reader).account()
+                    await WatchReader(reader).account()
                     with self.plugin._store.fence(selected.resource_revision):
-                        self.rechecks.store.preflight_publication(
-                            project, pin, account, selected.resource_revision
-                        )
                         self.store.begin_manual(project, pin)
                     report_id = None
                     try:
@@ -868,9 +831,6 @@ class Watcher:
                             snapshot=snapshot,
                         )
                         with self.plugin._store.fence(selected.resource_revision):
-                            self.rechecks.publish(
-                                project, pin, account, selected, report
-                            )
                             report_id = cast(str, report["report_id"])
                         await self._record_manual_review_memory(
                             project, pin, snapshot.web_url, report, context
@@ -901,7 +861,7 @@ class Watcher:
 
     def read_report(self, payload: JsonObject) -> JsonObject:
         supplied = report_ref(exact(payload, {"ref"})["ref"])
-        item = self.store.owned_report(supplied, items=self.rechecks.inbox_items())
+        item = self.store.owned_report(supplied)
         report, raw = self.reports.read_exact(
             cast(str, supplied["report_id"]),
             identifier(supplied["project_id"]),

@@ -135,9 +135,7 @@ class MemoryEngineFtsPlugin:
         "ledger_revoke": "memory.ledger.revoke.v1",
         "ledger_redact": "memory.ledger.redact.v1",
     }
-    optional_requires = {
-        "embedding_model": "model.embed.v1",
-    }
+    optional_requires: dict[str, str] = {}
 
     def __init__(
         self,
@@ -172,7 +170,6 @@ class MemoryEngineFtsPlugin:
             "memory.engine.replay.v1": self._replay,
             "memory.engine.revoke.v1": self._revoke_unit,
             "memory.engine.redact.v1": self._redact_unit,
-            "memory.engine.consolidate.v1": self._consolidate,
             "memory.engine.status.v1": self._status,
             "memory.engine.command.request.v1": self._lookup_request,
             **self._tools.provides_entries(),
@@ -548,26 +545,6 @@ class MemoryEngineFtsPlugin:
             self._engine.inspect_entity(cast(str, checked["canonical_entity_id"])),
         )
         return validate_memory_inspect_entity_output(dump, "output")
-
-    async def _consolidate(
-        self, payload: JsonObject, context: CallContext | None
-    ) -> JsonObject:
-        _ = context
-        max_tokens = payload.get("max_llm_tokens", 0)
-        max_wall = payload.get("max_wall_sec", 0.0)
-        if (
-            isinstance(max_tokens, bool)
-            or not isinstance(max_tokens, int)
-            or max_tokens < 0
-        ):
-            raise ServiceError("bad_request", "max_llm_tokens должен быть >= 0", {})
-        if (
-            isinstance(max_wall, bool)
-            or not isinstance(max_wall, (int, float))
-            or max_wall < 0
-        ):
-            raise ServiceError("bad_request", "max_wall_sec должен быть >= 0", {})
-        return cast(JsonObject, self._engine.consolidate(max_tokens, float(max_wall)))
 
     async def _status(
         self, payload: JsonObject, context: CallContext | None

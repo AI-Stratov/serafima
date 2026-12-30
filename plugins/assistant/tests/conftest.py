@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import pytest
 from serafima_plugin_api import (
@@ -68,76 +67,6 @@ def sc_payload(
     return payload
 
 
-RESULT_TEXT = "Отчёт:\nПроверка 🧪 завершена."
-RESULT_GOAL = "Проверить README, без изменений."
-
-
-def result_ref(result_id: str = "result_1", text: str = RESULT_TEXT) -> JsonObject:
-    return {
-        "work_ref": {"provider_instance_id": "work_ar", "work_id": "work_1"},
-        "result_id": result_id,
-        "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
-    }
-
-
-def event_payload(
-    conversation_id: str = "a",
-    ref: JsonObject | None = None,
-    reply_to: JsonObject | None = None,
-    event_id: str | None = None,
-    provider_instance_id: str = "assistant",
-) -> JsonObject:
-    ref = result_ref() if ref is None else ref
-    work = cast("JsonObject", ref["work_ref"])
-    if event_id is None:
-        event_id = (
-            f"{work['provider_instance_id']}:{work['work_id']}:{ref['result_id']}"
-        )
-    return {
-        "event_id": event_id,
-        "conversation_ref": {
-            "provider_instance_id": provider_instance_id,
-            "conversation_id": conversation_id,
-        },
-        "accepted_result_ref": ref,
-        "reply_to": dict(reply_to or TARGET),
-    }
-
-
-def work_stub(
-    reads: list[JsonObject],
-    *,
-    text: str = RESULT_TEXT,
-    goal: str = RESULT_GOAL,
-    conversation_id: str = "a",
-    reply_to: JsonObject | None = None,
-    assistant_return: "JsonObject | None | object" = "match",
-    error: Exception | None = None,
-) -> ServiceCaller:
-    target: JsonObject = {
-        "conversation_ref": {
-            "provider_instance_id": "assistant",
-            "conversation_id": conversation_id,
-        },
-        "reply_to": dict(reply_to or TARGET),
-    }
-
-    async def caller(payload: JsonObject, context: CallContext | None) -> JsonObject:
-        reads.append(dict(payload))
-        if error is not None:
-            raise error
-        return {
-            "accepted_result_ref": payload["accepted_result_ref"],
-            "text": text,
-            "goal": goal,
-            "assistant_return": (
-                target if assistant_return == "match" else assistant_return
-            ),
-        }
-
-    return caller
-
-
 def raw_connect(state_dir: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(state_dir / "conversation.sqlite3")
     conn.row_factory = sqlite3.Row
@@ -168,6 +97,9 @@ class EnvStub:
         self.state_dir = state_dir
         self.artifact = identify_package("serafima-assistant", "serafima_assistant")
         self._callers = dict(callers or {})
+
+    def has_binding(self, alias: str) -> bool:
+        return alias in self._callers
 
     async def call(
         self, alias: str, payload: JsonObject, context: CallContext | None = None

@@ -33,24 +33,124 @@ def raw_counters(state_dir: Path, conversation_id: str) -> tuple[int, int, int]:
         conn.close()
 
 
-def test_sc_creates_schema4_on_empty_dir(tmp_path: Path) -> None:
+def test_sc_creates_schema6_on_empty_dir(tmp_path: Path) -> None:
     state_dir = tmp_path / "state"
     store = ConversationStore(state_dir, INSTANCE)
     store.close()
     assert (state_dir / "conversation.sqlite3").is_file()
     conn = raw_connect(state_dir)
     try:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 6
         tables = {
             row[0]
             for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
         }
-        assert {"conversations", "turns", "result_events", "failure_events"} <= tables
+        assert {"conversations", "turns"} <= tables
+        assert "result_events" not in tables
+        assert "failure_events" not in tables
         indexes = {
             row[0]
             for row in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")
         }
         assert {"one_running", "pending_turns", "pending_replies"} <= indexes
+    finally:
+        conn.close()
+
+
+def test_v4_db_migrates_cleanly_to_v6(tmp_path: Path) -> None:
+    import hashlib
+    import json
+    from serafima_plugin_api.context import canonical_json
+    from serafima_assistant.store import _new_sc_body
+
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    db = state_dir / "conversation.sqlite3"
+    req = sc_payload("a", "i1", "Привет")
+    req_json = canonical_json(req)
+    req_sha = hashlib.sha256(req_json.encode("utf-8")).hexdigest()
+    body_json = json.dumps(_new_sc_body(), ensure_ascii=False, sort_keys=True)
+    conn = sqlite3.connect(db)
+    conn.executescript(
+        """
+        CREATE TABLE conversations (
+          conversation_id TEXT PRIMARY KEY NOT NULL,
+          last_accepted_seq INTEGER NOT NULL DEFAULT 0 CHECK(last_accepted_seq >= 0),
+          last_execution_seq INTEGER NOT NULL DEFAULT 0 CHECK(last_execution_seq >= 0),
+          context_revision INTEGER NOT NULL DEFAULT 0 CHECK(context_revision >= 0)
+        );
+        CREATE TABLE result_events (
+          event_id TEXT PRIMARY KEY NOT NULL,
+          request_json TEXT NOT NULL,
+          request_sha256 TEXT NOT NULL,
+          receipt_json TEXT NOT NULL,
+          accepted_result_ref_json TEXT NOT NULL,
+          goal TEXT NOT NULL,
+          result_text TEXT NOT NULL,
+          result_text_sha256 TEXT NOT NULL,
+          model_payload_json TEXT NOT NULL,
+          model_payload_sha256 TEXT NOT NULL
+        );
+        CREATE TABLE failure_events (
+          event_id TEXT PRIMARY KEY NOT NULL,
+          request_json TEXT NOT NULL,
+          request_sha256 TEXT NOT NULL,
+          receipt_json TEXT NOT NULL,
+          source_json TEXT NOT NULL,
+          template_version INTEGER NOT NULL CHECK(template_version > 0),
+          message_text TEXT NOT NULL,
+          message_sha256 TEXT NOT NULL
+        );
+        CREATE TABLE turns (
+          turn_id TEXT PRIMARY KEY NOT NULL,
+          conversation_id TEXT NOT NULL REFERENCES conversations(conversation_id),
+          source_kind TEXT NOT NULL CHECK(source_kind IN ('user_input','work_result','work_failure')),
+          input_id TEXT,
+          event_id TEXT UNIQUE REFERENCES result_events(event_id),
+          failure_event_id TEXT UNIQUE REFERENCES failure_events(event_id),
+          accepted_seq INTEGER NOT NULL CHECK(accepted_seq > 0),
+          request_json TEXT NOT NULL,
+          request_sha256 TEXT NOT NULL,
+          requested_mode TEXT NOT NULL CHECK(requested_mode IN ('queued','interrupt')),
+          effective_mode TEXT NOT NULL CHECK(effective_mode IN ('queued','interrupt')),
+          interrupt_target_turn_id TEXT REFERENCES turns(turn_id),
+          admission_result TEXT NOT NULL CHECK(admission_result IN ('queued','interrupt_requested','target_finished')),
+          execution_seq INTEGER CHECK(execution_seq IS NULL OR execution_seq > 0),
+          state TEXT NOT NULL CHECK(state IN ('queued','running','answered','failed','cancelled','interrupted')),
+          handoff TEXT NOT NULL CHECK(handoff IN ('none','pending','offering','accepted','rejected','unknown')),
+          body_json TEXT NOT NULL
+        );
+        PRAGMA user_version=4;
+        """
+    )
+    conn.execute("INSERT INTO conversations VALUES ('a', 1, 0, 0)")
+    conn.execute(
+        "INSERT INTO turns VALUES ('t1', 'a', 'user_input', 'i1', NULL, NULL, 1, ?, ?, "
+        "'queued', 'queued', NULL, 'queued', NULL, 'queued', 'none', ?)",
+        (req_json, req_sha, body_json),
+    )
+    conn.commit()
+    conn.close()
+
+    store = ConversationStore(state_dir, INSTANCE)
+    try:
+        row = store.get_turn("a", "t1")
+        assert row is not None
+        assert row.input_id == "i1"
+        assert row.request["text"] == "Привет"
+    finally:
+        store.close()
+
+    conn = raw_connect(state_dir)
+    try:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 6
+        tables = {
+            r[0]
+            for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        assert "result_events" not in tables
+        assert "failure_events" not in tables
+        assert {"conversations", "turns"} <= tables
     finally:
         conn.close()
 

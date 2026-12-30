@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextvars
 import json
 from typing import Any, Literal, TypedDict, cast
 
@@ -34,6 +35,23 @@ def _history_call_ids(messages: list[JsonObject]) -> list[str]:
 
 def _tool_result_json(result: JsonObject) -> str:
     return json.dumps(result, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _stream_target(envelope: JsonObject | None) -> JsonObject | None:
+    if not isinstance(envelope, dict) or envelope.get("kind") != "conversation":
+        return None
+    conv_ref = envelope.get("conversation_ref")
+    turn_id = envelope.get("turn_id")
+    if isinstance(conv_ref, dict):
+        conv_id = conv_ref.get("conversation_id")
+        if (
+            isinstance(conv_id, str)
+            and conv_id
+            and isinstance(turn_id, str)
+            and turn_id
+        ):
+            return {"conversation_id": conv_id, "turn_id": turn_id}
+    return None
 
 
 class _GraphState(TypedDict, total=False):
@@ -81,15 +99,24 @@ class LangGraphAgentService:
         self._conn: aiosqlite.Connection | None = None
         self._checkpointer: AsyncSqliteSaver | None = None
         self._graph: Any = None
-        self._runtime_contexts: dict[str, CallContext] = {}
+        self._active_context: contextvars.ContextVar[CallContext | None] = (
+            contextvars.ContextVar("serafima_langgraph_call_context", default=None)
+        )
 
     async def open(self) -> None:
         if self._graph is not None:
             return
-        self._conn = await aiosqlite.connect(self._checkpoint_path)
-        self._checkpointer = AsyncSqliteSaver(self._conn)
-        await self._checkpointer.setup()
-        self._graph = self._build_graph(self._checkpointer)
+        conn = await aiosqlite.connect(self._checkpoint_path)
+        try:
+            checkpointer = AsyncSqliteSaver(conn)
+            await checkpointer.setup()
+            graph = self._build_graph(checkpointer)
+        except BaseException:
+            await conn.close()
+            raise
+        self._conn = conn
+        self._checkpointer = checkpointer
+        self._graph = graph
 
     async def close(self) -> None:
         self._graph = None
@@ -104,10 +131,10 @@ class LangGraphAgentService:
         return self._graph
 
     def _call_context_for(self, state: _GraphState) -> CallContext:
-        run_id = state.get("run_id", "langgraph")
-        active = self._runtime_contexts.get(run_id)
+        active = self._active_context.get()
         if active is not None:
             return active
+        run_id = state.get("run_id", "langgraph")
         return CallContext(
             run_id=run_id,
             call_id=state.get("call_id", "langgraph-call"),
@@ -191,6 +218,7 @@ class LangGraphAgentService:
                 tools_for_call,
                 state["max_output_tokens"],
                 ctx,
+                stream_target=_stream_target(state.get("invocation_context")),
             )
             message = cast(JsonObject, response["message"])
             reason = cast(str, response["finish_reason"])
@@ -264,8 +292,13 @@ class LangGraphAgentService:
                     "tool_calls": batch,
                 }
             )
-            if not isinstance(decision, dict):
-                decision = {"approved": bool(decision)}
+            if not isinstance(decision, dict) or decision.get("approved") is not True:
+                reason = (
+                    str(decision.get("reason"))
+                    if isinstance(decision, dict) and decision.get("reason")
+                    else "Отклонено оператором"
+                )
+                return {"approved_decision": {"approved": False, "reason": reason}}
             return {"approved_decision": decision}
 
         async def execute_tools(state: _GraphState) -> dict[str, Any]:
@@ -273,9 +306,13 @@ class LangGraphAgentService:
             envelope = state.get("invocation_context")
             unavailable = set(state.get("unavailable_tools", []))
             batch = state.get("pending_batch", [])
-            decision = state.get("approved_decision") or {"approved": True}
-            approved = bool(decision.get("approved", True))
-            reason = str(decision.get("reason") or "Отклонено оператором")
+            decision = state.get("approved_decision")
+            approved = isinstance(decision, dict) and decision.get("approved") is True
+            reason = (
+                str(decision.get("reason") or "Отклонено оператором")
+                if isinstance(decision, dict)
+                else "Отклонено оператором"
+            )
             messages = list(state["messages"])
             tool_calls = state.get("tool_calls", 0)
             for item in batch:
@@ -401,11 +438,11 @@ class LangGraphAgentService:
             "call_id": context.call_id,
             "parent_call_id": context.parent_call_id,
         }
-        self._runtime_contexts[context.run_id] = context
+        token = self._active_context.set(context)
         try:
             result = await graph.ainvoke(initial, config=config)
         finally:
-            self._runtime_contexts.pop(context.run_id, None)
+            self._active_context.reset(token)
         return self._format_outcome(thread_id, result)
 
     async def resume(
@@ -422,12 +459,11 @@ class LangGraphAgentService:
             raise ServiceError(
                 "not_found", f"checkpoint не найден для thread_id: {thread_id}", {}
             )
-        run_id = cast(str, snapshot.values.get("run_id", context.run_id))
-        self._runtime_contexts[run_id] = context
+        token = self._active_context.set(context)
         try:
             result = await graph.ainvoke(Command(resume=decision), config=config)
         finally:
-            self._runtime_contexts.pop(run_id, None)
+            self._active_context.reset(token)
         return self._format_outcome(thread_id, result)
 
     def _format_outcome(self, thread_id: str, result: dict[str, Any]) -> JsonObject:
@@ -447,6 +483,29 @@ class LangGraphAgentService:
             "thread_id": thread_id,
             "result": self._to_execute_output(cast(_GraphState, result)),
         }
+
+    async def list_interrupted_checkpoints(self) -> list[JsonObject]:
+        self._require_graph()
+        if self._conn is None:
+            return []
+        cursor = await self._conn.execute(
+            "SELECT DISTINCT thread_id FROM writes WHERE channel = '__interrupt__' ORDER BY thread_id"
+        )
+        rows = await cursor.fetchall()
+        graph = self._require_graph()
+        items: list[JsonObject] = []
+        for (thread_id,) in rows:
+            tid = str(thread_id)
+            snap = await graph.aget_state({"configurable": {"thread_id": tid}})
+            if not getattr(snap, "interrupts", ()):
+                continue
+            first = snap.interrupts[0]
+            val = getattr(first, "value", first)
+            pending = (
+                list(val.get("pending_tools", [])) if isinstance(val, dict) else []
+            )
+            items.append({"thread_id": tid, "pending_tools": pending})
+        return items
 
     def mermaid(self) -> str:
         graph = self._require_graph()

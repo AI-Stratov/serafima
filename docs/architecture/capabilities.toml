@@ -1,0 +1,212 @@
+# Functional Capabilities Graph (Supply) for Serafima 1.0.0.
+# Maps actual code packages and key SDK modules to REQ-* nodes, records honest
+# production wiring status, and flags singleton rule_domain duplicates.
+
+schema_version = 1
+
+[capabilities.CAP-HOST-RUNTIME]
+package = "platform/host"
+distribution = ""
+satisfies = ["REQ-HOST-01", "REQ-HOST-02"]
+wiring = "prod"
+connector = false
+notes = "FastAPI/DI web-shell removed (CLEAN-01); buffered async SQLite trace writer (UNIV-02)."
+
+[capabilities.CAP-SDK-ACTION-GATE]
+package = "platform/sdk/packages/plugin-sdk"
+distribution = "serafima-plugin-sdk"
+satisfies = ["REQ-GATE-01"]
+wiring = "prod"
+connector = false
+rule_domain = "action_gate"
+canonical = true
+notes = "Domain-agnostic SDK; GitLab/Jira/Sentry critic prompts live in their domain plugins (UNIV-01)."
+
+[capabilities.CAP-SDK-CITATIONS]
+package = "platform/sdk/packages/plugin-sdk"
+distribution = "serafima-plugin-sdk"
+satisfies = ["REQ-MEM-02", "REQ-CHAT-01"]
+wiring = "prod"
+connector = false
+rule_domain = "citations"
+canonical = true
+
+[capabilities.CAP-SDK-SQLITE]
+package = "platform/sdk/packages/plugin-sdk"
+distribution = "serafima-plugin-sdk"
+satisfies = ["REQ-MEM-01", "REQ-GATE-01"]
+wiring = "prod"
+connector = false
+rule_domain = "sqlite_store"
+canonical = true
+
+[capabilities.CAP-SDK-CONN-STORE]
+package = "platform/sdk/packages/plugin-sdk"
+distribution = "serafima-plugin-sdk"
+satisfies = ["REQ-CONN-01", "REQ-CONN-02", "REQ-VOICE-01"]
+wiring = "prod"
+connector = false
+rule_domain = "connection_store"
+canonical = true
+
+[capabilities.CAP-MODEL-OPENAI-COMPAT]
+package = "plugins/model-openai-compat"
+distribution = "serafima-model-openai-compat"
+satisfies = ["REQ-MODEL-01"]
+wiring = "prod"
+connector = false
+rule_domain = "llm_client"
+canonical = true
+notes = "Backed by official openai.AsyncOpenAI SDK with end-to-end text.stream push (UNIV-01)."
+
+[capabilities.CAP-AGENT-BASIC]
+package = "plugins/agent-basic"
+distribution = "serafima-agent-basic"
+satisfies = ["REQ-AGENT-01"]
+wiring = "opt_in_prod"
+connector = false
+rule_domain = "agent_engine_fallback"
+canonical = true
+notes = "Lightweight fallback agent engine available via SERAFIMA_AGENT_ENGINE=basic."
+
+[capabilities.CAP-AGENT-LANGGRAPH]
+package = "plugins/agent-langgraph"
+distribution = "serafima-agent-langgraph"
+satisfies = ["REQ-AGENT-02"]
+wiring = "prod"
+connector = false
+rule_domain = "agent_engine"
+canonical = true
+notes = "Default production engine with SQLite checkpointer, HITL interrupt/resume, and Mermaid UI queries (UNIV-01)."
+
+[capabilities.CAP-TOOLS-ROUTER]
+package = "plugins/tools-router"
+distribution = "serafima-tools-router"
+satisfies = ["REQ-TOOLS-01"]
+wiring = "prod"
+connector = false
+rule_domain = "mcp_client"
+canonical = true
+notes = "SERAFIMA_MCP_SERVERS_JSON wired in prod via official mcp SDK (stdio and streamable HTTP, UNIV-01)."
+
+[capabilities.CAP-MEMORY-LEDGER]
+package = "plugins/memory-ledger"
+distribution = "serafima-memory-ledger"
+satisfies = ["REQ-MEM-01"]
+wiring = "prod"
+connector = false
+rule_domain = "memory_ledger"
+canonical = true
+
+[capabilities.CAP-MEMORY-ENGINE-FTS]
+package = "plugins/memory-engine-fts"
+distribution = "serafima-memory-engine-fts"
+satisfies = ["REQ-MEM-02"]
+wiring = "prod"
+connector = false
+rule_domain = "memory_index"
+canonical = true
+notes = "Pluggable Layer 2 via serafima.memory_engines entry point 'fts' and MemoryReranker hook for MEM-FT-01 (UNIV-02)."
+
+[capabilities.CAP-COMPANY-CONTEXT]
+package = "plugins/company-context"
+distribution = "serafima-company-context"
+satisfies = ["REQ-CTX-01"]
+wiring = "prod"
+connector = false
+rule_domain = "workspace_context"
+canonical = true
+notes = "Owns workspace knowledge, owner rules, and knowledge_dir/skills (merged procedures in UNIV-02); episodic memory delegated to 2-layer ledger/engine."
+
+[capabilities.CAP-ASSISTANT]
+package = "plugins/assistant"
+distribution = "serafima-assistant"
+satisfies = ["REQ-CHAT-01"]
+wiring = "prod"
+connector = false
+notes = "Schema v6; bounded startup SHA-256 verification and in-process scheduling without process: assistant self-wiring (UNIV-02)."
+
+[capabilities.CAP-SUGGESTIONS]
+package = "plugins/suggestions"
+distribution = "serafima-suggestions"
+satisfies = ["REQ-INBOX-01"]
+wiring = "prod"
+connector = false
+
+[capabilities.CAP-CLIENT-GATEWAY]
+package = "plugins/client-gateway"
+distribution = "serafima-client-gateway"
+satisfies = ["REQ-UI-01"]
+wiring = "prod"
+connector = false
+notes = "Data-driven CredentialSourceSpec registry and settings.schema RPC; GitLab V1 kept for compat (UNIV-01/UNIV-02)."
+
+[capabilities.CAP-UI-CATALOG]
+package = "plugins/ui-catalog"
+distribution = "serafima-ui-catalog"
+satisfies = ["REQ-UI-01"]
+wiring = "prod"
+connector = false
+rule_domain = "settings_ui"
+canonical = true
+notes = "RPC query/command router and flat JSON Schema ui.settings.schema.v1 endpoint (UNIV-01)."
+
+[capabilities.CAP-CONN-GITLAB]
+package = "plugins/integration-gitlab"
+distribution = "serafima-integration-gitlab"
+satisfies = ["REQ-CONN-01"]
+wiring = "prod"
+connector = true
+notes = "Isolated in failure_areas and optional in tools_router. Legacy rechecks removed in CLEAN-01; cabinet.toml retained for tray sources."
+
+[capabilities.CAP-CONN-JIRA]
+package = "plugins/integration-jira"
+distribution = "serafima-integration-jira"
+satisfies = ["REQ-CONN-01"]
+wiring = "prod"
+connector = true
+
+[capabilities.CAP-CONN-CONFLUENCE]
+package = "plugins/integration-confluence"
+distribution = "serafima-integration-confluence"
+satisfies = ["REQ-CONN-01"]
+wiring = "prod"
+connector = true
+
+[capabilities.CAP-CONN-SENTRY]
+package = "plugins/integration-sentry"
+distribution = "serafima-integration-sentry"
+satisfies = ["REQ-CONN-01"]
+wiring = "prod"
+connector = true
+
+[capabilities.CAP-CONN-MAIL-CALENDAR]
+package = "plugins/integration-mail-calendar"
+distribution = "serafima-integration-mail-calendar"
+satisfies = ["REQ-CONN-02"]
+wiring = "prod"
+connector = true
+
+[capabilities.CAP-CONN-TELEGRAM]
+package = "plugins/integration-telegram"
+distribution = "serafima-integration-telegram"
+satisfies = ["REQ-CONN-02"]
+wiring = "prod"
+connector = true
+notes = "Strictly read-only Telethon userbot; zero outbound write methods."
+
+[capabilities.CAP-BRIDGE-STACKCHAN]
+package = "plugins/bridge-stackchan"
+distribution = "serafima-bridge-stackchan"
+satisfies = ["REQ-VOICE-01"]
+wiring = "prod"
+connector = true
+notes = "Owns both optional ESP32 WS bridge and desktop tray STT endpoints."
+
+[capabilities.CAP-EXAMPLE-FORMATTER]
+package = "plugins/examples/formatter"
+distribution = "serafima-example-formatter"
+satisfies = []
+wiring = "test_fixture"
+connector = false
+notes = "Test fixture only; not part of personal_assistant runtime profile."

@@ -11,9 +11,6 @@ from serafima_plugin_sdk.contracts.memory import (
     validate_engine_cursor_get_input,
     validate_engine_cursor_output,
     validate_engine_cursor_update_input,
-    validate_extraction_cache_get_input,
-    validate_extraction_cache_output,
-    validate_extraction_cache_put_input,
     validate_memory_append_input,
     validate_memory_append_output,
     validate_memory_get_input,
@@ -344,35 +341,6 @@ class MemoryLedgerService:
             error_detail=cast(str | None, checked.get("error_detail")),
         )
         return validate_engine_cursor_output(result, "output")
-
-    def cache_get(self, payload: JsonObject) -> JsonObject:
-        try:
-            checked = validate_extraction_cache_get_input(payload, "input")
-        except ConfigError as exc:
-            raise self._wrap_validation(exc) from exc
-        result = self._store.cache_get(
-            content_hash=cast(str, checked["content_hash"]),
-            extractor_kind=cast(str, checked["extractor_kind"]),
-            model_id=cast(str, checked["model_id"]),
-            prompt_version=cast(str, checked["prompt_version"]),
-        )
-        return validate_extraction_cache_output(result, "output")
-
-    def cache_put(self, payload: JsonObject) -> JsonObject:
-        try:
-            checked = validate_extraction_cache_put_input(payload, "input")
-        except ConfigError as exc:
-            raise self._wrap_validation(exc) from exc
-        result = self._store.cache_put(
-            content_hash=cast(str, checked["content_hash"]),
-            extractor_kind=cast(str, checked["extractor_kind"]),
-            model_id=cast(str, checked["model_id"]),
-            prompt_version=cast(str, checked["prompt_version"]),
-            payload_b64=cast(str, checked["payload_b64"]),
-            token_cost_in=cast(int, checked.get("token_cost_in", 0)),
-            token_cost_out=cast(int, checked.get("token_cost_out", 0)),
-        )
-        return validate_extraction_cache_output(result, "output")
 
     def lookup_request(self, payload: JsonObject) -> JsonObject:
         if not isinstance(payload, dict) or set(payload) != {"request_id"}:

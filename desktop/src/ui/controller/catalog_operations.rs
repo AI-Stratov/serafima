@@ -9,11 +9,6 @@ use crate::ui::journal::{self, Outcome};
 use crate::ui::transport::{OP_COMMAND, OP_QUERY, unwrap_response};
 
 impl Controller {
-    pub async fn query(&self, ctx: &BridgeCtx, query_id: &str, input: Value) -> Result<Value, UiError> {
-        let catalog = self.current_catalog().await?;
-        self.query_in_catalog(&catalog, ctx, query_id, input).await
-    }
-
     pub(in crate::ui) async fn query_in_catalog(
         &self,
         catalog: &CatalogState,
@@ -28,37 +23,6 @@ impl Controller {
         let wire = self.envelope(ctx, catalog, rest)?;
         let value = self.rpc(&ctx.owner.group(), OP_QUERY, wire).await?;
         unwrap_response(&value)
-    }
-
-    pub async fn command(
-        &self,
-        ctx: &BridgeCtx,
-        command_id: &str,
-        input: Value,
-        expected_resource_revision: Option<String>,
-    ) -> Result<Value, UiError> {
-        self.command_with_key(ctx, command_id, input, expected_resource_revision, None)
-            .await
-    }
-
-    pub async fn command_with_key(
-        &self,
-        ctx: &BridgeCtx,
-        command_id: &str,
-        input: Value,
-        expected_resource_revision: Option<String>,
-        operation_key: Option<String>,
-    ) -> Result<Value, UiError> {
-        let catalog = self.current_catalog().await?;
-        self.command_in_catalog(
-            &catalog,
-            ctx,
-            command_id,
-            input,
-            expected_resource_revision,
-            operation_key,
-        )
-        .await
     }
 
     pub(in crate::ui) async fn command_in_catalog(

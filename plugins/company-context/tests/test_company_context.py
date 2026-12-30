@@ -143,13 +143,19 @@ async def test_sqlite_persistence_toggle_and_assistant_collect_contract(
         CTX,
     )
     assert toggled["rule"]["enabled"] is False
-    # Idempotent replay returns same response
+    # Same-payload idempotent replay returns cached response; conflicting payload fails.
     assert (
+        await plugin.provides["context.rules.toggle.v1"](
+            {"request_id": "req-tog", "rule_id": "r-off", "enabled": False},
+            CTX,
+        )
+    )["rule"]["enabled"] is False
+    with pytest.raises(ServiceError) as conflict:
         await plugin.provides["context.rules.toggle.v1"](
             {"request_id": "req-tog", "rule_id": "r-off", "enabled": True},
             CTX,
         )
-    )["rule"]["enabled"] is False
+    assert conflict.value.code == "request_id_conflict"
     await plugin.close()
 
     reopened = create({}, _env(state_dir))
@@ -173,50 +179,36 @@ async def test_sqlite_persistence_toggle_and_assistant_collect_contract(
             CTX,
         )
         validate_sc_collect_output(collected, "output")
-        assert len(collected["blocks"]) == 1
-        assert collected["blocks"][0]["source_ref"] == "rule:r-keep"
+        refs = [item["source_ref"] for item in collected["blocks"]]
+        assert refs[0] == "rule:r-keep"
+        assert "rule:r-off" not in refs
     finally:
         await reopened.close()
 
 
 @pytest.mark.asyncio
-async def test_collect_injects_matched_procedures_and_degrades_on_failure(
+async def test_collect_ranks_bundled_skills_blocks_symlink_escape_and_oversized(
     tmp_path: Path,
 ) -> None:
-    fail_procedures = False
+    knowledge = tmp_path / "knowledge"
+    skills = knowledge / "skills"
+    (skills / "evil").mkdir(parents=True)
+    outside = tmp_path / "outside-secret.md"
+    outside.write_text("SECRET_TOKEN=leaked", encoding="utf-8")
+    (skills / "evil" / "SKILL.md").symlink_to(outside)
 
-    async def fake_call(alias: str, payload: dict, context):
-        assert alias == "procedures_skills"
-        if fail_procedures:
-            raise ServiceError("unavailable", "procedures down", {})
-        return {
-            "skills": [
-                {
-                    "id": "mr-jira-triage",
-                    "name": "mr-jira-triage",
-                    "description": "Разбор MR в связке с Jira",
-                    "body": "Используй gitlab_mr_analyze и jira_issue_get.",
-                },
-                {
-                    "id": "short-brief",
-                    "name": "short-brief",
-                    "description": "Короткая справка руководителя",
-                    "body": "Вывод в первой строке.",
-                },
-            ]
-        }
+    (skills / "big").mkdir(parents=True)
+    (skills / "big" / "SKILL.md").write_text("x" * 200_000, encoding="utf-8")
 
-    env = SimpleNamespace(
-        state_dir=tmp_path / "proc-state",
-        instance_id="company_context",
-        call=fake_call,
-        has_binding=lambda alias: alias == "procedures_skills",
-        artifact=_env(tmp_path / "proc-state").artifact,
+    (skills / "crlf-skill").mkdir(parents=True)
+    (skills / "crlf-skill" / "SKILL.md").write_bytes(
+        b"---\r\nname: crlf-skill\r\ndescription: Windows CRLF test\r\n---\r\n\r\nBody ok.\r\n"
     )
-    plugin = create({}, env)
+
+    plugin = create({"knowledge_dir": str(knowledge)}, _env(tmp_path / "proc-state"))
     await plugin.open()
     try:
-        assert plugin.optional_requires["procedures_skills"] == "procedures.skills.v1"
+        assert "procedures_skills" not in plugin.optional_requires
         await plugin.provides["context.rules.upsert.v1"](
             {
                 "request_id": "r-p1",
@@ -233,33 +225,28 @@ async def test_collect_injects_matched_procedures_and_degrades_on_failure(
                     "conversation_id": "default",
                 },
                 "turn_id": "t2",
-                "query": "Разбери MR и Jira",
-                "max_chars": 4000,
+                "query": "Разбери MR и Jira crlf-skill",
+                "max_chars": 8000,
             },
             CTX,
         )
         validate_sc_collect_output(out, "output")
         refs = [b["source_ref"] for b in out["blocks"]]
+        joined = "\n".join(b["text"] for b in out["blocks"])
         assert refs[0] == "rule:rule-top"
+        assert "procedure:evil" not in refs
+        assert "SECRET_TOKEN=leaked" not in joined
+        assert "procedure:big" not in refs
+        assert "procedure:crlf-skill" in refs
+        assert "---" not in next(
+            b["text"]
+            for b in out["blocks"]
+            if b["source_ref"] == "procedure:crlf-skill"
+        )
         assert "procedure:mr-jira-triage" in refs
         assert refs.index("procedure:mr-jira-triage") < refs.index(
             "procedure:short-brief"
         )
-
-        fail_procedures = True
-        fallback = await plugin.provides["assistant.context.collect.v1"](
-            {
-                "conversation_ref": {
-                    "provider_instance_id": "assistant",
-                    "conversation_id": "default",
-                },
-                "turn_id": "t3",
-                "query": "MR",
-                "max_chars": 4000,
-            },
-            CTX,
-        )
-        assert [b["source_ref"] for b in fallback["blocks"]] == ["rule:rule-top"]
     finally:
         await plugin.close()
 
@@ -461,6 +448,67 @@ async def test_collect_merges_memory_pack_and_degrades_gracefully(
             },
             CTX,
         )
-        assert [b["source_ref"] for b in degraded["blocks"]] == ["rule:r-sync-2"]
+        assert [b["source_ref"] for b in degraded["blocks"]][0] == "rule:r-sync-2"
+
+        # Disabling a synced rule fails closed when memory tombstone append fails.
+        fail_memory = False
+        await plugin.provides["context.rules.upsert.v1"](
+            {
+                "request_id": "req-sync-4",
+                "rule_id": "r-sync-3",
+                "scope_kind": "global",
+                "text": "Правило для проверки отзыва",
+                "enabled": True,
+            },
+            CTX,
+        )
+        fail_memory = True
+        with pytest.raises(ServiceError) as sync_err:
+            await plugin.provides["context.rules.toggle.v1"](
+                {
+                    "request_id": "req-sync-5",
+                    "rule_id": "r-sync-3",
+                    "enabled": False,
+                },
+                CTX,
+            )
+        assert sync_err.value.code == "memory_sync_failed"
+    finally:
+        await plugin.close()
+
+
+@pytest.mark.asyncio
+async def test_knowledge_dir_skills_load_and_override_bundled(tmp_path: Path) -> None:
+    knowledge_dir = tmp_path / "knowledge"
+    skill_dir = knowledge_dir / "skills" / "short-brief"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text(
+        "---\nname: short-brief\ndescription: Custom override\n---\n\nAlways answer in one line.\n",
+        encoding="utf-8",
+    )
+    custom_dir = knowledge_dir / "skills" / "sql-audit"
+    custom_dir.mkdir(parents=True)
+    (custom_dir / "SKILL.md").write_text(
+        "---\nname: sql-audit\ndescription: Check migrations for locks\n---\n\nCheck ACCESS EXCLUSIVE locks.\n",
+        encoding="utf-8",
+    )
+    plugin = create({"knowledge_dir": str(knowledge_dir)}, _env(tmp_path / "state"))
+    await plugin.open()
+    try:
+        out = await plugin.provides["assistant.context.collect.v1"](
+            {
+                "conversation_ref": {
+                    "provider_instance_id": "assistant",
+                    "conversation_id": "default",
+                },
+                "turn_id": "t-skill",
+                "query": "sql-audit migration",
+                "max_chars": 4000,
+            },
+            CTX,
+        )
+        by_ref = {b["source_ref"]: b["text"] for b in out["blocks"]}
+        assert "Always answer in one line." in by_ref["procedure:short-brief"]
+        assert "ACCESS EXCLUSIVE" in by_ref["procedure:sql-audit"]
     finally:
         await plugin.close()

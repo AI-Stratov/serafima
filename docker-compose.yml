@@ -10,7 +10,7 @@ services:
       SERAFIMA_KNOWLEDGE_DIR: /knowledge
       SERAFIMA_GATEWAY_BIND_HOST: 0.0.0.0
       SERAFIMA_GATEWAY_PORT: "8787"
-      SERAFIMA_AGENT_ENGINE: ${SERAFIMA_AGENT_ENGINE:-basic}
+      SERAFIMA_AGENT_ENGINE: ${SERAFIMA_AGENT_ENGINE:-langgraph}
       # Any OpenAI-compatible endpoint: OpenAI, OpenRouter, Ollama, vLLM, GLM
       SERAFIMA_MODEL_ENDPOINT_URL: ${SERAFIMA_MODEL_ENDPOINT_URL:-http://host.docker.internal:11434/v1}
       SERAFIMA_MODEL_NAME: ${SERAFIMA_MODEL_NAME:-qwen2.5:7b}

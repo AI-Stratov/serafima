@@ -136,54 +136,6 @@ def test_metadata_or_snapshot_failure_rolls_back_once_and_records_original_failu
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("command", ["call", "run", "serve"])
-def test_cli_startup_failure_closes_plugins_and_records_cause(
-    tmp_path, fixtures, monkeypatch, capsys, command
-):
-    from infrastructure.cli import main
-
-    lc = lifecycle_module()
-    write_profile(
-        tmp_path,
-        profile_toml(
-            lc_table("alpha"),
-            entry="entry_plugin = 'alpha'\nentry_contract = 'fixture.lifecycle.v0'",
-        ),
-    )
-    data_dir = tmp_path / "data"
-    arguments = [
-        command,
-        "--profile",
-        str(tmp_path / "profile.toml"),
-        "--data-dir",
-        str(data_dir),
-    ]
-    if command != "serve":
-        input_file = tmp_path / "input.json"
-        input_file.write_text("{}", encoding="utf-8")
-        arguments.extend(["--input-file", str(input_file)])
-    if command == "call":
-        arguments.extend(["--plugin", "alpha", "--contract", "fixture.lifecycle.v0"])
-
-    def fail(*args, **kwargs):
-        raise RuntimeError("snapshot persistence failed")
-
-    monkeypatch.setattr(TraceStore, "set_snapshot", fail)
-    assert main(arguments) == 1
-    assert "snapshot persistence failed" in capsys.readouterr().err
-    assert lc.STATE["alpha"]["open"] == 1
-    assert lc.CLOSE_ORDER == ["alpha"]
-    store = read_trace(data_dir)
-    try:
-        epoch = store.read_last_epoch()
-        assert epoch["finished_at"] is not None
-        assert "snapshot persistence failed" in epoch["fatal_cause"]
-        assert store.read_calls() == []
-    finally:
-        store.close()
-    assert_unlocked(data_dir)
-
-
 @pytest.mark.parametrize("phase", ["run_tasks", "starting", "running"])
 def test_failure_after_ready_cancels_created_tasks_before_close(
     tmp_path, fixtures, monkeypatch, phase

@@ -127,15 +127,6 @@ body {
 .tray-dot--degraded { background: var(--amber); }
 .tray-dot--offline { background: var(--danger); }
 
-.tray-orb {
-  flex: none;
-  display: block;
-}
-
-.tray-orb--attention .tray-orb-rim { stroke: var(--amber); }
-.tray-orb--degraded .tray-orb-rim { stroke: var(--amber); }
-.tray-orb--offline { opacity: 0.55; filter: grayscale(0.75); }
-
 .tray-body {
   flex: 1;
   min-height: 0;

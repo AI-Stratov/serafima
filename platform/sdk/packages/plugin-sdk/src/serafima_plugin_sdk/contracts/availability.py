@@ -8,9 +8,7 @@ from serafima_plugin_api import ConfigError, JsonObject, canonical_json
 
 from ._primitives import bounded_array as _array, strict_object as _object
 from .assistant_sc import _id
-from .tools import _tool_name, validate_list_v1_input, validate_tool_spec
-
-validate_tools_list_v2_input = validate_list_v1_input
+from .tools import _tool_name, validate_tool_spec
 
 
 def validate_tools_list_v2_output(value: object, where: str) -> JsonObject:

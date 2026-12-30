@@ -6,8 +6,22 @@ import re
 from pathlib import Path
 
 from ..domain.ports import ReportStorageError
-from ..recheck_contracts import strict_json
 from .state_files import state_directory
+
+
+def strict_json(raw: str | bytes) -> object:
+    def pairs(items):
+        result = {}
+        for key, value in items:
+            if key in result:
+                raise ValueError("duplicate_json_key")
+            result[key] = value
+        return result
+
+    def constant(value):
+        raise ValueError("nonfinite_json")
+
+    return json.loads(raw, object_pairs_hook=pairs, parse_constant=constant)
 
 
 def _encoded(value: dict) -> bytes:

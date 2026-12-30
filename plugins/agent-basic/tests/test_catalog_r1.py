@@ -9,9 +9,9 @@ from serafima_plugin_sdk import PluginHarness
 pytestmark = pytest.mark.asyncio
 
 MODEL = "model.complete.v0"
-LIST = "tools.list.v0"
-CALL = "tools.call.v0"
-EXECUTE = "agent.execute.v0"
+LIST = "tools.list.v2"
+CALL = "tools.call.v1"
+EXECUTE = "agent.execute.v1"
 LOOKUP = {
     "name": "lookup",
     "description": "Прочитать данные",
@@ -52,8 +52,20 @@ class CatalogServices:
     async def __call__(self, ref, payload, context):
         self.records.append((ref.contract, copy.deepcopy(payload), context))
         if ref.contract == LIST:
-            assert payload == {}
-            return {"tools": copy.deepcopy(self.catalog)}
+            assert payload == {"invocation_context": None}
+            providers = (
+                [
+                    {
+                        "provider_instance_id": "p1",
+                        "tool_names": [item["name"] for item in self.catalog],
+                        "status": "available",
+                        "reason": None,
+                    }
+                ]
+                if self.catalog
+                else []
+            )
+            return {"tools": copy.deepcopy(self.catalog), "providers": providers}
         assert ref.contract in self.outcomes
         assert self.outcomes[ref.contract], f"Лишний вызов {ref.contract}"
         outcome = self.outcomes[ref.contract].pop(0)
@@ -68,18 +80,22 @@ class CatalogServices:
 
 
 def agent(tmp_path, services, **limits):
-    from serafima_agent_basic.plugin import create
+    from serafima_agent_basic.plugin import create_available
 
     config = {"max_model_calls": 4, "max_tool_calls": 8, "max_output_tokens": 512}
     config.update(limits)
     return PluginHarness(
-        create,
+        create_available,
         config,
         "agent",
         tmp_path / "state",
         identify_package("serafima-agent-basic", "serafima_agent_basic"),
         stubs={"model": services, "tools_list": services, "tools_call": services},
     )
+
+
+def _inp(messages):
+    return {"messages": messages, "invocation_context": None}
 
 
 def assert_rejected_before_model(services, error):
@@ -96,7 +112,7 @@ async def test_identical_duplicate_names_rejected_before_model(tmp_path):
     )
     async with agent(tmp_path, services) as harness:
         with pytest.raises(ServiceError) as error:
-            await harness.invoke(EXECUTE, {"messages": history()})
+            await harness.invoke(EXECUTE, _inp(history()))
     assert_rejected_before_model(services, error)
 
 
@@ -113,7 +129,7 @@ async def test_conflicting_duplicate_names_rejected_before_model(tmp_path):
     )
     async with agent(tmp_path, services) as harness:
         with pytest.raises(ServiceError) as error:
-            await harness.invoke(EXECUTE, {"messages": history()})
+            await harness.invoke(EXECUTE, _inp(history()))
     assert_rejected_before_model(services, error)
     assert services.outcomes[CALL], "tools.call не должен был начаться"
 
@@ -129,7 +145,7 @@ async def test_duplicate_catalog_blocks_model_and_effects_before_tool_calls(tmp_
     )
     async with agent(tmp_path, services) as harness:
         with pytest.raises(ServiceError) as error:
-            await harness.invoke(EXECUTE, {"messages": history()})
+            await harness.invoke(EXECUTE, _inp(history()))
     assert_rejected_before_model(services, error)
     assert services.outcomes[CALL] == [{"status": "ok", "content": "эффекта не было"}]
 
@@ -137,7 +153,7 @@ async def test_duplicate_catalog_blocks_model_and_effects_before_tool_calls(tmp_
 async def test_unique_catalog_stops_normally(tmp_path):
     services = CatalogServices([copy.deepcopy(LOOKUP)], [response(assistant("готово"))])
     async with agent(tmp_path, services) as harness:
-        output = await harness.invoke(EXECUTE, {"messages": history()})
+        output = await harness.invoke(EXECUTE, _inp(history()))
     assert output["text"] == "готово"
     assert (output["model_calls"], output["tool_calls"]) == (1, 0)
     assert services.calls(MODEL)[0]["tools"] == [LOOKUP]
@@ -146,7 +162,7 @@ async def test_unique_catalog_stops_normally(tmp_path):
 async def test_empty_catalog_stops_normally(tmp_path):
     services = CatalogServices([], [response(assistant("готово"))])
     async with agent(tmp_path, services) as harness:
-        output = await harness.invoke(EXECUTE, {"messages": history()})
+        output = await harness.invoke(EXECUTE, _inp(history()))
     assert output["text"] == "готово"
     assert (output["model_calls"], output["tool_calls"]) == (1, 0)
     assert services.calls(MODEL)[0]["tools"] == []
@@ -157,14 +173,14 @@ async def test_invalid_tool_spec_is_tools_protocol_error_before_model(tmp_path):
     services = CatalogServices([broken], [response(assistant("готово"))])
     async with agent(tmp_path, services) as harness:
         with pytest.raises(ServiceError) as error:
-            await harness.invoke(EXECUTE, {"messages": history()})
+            await harness.invoke(EXECUTE, _inp(history()))
     assert_rejected_before_model(services, error)
 
 
 async def test_input_context_and_catalog_unchanged(tmp_path):
     catalog = [copy.deepcopy(LOOKUP), copy.deepcopy(LOOKUP)]
     before = copy.deepcopy(catalog)
-    payload = {"messages": history()}
+    payload = _inp(history())
     payload_before = copy.deepcopy(payload)
     context = CallContext("run-r1", "runtime-agent", "runtime-parent")
     services = CatalogServices(catalog, [response(assistant("готово"))])

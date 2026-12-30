@@ -8,6 +8,7 @@ dependencies = [
     "serafima-plugin-api>=0.1,<0.2",
     "serafima-plugin-sdk>=0.1,<0.2",
     "httpx==0.28.1",
+    "openai>=1.60,<3",
 ]
 
 [tool.poetry]

@@ -1,1 +1,0 @@
-../product/ops/local_stt_server.py

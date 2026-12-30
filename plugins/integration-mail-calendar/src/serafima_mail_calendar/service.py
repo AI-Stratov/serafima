@@ -12,7 +12,9 @@ from typing import cast
 
 from serafima_plugin_api import CallContext, JsonObject, JsonValue, ServiceError
 from serafima_plugin_sdk.clients.memory import MemoryEngineClient, MemoryLedgerClient
-from serafima_plugin_sdk.contracts.memory import MEMORY_RECALL_TAG_PREFIX
+from serafima_plugin_sdk.contracts.memory import (
+    contains_recall_tag as _contains_recall_tag,
+)
 
 from serafima_mail_calendar.caldav_client import (
     CalDavReader,
@@ -103,13 +105,6 @@ class RuntimeMailCalendarSettings:
             and self.imap_username
             and self.imap_password
         )
-
-
-def _contains_recall_tag(*values: object) -> bool:
-    for value in values:
-        if isinstance(value, str) and MEMORY_RECALL_TAG_PREFIX in value.lower():
-            return True
-    return False
 
 
 def _sanitize_text(text: str, max_chars: int) -> str:

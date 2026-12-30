@@ -15,7 +15,6 @@ from serafima_plugin_sdk.fs_security import (
     ensure_private_file,
     install_shutdown_handlers,
     prepare_private_sqlite,
-    safe_copy_sqlite_file,
     write_private_file,
 )
 
@@ -43,16 +42,6 @@ def test_fs_security_posix_roundtrip_and_symlink_rejection(tmp_path: Path) -> No
     target = write_private_file(priv_dir / "secret.txt", "hello")
     assert target.read_text(encoding="utf-8") == "hello"
 
-    copied = tmp_path / "copied.sqlite3"
-    db_file.write_bytes(b"sqlite-bytes")
-    safe_copy_sqlite_file(db_file, copied)
-    assert copied.read_bytes() == b"sqlite-bytes"
-
-    link = tmp_path / "link.sqlite3"
-    link.symlink_to(db_file)
-    with pytest.raises(OSError):
-        safe_copy_sqlite_file(link, tmp_path / "link_copy.sqlite3")
-
 
 def test_fs_security_windows_fallback_paths(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -66,16 +55,8 @@ def test_fs_security_windows_fallback_paths(
         f = ensure_private_file(d / "sess.txt")
         write_private_file(f, "ok")
         assert f.read_text(encoding="utf-8") == "ok"
-        copy_dest = tmp_path / "win-copy.sqlite3"
-        safe_copy_sqlite_file(d / "conn.sqlite3", copy_dest)
-        assert copy_dest.exists()
         assert str(default_data_dir()).endswith("host-data")
         assert str(default_knowledge_dir()).endswith("knowledge")
-
-        link = tmp_path / "win-link.sqlite3"
-        link.symlink_to(d / "conn.sqlite3")
-        with pytest.raises(ValueError):
-            safe_copy_sqlite_file(link, tmp_path / "win-bad-copy")
 
     assert resolve_connection_directory("WIN_CONN", {"WIN_CONN": str(d)}) == d
 

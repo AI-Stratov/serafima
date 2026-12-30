@@ -8,7 +8,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import cast
 
-from serafima_plugin_api import ConfigError, JsonObject, ServiceError
+from serafima_plugin_api import ConfigError, ServiceError
 
 DEFAULT_MAX_CHARS = 8000
 MAX_ALLOWED_CHARS = 64000
@@ -300,7 +300,3 @@ def validate_request_lookup_input(payload: object) -> str:
     if value is None:
         raise _bad_request("request_id обязателен")
     return value
-
-
-def serialize_rule_row(row: JsonObject) -> JsonObject:
-    return dict(row)

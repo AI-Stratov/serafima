@@ -11,6 +11,11 @@ dependencies = [
     "langgraph-checkpoint-sqlite>=3.0,<4",
 ]
 
+[tool.poetry]
+include = [
+    { path = "src/serafima_agent_langgraph/resources/*.toml", format = ["sdist", "wheel"] },
+]
+
 [tool.poetry.dependencies]
 serafima-plugin-api = { path = "../../platform/sdk/packages/plugin-api", develop = true }
 serafima-plugin-sdk = { path = "../../platform/sdk/packages/plugin-sdk", develop = true }

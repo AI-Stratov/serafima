@@ -46,5 +46,31 @@ def test_ungrounded_url_and_issue_are_detected_and_sanitized() -> None:
 def test_text_without_citations_passes() -> None:
     report = verify_groundedness("Обычный ответ без ссылок.", [])
     assert report.passed is True
+    assert report.has_citations is False
     assert report.grounded_ratio == 1.0
     assert report.sanitized_text == "Обычный ответ без ссылок."
+
+    strict = verify_groundedness("Факт без ссылки.", [], require_citations=True)
+    assert strict.passed is False
+    assert strict.has_citations is False
+    assert strict.grounded_ratio == 0.0
+
+
+def test_boundary_matching_and_url_query_preserved() -> None:
+    report = verify_groundedness(
+        "См. !1, APP-1 и https://git.example/item?id=1.",
+        ["MR !10", "Задача APP-10", "https://git.example/item?id=2"],
+    )
+    assert report.passed is False
+    assert set(report.ungrounded) == {
+        "!1",
+        "APP-1",
+        "https://git.example/item?id=1",
+    }
+
+
+def test_technical_standards_are_not_treated_as_issue_citations() -> None:
+    text = "Ответ в UTF-8, хэш SHA-256, формат ISO-8601, шифр AES-256."
+    assert extract_references(text) == []
+    assert verify_groundedness(text, []).passed is True
+    assert extract_references("Задача APP-101 в UTF-8 и TLS-1.") == ["APP-101"]

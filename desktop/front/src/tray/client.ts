@@ -31,7 +31,6 @@ import {
   saveConfluenceSource,
   saveGitLabSource,
   saveJiraSource,
-  saveTelegramSource,
   saveVoiceSource,
   type SourcesHost,
 } from './sourcesClient';
@@ -50,8 +49,6 @@ import type {
   RuleUpsertInput,
   SettingsTab,
   SuggestionCard,
-  TelegramSaveInput,
-  TelegramSourceStatus,
   ThemeCatalogResponse,
   TrayFeedResponse,
   TrayFeedbackVerdict,
@@ -589,10 +586,6 @@ export class TrayController {
     };
   }
 
-  async saveTelegram(input: TelegramSaveInput): Promise<TelegramSourceStatus> {
-    return await saveTelegramSource(this.sourcesHost(), input);
-  }
-
   workSourcesActions(): WorkSourcesActions {
     return createWorkSourcesActions(() => this.sourcesHost());
   }
@@ -888,6 +881,10 @@ export class TrayController {
       this.setNotice(null);
       void this.refreshFeed();
       this.onOpened?.();
+      return;
+    }
+    if (name === 'tray://text-stream') {
+      this.prompt.handleStreamEvent(payload);
       return;
     }
     if (name === 'ui://text-event') {

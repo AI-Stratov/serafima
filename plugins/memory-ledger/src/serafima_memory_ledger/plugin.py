@@ -37,8 +37,6 @@ class MemoryLedgerPlugin:
             "memory.ledger.status.v1": self._status,
             "memory.ledger.cursor.get.v1": self._cursor_get,
             "memory.ledger.cursor.update.v1": self._cursor_update,
-            "memory.ledger.cache.get.v1": self._cache_get,
-            "memory.ledger.cache.put.v1": self._cache_put,
             "memory.ledger.command.request.v1": self._lookup_request,
         }
 
@@ -97,16 +95,6 @@ class MemoryLedgerPlugin:
         self, payload: JsonObject, context: CallContext | None
     ) -> JsonObject:
         return self._service.cursor_update(payload)
-
-    async def _cache_get(
-        self, payload: JsonObject, context: CallContext | None
-    ) -> JsonObject:
-        return self._service.cache_get(payload)
-
-    async def _cache_put(
-        self, payload: JsonObject, context: CallContext | None
-    ) -> JsonObject:
-        return self._service.cache_put(payload)
 
     async def _lookup_request(
         self, payload: JsonObject, context: CallContext | None

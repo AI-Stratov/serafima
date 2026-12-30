@@ -50,17 +50,6 @@ pub(crate) fn same_file_identity(left: &Metadata, right: &Metadata) -> bool {
     left.len() == right.len() && left.modified().ok() == right.modified().ok()
 }
 
-#[cfg(unix)]
-pub(crate) fn file_mode(metadata: &Metadata, _default_mode: u32) -> u32 {
-    use std::os::unix::fs::PermissionsExt;
-    metadata.permissions().mode() & 0o7777
-}
-
-#[cfg(not(unix))]
-pub(crate) fn file_mode(_metadata: &Metadata, default_mode: u32) -> u32 {
-    default_mode
-}
-
 pub(crate) fn open_nofollow_read(path: &Path) -> io::Result<File> {
     let mut opts = OpenOptions::new();
     opts.read(true);

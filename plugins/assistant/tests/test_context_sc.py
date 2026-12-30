@@ -145,17 +145,8 @@ async def run_turn(
     *,
     collect: ScopedAssistantContextClient,
     agent: AgentClient,
-    reaction: AgentClient | None = None,
     **limits: int,
 ) -> dict[str, object]:
-    if reaction is None:
-
-        async def never(
-            payload: dict[str, object], context: object
-        ) -> dict[str, object]:
-            raise AssertionError("reaction_agent не должен вызываться для user хода")
-
-        reaction = AgentClient(never)
     return await process_turn(
         sc,
         conversation_id,
@@ -165,7 +156,6 @@ async def run_turn(
         source_prompt=PROMPT,
         context_client=collect,
         agent_client=agent,
-        reaction_agent_client=reaction,
         context=None,
         register_cancel_event=lambda: None,
         **{**LIMITS, **limits},

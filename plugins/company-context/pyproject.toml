@@ -14,7 +14,10 @@ serafima-plugin-api = { path = "../../platform/sdk/packages/plugin-api", develop
 serafima-plugin-sdk = { path = "../../platform/sdk/packages/plugin-sdk", develop = true }
 
 [tool.poetry]
-include = [{ path = "src/serafima_company_context/resources/*.toml", format = ["sdist", "wheel"] }]
+include = [
+    { path = "src/serafima_company_context/resources/*.toml", format = ["sdist", "wheel"] },
+    { path = "src/serafima_company_context/resources/skills/**/*.md", format = ["sdist", "wheel"] },
+]
 
 [tool.poetry.group.dev.dependencies]
 pytest = "8.3.5"

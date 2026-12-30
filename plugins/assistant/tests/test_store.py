@@ -1023,3 +1023,46 @@ def test_pending_replies_ordering_and_save_delivery(
         sc.save_delivery("a", a2, handoff="accepted", receipt=None, delivery_error=None)
     with pytest.raises(StateError):
         sc.save_delivery("a", a2, handoff="sent", receipt=None, delivery_error=None)
+
+
+def test_startup_verify_is_bounded_and_full_verify_catches_old_corruption(
+    tmp_path: Path,
+) -> None:
+    state_dir = tmp_path / "bounded"
+    store = ConversationStore(state_dir, INSTANCE)
+    store.ensure("c1")
+    ids = [materialized(store, "c1", f"in-{i}", f"msg-{i}") for i in range(60)]
+    for turn_id in ids:
+        store.save_delivery(
+            "c1", turn_id, handoff="offering", receipt=None, delivery_error=None
+        )
+        store.save_delivery(
+            "c1",
+            turn_id,
+            handoff="accepted",
+            receipt={
+                "message_id": f"assistant:{INSTANCE}:c1:{turn_id}",
+                "handoff": "accepted",
+                "channel": "owner",
+                "intent_sha256": "0" * 64,
+                "receipt_ref": f"ref-{turn_id}",
+            },
+            delivery_error=None,
+        )
+    store.close()
+
+    # Corrupt the oldest turn (outside the latest 50-turn startup window).
+    raw = raw_connect(state_dir)
+    raw.execute(
+        "UPDATE turns SET request_sha256 = ? WHERE turn_id = ?",
+        ("0" * 64, ids[0]),
+    )
+    raw.commit()
+    raw.close()
+
+    reopened = ConversationStore(state_dir, INSTANCE)
+    try:
+        with pytest.raises(StoreError, match="request_sha256"):
+            reopened.verify_full_integrity()
+    finally:
+        reopened.close()

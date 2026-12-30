@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import math
 import re
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Literal, cast
 
 from serafima_plugin_api import CallContext, JsonObject
+
+from serafima_memory_engine_fts.query_parser import STOP_WORDS
+
+_LOGGER = logging.getLogger(__name__)
 
 EmbeddingMode = Literal["off", "local", "remote"]
 EmbedCaller = Callable[[JsonObject, CallContext | None], Awaitable[JsonObject]]
@@ -47,7 +52,11 @@ class LocalSemanticEmbedder:
         vec = [0.0] * self._dims
         if not text:
             return vec
-        tokens = _TOKEN_RE.findall(text.lower().replace("ё", "е"))
+        tokens = [
+            tok
+            for tok in _TOKEN_RE.findall(text.lower().replace("ё", "е"))
+            if tok not in STOP_WORDS
+        ]
         if not tokens:
             return vec
         for tok in tokens:
@@ -70,15 +79,19 @@ class LocalSemanticEmbedder:
 
 
 class RemoteEmbedder:
-    """Calls optional model.embed.v1 binding with deterministic local fallback."""
+    """Calls optional model.embed.v1 binding; fails loudly when strict=True."""
 
     def __init__(
         self,
         caller: EmbedCaller,
         fallback: LocalSemanticEmbedder | None = None,
+        *,
+        strict: bool = False,
     ) -> None:
         self._caller = caller
         self._fallback = fallback or LocalSemanticEmbedder()
+        self._strict = strict
+        self.fallback_count = 0
 
     async def embed_batch(
         self, texts: Sequence[str], context: CallContext | None = None
@@ -88,15 +101,19 @@ class RemoteEmbedder:
         try:
             response = await self._caller({"input": list(texts)}, context)
             raw = response.get("embeddings")
-            if isinstance(raw, list) and len(raw) == len(texts):
-                out: list[list[float]] = []
-                for row in raw:
-                    if not isinstance(row, list) or not row:
-                        raise ValueError("empty embedding")
-                    vec = [float(x) for x in cast(list[float], row)]
-                    norm = math.sqrt(sum(v * v for v in vec))
-                    out.append([v / norm for v in vec] if norm > 0.0 else vec)
-                return out
-        except Exception:
-            pass
-        return self._fallback.embed_batch(texts)
+            if not isinstance(raw, list) or len(raw) != len(texts):
+                raise ValueError("invalid embeddings response shape")
+            out: list[list[float]] = []
+            for row in raw:
+                if not isinstance(row, list) or not row:
+                    raise ValueError("empty embedding")
+                vec = [float(x) for x in cast(list[float], row)]
+                norm = math.sqrt(sum(v * v for v in vec))
+                out.append([v / norm for v in vec] if norm > 0.0 else vec)
+            return out
+        except Exception as exc:
+            if self._strict:
+                raise
+            self.fallback_count += 1
+            _LOGGER.warning("RemoteEmbedder fallback #%d: %s", self.fallback_count, exc)
+            return self._fallback.embed_batch(texts)

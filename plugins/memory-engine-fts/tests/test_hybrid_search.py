@@ -78,3 +78,52 @@ def test_hybrid_rrf_retrieves_morphological_ru_match_missed_by_fts(
     finally:
         fts_only.close()
         hybrid.close()
+
+
+def test_stopwords_prevent_false_abstention_while_preserving_tech_acronyms(
+    tmp_path: Path,
+) -> None:
+    import pytest
+
+    from serafima_memory_engine_fts.query_parser import sanitize_fts5_query
+
+    assert sanitize_fts5_query("квантовый ускоритель на марсе") == (
+        '"квантовый" OR "ускоритель" OR "марсе"'
+    )
+    assert sanitize_fts5_query("на в и с") is None
+    assert sanitize_fts5_query("go db mr ci") == '"go" OR "db" OR "mr" OR "ci"'
+
+    with pytest.raises(NotImplementedError, match="MEM-2.0"):
+        FtsMemoryEngine(tmp_path / "remote", embedding_mode="remote")
+
+
+def test_p0_rule_ranking_ignores_stopwords(tmp_path: Path) -> None:
+    engine = FtsMemoryEngine(tmp_path / "rules", embedding_mode="local")
+    engine.open()
+    try:
+        r_older = _unit(
+            1,
+            "r1",
+            "Правило для деплоя сервисов и как писать отчёты.",
+            unit_type="rule",
+        )
+        r_newer = _unit(
+            2,
+            "r2",
+            "Всегда проверять миграции перед релизом.",
+            unit_type="rule",
+        )
+        r_older = MemoryUnit(**{**r_older.__dict__, "trust_tier": "user_explicit"})
+        r_newer = MemoryUnit(**{**r_newer.__dict__, "trust_tier": "user_explicit"})
+        engine.apply_batch([r_older, r_newer], "live")
+
+        conn = engine.require_conn()
+        ranked = engine._collect_p0_rules(
+            conn,
+            effective_ts=1_700_000_010_000,
+            query_entities=(),
+            query_text="для как the несуществующееслово",
+        )
+        assert [row["unit_id"] for row in ranked] == ["r2", "r1"]
+    finally:
+        engine.close()

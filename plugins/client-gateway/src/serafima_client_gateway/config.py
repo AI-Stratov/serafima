@@ -160,12 +160,6 @@ class UiTextGatewayConfig(UiGatewayConfig):
 
 
 @dataclass(frozen=True)
-class UiTextCabinetGatewayConfig(UiTextGatewayConfig):
-    connection_dir_env: str
-    credential_instance_id: str
-
-
-@dataclass(frozen=True)
 class UiTextPersonalGatewayConfig(UiTextGatewayConfig):
     gitlab_connection_dir_env: str | None = None
     jira_connection_dir_env: str | None = None
@@ -217,34 +211,6 @@ def parse_ui_text_config(config: JsonObject) -> UiTextGatewayConfig:
         key_env=base.key_env,
         conversations=items,
         default_conversation_id=default_conversation_id,
-    )
-
-
-def parse_ui_text_cabinet_config(config: JsonObject) -> UiTextCabinetGatewayConfig:
-    extra = {"connection_dir_env", "credential_instance_id"}
-    if set(config) != UI_TEXT_CONFIG_KEYS | extra:
-        raise ConfigError("Некорректные поля config gateway кабинета")
-    base = parse_ui_text_config(
-        {key: value for key, value in config.items() if key not in extra}
-    )
-    connection_dir_env = _nonempty(
-        config["connection_dir_env"], "config.connection_dir_env"
-    )
-    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", connection_dir_env) is None:
-        raise ConfigError("connection_dir_env должен быть именем переменной окружения")
-    return UiTextCabinetGatewayConfig(
-        server_id_env=base.server_id_env,
-        bind_host=base.bind_host,
-        port=base.port,
-        bearer_env=base.bearer_env,
-        cert_env=base.cert_env,
-        key_env=base.key_env,
-        conversations=base.conversations,
-        default_conversation_id=base.default_conversation_id,
-        connection_dir_env=connection_dir_env,
-        credential_instance_id=_id(
-            config["credential_instance_id"], "config.credential_instance_id"
-        ),
     )
 
 

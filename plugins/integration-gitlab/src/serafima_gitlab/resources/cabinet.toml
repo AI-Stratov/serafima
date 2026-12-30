@@ -196,7 +196,7 @@ title = "GitLab"
 summary = "Подключение, время анализа и проверяемые отчёты по MR"
 tags = ["gitlab", "review"]
 setting_refs = [{kind = "settings.schema", local_id = "review_deadline"}]
-command_refs = [{kind = "command", local_id = "set_review_deadline"}, {kind = "command", local_id = "watch_configure"}, {kind = "command", local_id = "watch_configure_scope"}, {kind = "command", local_id = "watch_confirm"}, {kind = "command", local_id = "recheck_unknown"}]
+command_refs = [{kind = "command", local_id = "set_review_deadline"}, {kind = "command", local_id = "watch_configure"}, {kind = "command", local_id = "watch_configure_scope"}, {kind = "command", local_id = "watch_confirm"}]
 ui_targets = [{view_id = "settings", field_id = "review_deadline_seconds"}]
 
 [[contributions.payload.sections]]
@@ -273,27 +273,3 @@ local_id = "watch_confirm"
 kind = "command"
 contract_version = "v0"
 payload = {"title" = "Разрешить ревью назначенной ревизии", "input_schema" = {"type" = "object", "properties" = {"inbox_id" = {"type" = "string", "minLength" = 64, "maxLength" = 64}}, "required" = ["inbox_id"], "additionalProperties" = false}, "handler" = {"contract" = "gitlab.watch.confirm.v0"}, "request_query" = {"id" = "watch_confirm_request", "service" = {"contract" = "gitlab.watch.requests.read.v0"}, "input_schema" = {"type" = "object", "properties" = {"request_id" = {"type" = "string", "minLength" = 1, "maxLength" = 128}}, "required" = ["request_id"], "additionalProperties" = false}}, "requires_resource_revision" = true, "replay" = "same_request_id"}
-
-[[contributions]]
-local_id = "manual_reviews"
-kind = "ui.query"
-contract_version = "v1"
-payload = {"service" = {"contract" = "gitlab.mr.reviews.read.v0"}, "input_schema" = {"type" = "object", "properties" = {"limit" = {"type" = "integer", "minimum" = 1, "maximum" = 8}}, "required" = ["limit"], "additionalProperties" = false}}
-
-[[contributions]]
-local_id = "recheck_status"
-kind = "ui.query"
-contract_version = "v1"
-payload = {"service" = {"contract" = "gitlab.mr.recheck.status.v0"}, "input_schema" = {"type" = "object", "properties" = {"prior_report" = {"type" = "object", "properties" = {"provider_instance_id" = {"type" = "string", "minLength" = 1, "maxLength" = 64}, "instance_url" = {"type" = "string", "minLength" = 1, "maxLength" = 2048}, "project_id" = {"type" = "integer", "minimum" = 1, "maximum" = 9007199254740991}, "mr_iid" = {"type" = "integer", "minimum" = 1, "maximum" = 9007199254740991}, "revision_sha256" = {"type" = "string", "minLength" = 1, "maxLength" = 64}, "report_id" = {"type" = "string", "minLength" = 1, "maxLength" = 64}, "report_sha256" = {"type" = "string", "minLength" = 1, "maxLength" = 64}}, "required" = ["provider_instance_id", "instance_url", "project_id", "mr_iid", "revision_sha256", "report_id", "report_sha256"], "additionalProperties" = false}, "revision_json" = {"type" = "string", "minLength" = 1, "maxLength" = 4096}}, "required" = ["prior_report", "revision_json"], "additionalProperties" = false}}
-
-[[contributions]]
-local_id = "review_report"
-kind = "ui.query"
-contract_version = "v1"
-payload = {"service" = {"contract" = "gitlab.mr.report.read.v0"}, "input_schema" = {"type" = "object", "properties" = {"ref" = {"type" = "object", "properties" = {"provider_instance_id" = {"type" = "string", "minLength" = 1, "maxLength" = 64}, "instance_url" = {"type" = "string", "minLength" = 1, "maxLength" = 2048}, "project_id" = {"type" = "integer", "minimum" = 1, "maximum" = 9007199254740991}, "mr_iid" = {"type" = "integer", "minimum" = 1, "maximum" = 9007199254740991}, "revision_sha256" = {"type" = "string", "minLength" = 1, "maxLength" = 64}, "report_id" = {"type" = "string", "minLength" = 1, "maxLength" = 64}, "report_sha256" = {"type" = "string", "minLength" = 1, "maxLength" = 64}}, "required" = ["provider_instance_id", "instance_url", "project_id", "mr_iid", "revision_sha256", "report_id", "report_sha256"], "additionalProperties" = false}, "revision_json" = {"type" = "string", "minLength" = 1, "maxLength" = 4096}}, "required" = ["ref", "revision_json"], "additionalProperties" = false}}
-
-[[contributions]]
-local_id = "recheck_unknown"
-kind = "command"
-contract_version = "v0"
-payload = {"title" = "Перепроверить сохранённую ревизию", "input_schema" = {"type" = "object", "properties" = {"prior_report" = {"type" = "object", "properties" = {"provider_instance_id" = {"type" = "string", "minLength" = 1, "maxLength" = 64}, "instance_url" = {"type" = "string", "minLength" = 1, "maxLength" = 2048}, "project_id" = {"type" = "integer", "minimum" = 1, "maximum" = 9007199254740991}, "mr_iid" = {"type" = "integer", "minimum" = 1, "maximum" = 9007199254740991}, "revision_sha256" = {"type" = "string", "minLength" = 1, "maxLength" = 64}, "report_id" = {"type" = "string", "minLength" = 1, "maxLength" = 64}, "report_sha256" = {"type" = "string", "minLength" = 1, "maxLength" = 64}}, "required" = ["provider_instance_id", "instance_url", "project_id", "mr_iid", "revision_sha256", "report_id", "report_sha256"], "additionalProperties" = false}, "revision_json" = {"type" = "string", "minLength" = 1, "maxLength" = 4096}}, "required" = ["prior_report", "revision_json"], "additionalProperties" = false}, "handler" = {"contract" = "gitlab.mr.recheck.v0"}, "request_query" = {"id" = "recheck_request", "service" = {"contract" = "gitlab.mr.recheck.requests.read.v0"}, "input_schema" = {"type" = "object", "properties" = {"request_id" = {"type" = "string", "minLength" = 1, "maxLength" = 128}}, "required" = ["request_id"], "additionalProperties" = false}}, "requires_resource_revision" = true, "replay" = "same_request_id"}

@@ -5,12 +5,12 @@ from copy import deepcopy
 import pytest
 import pytest_asyncio
 
+from _stubs import StubCaller
 from conftest import query_envelope
 from serafima_plugin_api import ConfigError
 from serafima_plugin_sdk import (
     CatalogAdapter,
     PluginHarness,
-    StubCaller,
     assert_error,
     assert_result,
 )

@@ -10,8 +10,6 @@ from serafima_plugin_api.context import JsonObject, canonical_json
 if TYPE_CHECKING:
     from .store import SCTurnRow
 
-RESULT_CARRIER_PREFIX = "Внешний результат работы:\n"
-
 TURN_STATUS_TEXT: dict[str, str] = {
     "cancelled": (
         "Служебная отметка: ответ на этот ход отменён. "
@@ -46,38 +44,7 @@ def sha256_hex(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def notice_only(row: SCTurnRow) -> bool:
-    return (
-        row.source_kind == "work_failure"
-        or row.source_kind == "change_outcome"
-        and row.event is not None
-        and row.event["kind"] != "accepted"
-    )
-
-
 def trigger_text(row: SCTurnRow) -> str:
-    if notice_only(row):
-        raise ServiceError(
-            "assistant_store_error", "work_failure не является репликой владельца", {}
-        )
-    if row.source_kind == "change_outcome":
-        if row.event is None or row.event["model_payload"] is None:
-            raise ServiceError(
-                "assistant_store_error",
-                "Инженерный ход не имеет принятого результата",
-                {},
-            )
-        return "Проверенный инженерный результат:\n" + canonical_json(
-            row.event["model_payload"]
-        )
-    if row.source_kind == "work_result":
-        if row.event is None:
-            raise ServiceError(
-                "assistant_store_error",
-                f"ход {row.turn_id} без строки result_events",
-                {},
-            )
-        return RESULT_CARRIER_PREFIX + canonical_json(row.event["model_payload"])
     return cast(str, row.request["text"])
 
 
@@ -105,8 +72,6 @@ def turn_group(row: SCTurnRow) -> list[JsonObject]:
                 f"ответ хода {row.turn_id} без материализации",
                 {},
             )
-        if notice_only(row):
-            return cast("list[JsonObject]", output["appended_messages"])
         users = [
             m
             for m in cast("list[JsonObject]", materialization["prepared_messages"])
@@ -124,14 +89,6 @@ def turn_group(row: SCTurnRow) -> list[JsonObject]:
             *cast("list[JsonObject]", output.get("appended_messages", [])),
         ]
     if row.state in TURN_STATUS_TEXT:
-        if notice_only(row):
-            return [
-                {
-                    "role": "assistant",
-                    "content": TURN_STATUS_TEXT[row.state],
-                    "tool_calls": [],
-                }
-            ]
         return [
             trigger_message(row),
             {

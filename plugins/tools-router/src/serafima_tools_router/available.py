@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from dataclasses import dataclass
 from typing import cast
 
@@ -26,6 +27,7 @@ from .plugin import ToolsRouterPlugin, _ALIAS
 from .services import RouterServices
 
 SECONDS = 1.0
+_TOOL_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}\Z")
 
 
 @dataclass(frozen=True)
@@ -199,9 +201,13 @@ class AvailableRouter(RouterServices):
                 }
             )
 
-        new_mcp_routes: dict[str, McpClient] = {}
-        for mcp_client in self._mcp_clients:
-            mcp_specs, mcp_reason = await mcp_client.list_tools()
+        mcp_results = await asyncio.gather(
+            *(mcp_client.list_tools() for mcp_client in self._mcp_clients)
+        )
+        merged_routes: dict[str, McpClient] = dict(self._mcp_routes)
+        for mcp_client, (mcp_specs, mcp_reason) in zip(
+            self._mcp_clients, mcp_results, strict=True
+        ):
             provider_id = f"mcp_{mcp_client.spec.alias}"
             if mcp_specs is None:
                 providers.append(
@@ -218,14 +224,21 @@ class AvailableRouter(RouterServices):
                 )
                 continue
             accepted_names: list[str] = []
+            alias_routes: dict[str, McpClient] = {}
             for spec in mcp_specs:
                 name = cast(str, spec["name"])
-                if name in claimed_names or name in new_mcp_routes:
+                if not _TOOL_NAME_RE.fullmatch(name):
+                    continue
+                if name in claimed_names or name in alias_routes:
                     continue
                 claimed_names.add(name)
-                new_mcp_routes[name] = mcp_client
+                alias_routes[name] = mcp_client
                 accepted_names.append(name)
                 tools.append(spec)
+            merged_routes = {
+                k: v for k, v in merged_routes.items() if v is not mcp_client
+            }
+            merged_routes.update(alias_routes)
             if not accepted_names:
                 providers.append(
                     {
@@ -247,7 +260,7 @@ class AvailableRouter(RouterServices):
                     "reason": None,
                 }
             )
-        self._mcp_routes = new_mcp_routes
+        self._mcp_routes = merged_routes
 
         output: JsonObject = {
             "tools": cast(list, tools),
@@ -293,8 +306,7 @@ class AvailableRouter(RouterServices):
 def create(config: JsonObject, env: PluginEnv) -> ToolsRouterPlugin:
     mcp_specs = parse_mcp_servers(config.get("mcp_servers"))
     services = AvailableRouter(_providers(config), env, mcp_servers=mcp_specs)
-    plugin = ToolsRouterPlugin(services, ())
-    plugin._close_hook = services.close  # type: ignore[attr-defined]
+    plugin = ToolsRouterPlugin(services, (), close_hook=services.close)
     del plugin.provides["tools.list.v1"]
     plugin.provides["tools.list.v2"] = services.list
     return plugin

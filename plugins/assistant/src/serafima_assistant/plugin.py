@@ -18,6 +18,7 @@ from serafima_plugin_sdk import (
     Caller,
     DeliveryClient,
     ScopedAssistantContextClient,
+    has_binding,
     validate_sc_cancel_output,
     validate_sc_process_output,
     validate_sc_turn_id_input,
@@ -75,6 +76,8 @@ class AssistantPlugin:
         "context": "assistant.context.collect.v1",
         "delivery_offer": "delivery.offer.v0",
         "delivery_lookup": "delivery.lookup.v0",
+    }
+    optional_requires = {
         "process": "assistant.process.v1",
     }
     contributions: tuple = ()
@@ -90,9 +93,9 @@ class AssistantPlugin:
         self._delivery_cursor: str | None = None
         self._store_failure: StoreError | ServiceError | None = None
         self._context_client = ScopedAssistantContextClient(_caller(env, "context"))
-        agent = AgentClient(_caller(env, "agent"))
-        self._agent_client: AgentClient | AgentV1Client = agent
-        self._reaction_agent_client = agent
+        self._agent_client: AgentClient | AgentV1Client = AgentClient(
+            _caller(env, "agent")
+        )
         self._delivery_client = DeliveryClient(
             _caller(env, "delivery_offer"), _caller(env, "delivery_lookup")
         )
@@ -210,7 +213,6 @@ class AssistantPlugin:
                     max_prepared_chars=self._limits.max_prepared_chars,
                     context_client=self._context_client,
                     agent_client=self._agent_client,
-                    reaction_agent_client=self._reaction_agent_client,
                     context=context,
                     register_cancel_event=register_cancel_event,
                 )
@@ -258,20 +260,6 @@ class AssistantPlugin:
     async def open(self) -> None:
         store = self._open_store()
         try:
-            if (
-                "assistant.result.accept.v1" not in self.provides
-                and store.has_work_results()
-            ):
-                raise ConfigError(
-                    "профиль чата не поддерживает сохранённые результаты работ"
-                )
-            if (
-                "assistant.failure.accept.v1" not in self.provides
-                and store.has_work_failures()
-            ):
-                raise ConfigError(
-                    "профиль чата не поддерживает сохранённые сообщения об ошибках работ"
-                )
             if store.pending_replies():
                 self._wake_delivery.set()
             if any(
@@ -320,11 +308,13 @@ class AssistantPlugin:
     async def _scheduled_process(
         self, conversation_id: str, turn_id: str
     ) -> JsonObject:
-        return await self._env.call(
-            "process",
-            {"conversation_id": conversation_id, "turn_id": turn_id},
-            None,
-        )
+        payload: JsonObject = {
+            "conversation_id": conversation_id,
+            "turn_id": turn_id,
+        }
+        if has_binding(self._env, "process"):
+            return await self._env.call("process", payload, None)
+        return await self._process(payload, None)
 
     async def _scheduler_worker(self) -> None:
         scheduler = self._require_scheduler()
@@ -393,14 +383,6 @@ def _process_output(result: object) -> JsonObject:
         return validate_sc_process_output(result, "output")
     except (ConfigError, ValueError) as exc:
         raise ServiceError("assistant_store_error", str(exc), {}) from exc
-
-
-class AssistantOriginPlugin(AssistantPlugin):
-    requires = {**AssistantPlugin.requires, "agent": "agent.execute.v1"}
-
-    def __init__(self, limits: Limits, env: PluginEnv) -> None:
-        super().__init__(limits, env)
-        self._agent_client = AgentV1Client(_caller(env, "agent"))
 
 
 def _limits(config: JsonObject) -> Limits:

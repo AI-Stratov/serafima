@@ -5,8 +5,6 @@ import type {
   GitLabWatchInput,
   JiraSourceStatus,
   SourcesStatus,
-  TelegramSaveInput,
-  TelegramSourceStatus,
   TrayFeedResponse,
   TrayTransport,
   VoiceSourceStatus,
@@ -34,14 +32,6 @@ async function updateSourceSlice<K extends keyof SourcesStatus, T extends NonNul
   }
   await host.applySources({[key]: next});
   return next;
-}
-
-export async function saveTelegramSource(host: SourcesHost, input: TelegramSaveInput): Promise<TelegramSourceStatus> {
-  const save = host.transport.saveTelegram;
-  if (!save) {
-    throw new Error('Настройки Telegram недоступны');
-  }
-  return await updateSourceSlice(host, 'telegram', () => save(input));
 }
 
 export async function saveGitLabSource(

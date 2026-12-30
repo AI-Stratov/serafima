@@ -29,19 +29,17 @@ def pytest_sessionstart(session):
     if not session.config.getoption("require_host_backend"):
         return
     backend = BACKEND_COPY.resolve()
-    for name in ("application", "common", "domain", "infrastructure"):
+    for name in ("application", "domain", "infrastructure"):
         if not (backend / name / "__init__.py").is_file():
             raise pytest.UsageError(f"нет backend: {backend} ({name})")
     sys.path.insert(0, str(backend))
     for name in (
         "application",
-        "common",
         "domain",
         "infrastructure",
         "infrastructure.container.runtime",
         "infrastructure.runtime.profile",
         "infrastructure.runtime.trace",
-        "infrastructure.cli",
     ):
         expected = backend.joinpath(*name.split("."))
         expected = (

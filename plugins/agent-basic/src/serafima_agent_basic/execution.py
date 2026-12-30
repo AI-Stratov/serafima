@@ -4,9 +4,9 @@ from typing import cast
 
 from serafima_plugin_api import CallContext, ConfigError, ServiceError
 from serafima_plugin_api.context import JsonObject, json_copy
-from serafima_plugin_sdk import ModelClient, ToolsClient, ToolsV1Client, ToolsV2Client
 from serafima_plugin_sdk import (
-    validate_execute_input,
+    ModelClient,
+    ToolsV2Client,
     validate_execute_output,
     validate_execute_v1_input,
 )
@@ -40,101 +40,51 @@ def _preflight(
         )
 
 
+def _stream_target(envelope: JsonObject | None) -> JsonObject | None:
+    if not isinstance(envelope, dict) or envelope.get("kind") != "conversation":
+        return None
+    conv_ref = envelope.get("conversation_ref")
+    turn_id = envelope.get("turn_id")
+    if isinstance(conv_ref, dict):
+        conv_id = conv_ref.get("conversation_id")
+        if (
+            isinstance(conv_id, str)
+            and conv_id
+            and isinstance(turn_id, str)
+            and turn_id
+        ):
+            return {"conversation_id": conv_id, "turn_id": turn_id}
+    return None
+
+
 def _copy(envelope: JsonObject | None) -> JsonObject | None:
     return None if envelope is None else json_copy(envelope)
 
 
-class _V0Tools:
-
-    def __init__(self, tools: ToolsClient) -> None:
-        self._tools = tools
-
-    async def list(
-        self, envelope: JsonObject | None, context: CallContext
-    ) -> JsonObject:
-        return await self._tools.list(context)
-
-    async def call(
-        self,
-        envelope: JsonObject | None,
-        name: str,
-        arguments: JsonObject,
-        tool_call_id: str,
-        context: CallContext,
-    ) -> JsonObject:
-        return await self._tools.call(name, arguments, tool_call_id, context)
-
-
-class _V1Tools:
-
-    def __init__(self, tools: ToolsV1Client) -> None:
-        self._tools = tools
-
-    async def list(
-        self, envelope: JsonObject | None, context: CallContext
-    ) -> JsonObject:
-        return await self._tools.list_v1(_copy(envelope), context)
-
-    async def call(
-        self,
-        envelope: JsonObject | None,
-        name: str,
-        arguments: JsonObject,
-        tool_call_id: str,
-        context: CallContext,
-    ) -> JsonObject:
-        return await self._tools.call_v1(
-            name, arguments, tool_call_id, _copy(envelope), context
-        )
-
-
-class _V2Tools(_V1Tools):
-    def __init__(self, tools: ToolsV2Client) -> None:
-        self._v2 = tools
-
-    async def list(
-        self, envelope: JsonObject | None, context: CallContext
-    ) -> JsonObject:
-        return await self._v2.list_v2(_copy(envelope), context)
-
-    async def call(
-        self,
-        envelope: JsonObject | None,
-        name: str,
-        arguments: JsonObject,
-        tool_call_id: str,
-        context: CallContext,
-    ) -> JsonObject:
-        return await self._v2.call_v1(
-            name, arguments, tool_call_id, _copy(envelope), context
-        )
-
-
-class ExecutionService:
-
-    _tools: _V0Tools | _V1Tools | _V2Tools
-
+class AvailableExecutionService:
     def __init__(
         self,
         model: ModelClient,
-        tools: ToolsClient,
+        tools: ToolsV2Client,
         max_model_calls: int,
         max_tool_calls: int,
         max_output_tokens: int,
     ) -> None:
         self._model = model
-        self._tools = _V0Tools(tools)
+        self._tools = tools
         self._max_model_calls = max_model_calls
         self._max_tool_calls = max_tool_calls
         self._max_output_tokens = max_output_tokens
 
     async def __call__(self, payload: JsonObject, context: CallContext) -> JsonObject:
         try:
-            validate_execute_input(payload, "input")
-        except ConfigError as exc:
+            validate_execute_v1_input(payload, "input")
+        except (ConfigError, ValueError) as exc:
             raise ServiceError("bad_request", str(exc), {}) from exc
         return await self._execute(
-            copy_history(cast("list[JsonObject]", payload["messages"])), None, context
+            copy_history(cast("list[JsonObject]", payload["messages"])),
+            _copy(cast("JsonObject | None", payload["invocation_context"])),
+            context,
         )
 
     async def _execute(
@@ -148,7 +98,7 @@ class ExecutionService:
         base = len(messages)
         model_calls = 0
         tool_calls = 0
-        catalog = await self._tools.list(envelope, context)
+        catalog = await self._tools.list_v2(_copy(envelope), context)
         tools = cast("list[JsonObject]", catalog["tools"])
         unavailable = {
             cast(str, name)
@@ -186,6 +136,7 @@ class ExecutionService:
                 tools if tool_calls < self._max_tool_calls else [],
                 self._max_output_tokens,
                 context,
+                stream_target=_stream_target(envelope),
             )
             model_calls += 1
             message = cast(JsonObject, response["message"])
@@ -208,11 +159,11 @@ class ExecutionService:
                         "message": "Возможность временно недоступна",
                     }
                 else:
-                    result = await self._tools.call(
-                        envelope,
+                    result = await self._tools.call_v1(
                         cast(str, item["name"]),
                         cast(JsonObject, item["arguments"]),
                         cast(str, item["id"]),
+                        _copy(envelope),
                         context,
                     )
                 tool_calls += 1
@@ -234,47 +185,3 @@ class ExecutionService:
         except ConfigError as exc:
             raise ServiceError("agent_protocol_error", str(exc), {}) from exc
         return output
-
-
-class ContextExecutionService(ExecutionService):
-
-    def __init__(
-        self,
-        model: ModelClient,
-        tools: ToolsV1Client,
-        max_model_calls: int,
-        max_tool_calls: int,
-        max_output_tokens: int,
-    ) -> None:
-        self._model = model
-        self._tools = _V1Tools(tools)
-        self._max_model_calls = max_model_calls
-        self._max_tool_calls = max_tool_calls
-        self._max_output_tokens = max_output_tokens
-
-    async def __call__(self, payload: JsonObject, context: CallContext) -> JsonObject:
-        try:
-            validate_execute_v1_input(payload, "input")
-        except (ConfigError, ValueError) as exc:
-            raise ServiceError("bad_request", str(exc), {}) from exc
-        return await self._execute(
-            copy_history(cast("list[JsonObject]", payload["messages"])),
-            _copy(cast("JsonObject | None", payload["invocation_context"])),
-            context,
-        )
-
-
-class AvailableExecutionService(ContextExecutionService):
-    def __init__(
-        self,
-        model: ModelClient,
-        tools: ToolsV2Client,
-        max_model_calls: int,
-        max_tool_calls: int,
-        max_output_tokens: int,
-    ) -> None:
-        self._model = model
-        self._tools = _V2Tools(tools)
-        self._max_model_calls = max_model_calls
-        self._max_tool_calls = max_tool_calls
-        self._max_output_tokens = max_output_tokens

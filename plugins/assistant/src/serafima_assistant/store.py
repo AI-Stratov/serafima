@@ -13,12 +13,7 @@ from typing import cast
 
 from serafima_plugin_api import ConfigError, ServiceError
 from serafima_plugin_api.context import JsonObject, canonical_json
-from serafima_plugin_sdk import (
-    build_model_payload,
-    validate_event_payload,
-    validate_event_receipt,
-    validate_sc_submit_input,
-)
+from serafima_plugin_sdk import validate_sc_submit_input
 
 from .context import (
     MATERIALIZATION_KEYS,
@@ -27,9 +22,10 @@ from .context import (
     sha256_hex,
 )
 from .triggers import group_sha256
-from .schema import SCHEMA_V4 as SC_SCHEMA_STATEMENTS, check_schema, migrate_v3
+from .schema import SCHEMA_V6 as SC_SCHEMA_STATEMENTS, check_schema, migrate_v4_to_v6
 
-SC_SCHEMA_VERSION = 4
+SC_SCHEMA_VERSION = 6
+MAX_STARTUP_VERIFY_TURNS_PER_CONVERSATION = 50
 TERMINAL_STATES = frozenset({"answered", "failed", "cancelled", "interrupted"})
 
 HANDOFF_TRANSITIONS: dict[str, frozenset[str]] = {
@@ -76,20 +72,8 @@ def _safe_rollback(conn: sqlite3.Connection) -> None:
         pass
 
 
-_TURN_FIELDS_V3 = (
-    "t.*, e.goal AS event_goal, "
-    "e.accepted_result_ref_json AS event_ref_json, "
-    "e.model_payload_json AS event_model_payload_json"
-)
-
-_TURN_FROM_V3 = "FROM turns t LEFT JOIN result_events e ON e.event_id = t.event_id"
-_TURN_FIELDS = (
-    _TURN_FIELDS_V3 + ", f.source_json AS failure_source_json, "
-    "f.template_version AS failure_template_version, f.message_text AS failure_message_text"
-)
-_TURN_FROM = (
-    _TURN_FROM_V3 + " LEFT JOIN failure_events f ON f.event_id = t.failure_event_id"
-)
+_TURN_FIELDS = "t.*"
+_TURN_FROM = "FROM turns t"
 
 _SC_BODY_KEYS = (
     "accepted_at",
@@ -140,25 +124,11 @@ def sc_reply_id(provider_instance_id: str, conversation_id: str, turn_id: str) -
 
 
 @dataclass(frozen=True)
-class EventRow:
-    event_id: str
-    payload: JsonObject
-    request_sha256: str
-    receipt: JsonObject
-    accepted_result_ref: JsonObject
-    goal: str
-    result_text: str
-    result_text_sha256: str
-    model_payload: JsonObject
-
-
-@dataclass(frozen=True)
 class SCTurnRow:
     turn_id: str
     conversation_id: str
     source_kind: str
     input_id: str | None
-    event_id: str | None
     accepted_seq: int
     execution_seq: int | None
     requested_mode: str
@@ -169,9 +139,6 @@ class SCTurnRow:
     handoff: str
     body: JsonObject
     request: JsonObject
-    event: JsonObject | None
-    failure_event_id: str | None
-    change_event_id: str | None = None
 
 
 def _new_sc_body() -> JsonObject:
@@ -213,23 +180,11 @@ def _sc_request(turn_id: str, raw: str) -> JsonObject:
 
 
 def _turn_row(row: sqlite3.Row) -> SCTurnRow:
-    event: JsonObject | None = None
-    if row["event_id"] is not None:
-        event = _load_event_columns(row)
-    elif row["failure_event_id"] is not None:
-        if row["failure_source_json"] is None:
-            raise StoreError(f"ход {row['turn_id']} без строки failure_events")
-        event = {
-            **cast(JsonObject, json.loads(row["failure_source_json"])),
-            "template_version": row["failure_template_version"],
-            "message_text": row["failure_message_text"],
-        }
     return SCTurnRow(
         row["turn_id"],
         row["conversation_id"],
         row["source_kind"],
         row["input_id"],
-        row["event_id"],
         row["accepted_seq"],
         row["execution_seq"],
         row["requested_mode"],
@@ -240,20 +195,7 @@ def _turn_row(row: sqlite3.Row) -> SCTurnRow:
         row["handoff"],
         _load_sc_body(row["turn_id"], row["body_json"]),
         _sc_request(row["turn_id"], row["request_json"]),
-        event,
-        row["failure_event_id"],
     )
-
-
-def _load_event_columns(row: sqlite3.Row) -> JsonObject:
-    for key in ("event_ref_json", "event_goal", "event_model_payload_json"):
-        if row[key] is None:
-            raise StoreError(f"ход {row['turn_id']} без строки result_events")
-    return {
-        "accepted_result_ref": cast(JsonObject, json.loads(row["event_ref_json"])),
-        "goal": cast(str, row["event_goal"]),
-        "model_payload": cast(JsonObject, json.loads(row["event_model_payload_json"])),
-    }
 
 
 def _sc_receipt(row: sqlite3.Row) -> JsonObject:
@@ -316,7 +258,7 @@ def _check_sc_basis(
     row: sqlite3.Row,
     basis: JsonObject,
     *,
-    source_kinds: tuple[str, ...] = ("user_input", "work_result", "work_failure"),
+    source_kinds: tuple[str, ...] = ("user_input",),
 ) -> None:
     if set(basis) != _SC_BASIS_KEYS:
         raise StoreError(f"неожиданные поля basis хода {turn_id}")
@@ -406,7 +348,7 @@ def _check_sc_materialization(
 class ConversationStore:
     _turn_fields = _TURN_FIELDS
     _turn_from = _TURN_FROM
-    _basis_kinds: tuple[str, ...] = ("user_input", "work_result", "work_failure")
+    _basis_kinds: tuple[str, ...] = ("user_input",)
 
     def _row(self, row: sqlite3.Row) -> SCTurnRow:
         return _turn_row(row)
@@ -461,16 +403,13 @@ class ConversationStore:
                 for statement in SC_SCHEMA_STATEMENTS:
                     conn.execute(statement)
                 conn.execute(f"PRAGMA user_version={SC_SCHEMA_VERSION}")
-        elif version == 3:
+        elif version == 4:
             try:
-                migrate_v3(self._conn, self._validate)
+                migrate_v4_to_v6(self._conn, self._validate)
             except ValueError as exc:
                 raise StoreError(str(exc)) from exc
         elif version == SC_SCHEMA_VERSION:
-            if (
-                not {"conversations", "result_events", "failure_events", "turns"}
-                <= tables
-            ):
+            if not {"conversations", "turns"} <= tables:
                 raise StoreError(f"схема user_version={version} неполна")
         else:
             raise StoreError(f"неизвестная версия базы: {version}")
@@ -499,14 +438,6 @@ class ConversationStore:
         )[0]
         if orphan_targets:
             raise StoreError("turns содержит interrupt_target без хода")
-        orphan_events = _query_one(
-            self._conn,
-            "SELECT COUNT(*) FROM result_events e LEFT JOIN turns t "
-            "ON t.event_id = e.event_id WHERE t.turn_id IS NULL",
-            (),
-        )[0]
-        if orphan_events:
-            raise StoreError("result_events содержит события без хода")
         terminal = ",".join("?" * len(TERMINAL_STATES))
         for row in _query_all(self._conn, "SELECT * FROM conversations", ()):
             conversation_id = row["conversation_id"]
@@ -545,142 +476,70 @@ class ConversationStore:
                     f"context_revision разговора {conversation_id} "
                     "не равен числу terminal исполнений"
                 )
-        conversations = self._conversation_ids()
-        events = {
-            row["event_id"]: row
-            for row in _query_all(self._conn, "SELECT * FROM result_events", ())
-        }
-        for row in events.values():
-            self._check_event_row(row, conversations)
-        failure_events = {}
-        if version in (4, 5, 6, 7):
-            failure_events = {
-                row["event_id"]: row
-                for row in _query_all(self._conn, "SELECT * FROM failure_events", ())
-            }
-            for failure in failure_events.values():
-                self._check_failure_event(failure, conversations)
-        fields = (
-            _TURN_FIELDS_V3
-            if version == 3
-            else self._turn_fields if version in (6, 7) else _TURN_FIELDS
-        )
-        source = (
-            _TURN_FROM_V3
-            if version == 3
-            else self._turn_from if version in (6, 7) else _TURN_FROM
-        )
-        seen_failures: set[str] = set()
-        for row in _query_all(self._conn, f"SELECT {fields} {source}", ()):
-            digest = hashlib.sha256(row["request_json"].encode("utf-8")).hexdigest()
-            if digest != row["request_sha256"]:
-                raise StoreError(
-                    f"request_sha256 хода {row['turn_id']} "
-                    "не совпадает с request_json"
-                )
-            body = _load_sc_body(row["turn_id"], row["body_json"])
-            _check_sc_state_shape(row["turn_id"], row, body)
-            if row["source_kind"] == "user_input":
-                self._check_user_request(row)
-            elif row["source_kind"] == "work_failure":
-                failure_row = failure_events.get(row["failure_event_id"])
-                if failure_row is None:
-                    raise StoreError(f"ход {row['turn_id']} без failure event")
-                self._check_failure_turn(row, failure_row, body)
-                seen_failures.add(row["failure_event_id"])
-            elif row["source_kind"] == "change_outcome":
-                self._check_change_turn(row, body)
-            else:
-                event_row = events.get(row["event_id"])
-                if event_row is None:
-                    raise StoreError(
-                        f"ход {row['turn_id']} ссылается на отсутствующее событие"
-                    )
-                self._check_result_request(row, event_row)
-            basis = body["context_basis"]
-            if basis is not None:
-                _check_sc_basis(
-                    row["turn_id"],
-                    row,
-                    basis,
-                    source_kinds=(
-                        self._basis_kinds
-                        if version in (6, 7)
-                        else ("user_input", "work_result", "work_failure")
-                    ),
-                )
-                materialization = body["context_materialization"]
-                if materialization is not None:
-                    _check_sc_materialization(row["turn_id"], basis, materialization)
+        import os
 
-        if set(failure_events) != seen_failures:
-            raise StoreError("failure_events содержит события без хода")
+        full_verify = (
+            os.environ.get("SERAFIMA_ASSISTANT_FULL_VERIFY", "").strip() == "1"
+        )
+        if full_verify:
+            rows_to_check = _query_all(
+                self._conn, f"SELECT {self._turn_fields} {self._turn_from}", ()
+            )
+        else:
+            rows_to_check = _query_all(
+                self._conn,
+                f"""
+                SELECT {self._turn_fields} {self._turn_from}
+                WHERE t.state IN ('queued', 'running')
+                   OR t.handoff IN ('pending', 'offering')
+                   OR t.turn_id IN (
+                        SELECT turn_id FROM (
+                            SELECT turn_id,
+                                   ROW_NUMBER() OVER (
+                                       PARTITION BY conversation_id
+                                       ORDER BY accepted_seq DESC
+                                   ) AS rn
+                            FROM turns
+                        ) WHERE rn <= ?
+                   )
+                """,
+                (MAX_STARTUP_VERIFY_TURNS_PER_CONVERSATION,),
+            )
+        for row in rows_to_check:
+            self._verify_turn_row(row)
 
-    def _check_event_row(self, row: sqlite3.Row, conversations: set[str]) -> None:
-        event_id = row["event_id"]
-        payload = _validated_request(
-            f"event {event_id}",
-            _sc_request(event_id, row["request_json"]),
-            validate_event_payload,
+    def _verify_turn_row(self, row: sqlite3.Row) -> None:
+        digest = hashlib.sha256(row["request_json"].encode("utf-8")).hexdigest()
+        if digest != row["request_sha256"]:
+            raise StoreError(
+                f"request_sha256 хода {row['turn_id']} " "не совпадает с request_json"
+            )
+        body = _load_sc_body(row["turn_id"], row["body_json"])
+        _check_sc_state_shape(row["turn_id"], row, body)
+        if row["source_kind"] != "user_input":
+            raise StoreError(
+                f"ход {row['turn_id']} имеет неподдерживаемый source_kind: {row['source_kind']}"
+            )
+        self._check_user_request(row)
+        basis = body["context_basis"]
+        if basis is not None:
+            _check_sc_basis(
+                row["turn_id"],
+                row,
+                basis,
+                source_kinds=self._basis_kinds,
+            )
+            materialization = body["context_materialization"]
+            if materialization is not None:
+                _check_sc_materialization(row["turn_id"], basis, materialization)
+
+    def verify_full_integrity(self) -> int:
+        rows = _query_all(
+            self._conn, f"SELECT {self._turn_fields} {self._turn_from}", ()
         )
-        if canonical_json(payload) != row["request_json"]:
-            raise StoreError(f"request_json события {event_id} не canonical")
-        request_sha256 = hashlib.sha256(row["request_json"].encode("utf-8")).hexdigest()
-        if request_sha256 != row["request_sha256"]:
-            raise StoreError(
-                f"request_sha256 события {event_id} не совпадает с request_json"
-            )
-        receipt = _validated_request(
-            f"event {event_id}",
-            _event_json(event_id, row["receipt_json"], "receipt_json"),
-            validate_event_receipt,
-        )
-        if (
-            receipt["event_id"] != event_id
-            or receipt["event_sha256"] != request_sha256
-            or receipt["conversation_ref"] != payload["conversation_ref"]
-            or receipt["accepted_result_ref"] != payload["accepted_result_ref"]
-        ):
-            raise StoreError(f"receipt события {event_id} не соответствует payload")
-        if (
-            payload["conversation_ref"]["provider_instance_id"]
-            != self.provider_instance_id
-            or payload["conversation_ref"]["conversation_id"] not in conversations
-        ):
-            raise StoreError(f"событие {event_id} ссылается на чужой разговор")
-        ref = _event_json(
-            event_id, row["accepted_result_ref_json"], "accepted_result_ref_json"
-        )
-        if canonical_json(ref) != row["accepted_result_ref_json"]:
-            raise StoreError(
-                f"accepted_result_ref_json события {event_id} не canonical"
-            )
-        if ref != payload["accepted_result_ref"]:
-            raise StoreError(
-                f"accepted_result_ref события {event_id} не совпадает с payload"
-            )
-        text_sha256 = sha256_hex(row["result_text"].encode("utf-8"))
-        if (
-            text_sha256 != row["result_text_sha256"]
-            or text_sha256 != cast(JsonObject, ref)["sha256"]
-        ):
-            raise StoreError(
-                f"result_text_sha256 события {event_id} не совпадает с текстом"
-            )
-        try:
-            built = build_model_payload(
-                row["result_text"], row["goal"], cast(JsonObject, ref)
-            )
-        except (ConfigError, ValueError) as exc:
-            raise StoreError(f"битый результат события {event_id}: {exc}") from exc
-        built_json = canonical_json(built)
-        if (
-            built_json != row["model_payload_json"]
-            or sha256_hex(built_json.encode("utf-8")) != row["model_payload_sha256"]
-        ):
-            raise StoreError(
-                f"model_payload события {event_id} не совпадает с результатом"
-            )
+        for row in rows:
+            self._verify_turn_row(row)
+        return len(rows)
 
     def _conversation_ids(self) -> set[str]:
         return {
@@ -703,34 +562,6 @@ class ConversationStore:
             raise StoreError(
                 f"request_json хода {row['turn_id']} не соответствует ходу"
             )
-
-    def _check_result_request(self, row: sqlite3.Row, event_row: sqlite3.Row) -> None:
-        event_id = row["event_id"]
-        payload = _validated_request(
-            f"ход {row['turn_id']}",
-            _sc_request(row["turn_id"], row["request_json"]),
-            validate_event_payload,
-        )
-        if (
-            payload["event_id"] != event_id
-            or payload["conversation_ref"]["conversation_id"] != row["conversation_id"]
-            or payload["conversation_ref"]["provider_instance_id"]
-            != self.provider_instance_id
-            or canonical_json(payload) != event_row["request_json"]
-        ):
-            raise StoreError(
-                f"request_json хода {row['turn_id']} не соответствует событию"
-            )
-        receipt = _validated_request(
-            f"событие {event_id}",
-            _event_json(event_id, event_row["receipt_json"], "receipt_json"),
-            validate_event_receipt,
-        )
-        if (
-            receipt["turn_id"] != row["turn_id"]
-            or receipt["accepted_seq"] != row["accepted_seq"]
-        ):
-            raise StoreError(f"receipt события {event_id} не соответствует ходу")
 
     def _recover(self) -> None:
         with _immediate_transaction(self._conn) as conn:
@@ -775,16 +606,6 @@ class ConversationStore:
                 self._conn,
                 "SELECT 1 FROM conversations WHERE conversation_id = ?",
                 (conversation_id,),
-            )
-            is not None
-        )
-
-    def has_work_results(self) -> bool:
-        return (
-            _query_one(
-                self._conn,
-                "SELECT 1 FROM turns WHERE source_kind='work_result' LIMIT 1",
-                (),
             )
             is not None
         )
@@ -865,9 +686,9 @@ class ConversationStore:
         )
         conn.execute(
             "INSERT INTO turns (turn_id, conversation_id, source_kind, input_id, "
-            "event_id, accepted_seq, request_json, request_sha256, requested_mode, "
+            "accepted_seq, request_json, request_sha256, requested_mode, "
             "effective_mode, interrupt_target_turn_id, admission_result, state, "
-            "handoff, body_json) VALUES (?, ?, 'user_input', ?, NULL, ?, ?, ?, ?, "
+            "handoff, body_json) VALUES (?, ?, 'user_input', ?, ?, ?, ?, ?, "
             "?, ?, ?, 'queued', 'none', ?)",
             (
                 turn_id,
@@ -893,121 +714,6 @@ class ConversationStore:
         ).fetchone()
         return _sc_receipt(row)
 
-    def accept_event(
-        self,
-        payload: JsonObject,
-        *,
-        goal: str,
-        result_text: str,
-        model_payload: JsonObject,
-    ) -> JsonObject:
-        with _immediate_transaction(self._conn) as conn:
-            event_id = cast(str, payload["event_id"])
-            request_json = canonical_json(payload)
-            request_sha256 = hashlib.sha256(request_json.encode("utf-8")).hexdigest()
-            existing = conn.execute(
-                "SELECT * FROM result_events WHERE event_id = ?", (event_id,)
-            ).fetchone()
-            if existing is not None:
-                if existing["request_sha256"] != request_sha256:
-                    raise ServiceError(
-                        "result_event_conflict",
-                        f"event {event_id} уже принят с другим payload",
-                        {},
-                    )
-                return cast(JsonObject, json.loads(existing["receipt_json"]))
-            conversation_id = cast(str, payload["conversation_ref"]["conversation_id"])
-            conversation = conn.execute(
-                "SELECT 1 FROM conversations WHERE conversation_id = ?",
-                (conversation_id,),
-            ).fetchone()
-            if conversation is None:
-                raise ServiceError(
-                    "conversation_not_found",
-                    f"разговор {conversation_id} не найден",
-                    {},
-                )
-            turn_id = str(uuid.uuid4())
-            accepted_seq = (
-                conn.execute(
-                    "SELECT last_accepted_seq FROM conversations "
-                    "WHERE conversation_id = ?",
-                    (conversation_id,),
-                ).fetchone()["last_accepted_seq"]
-                + 1
-            )
-            receipt: JsonObject = {
-                "event_id": event_id,
-                "event_sha256": request_sha256,
-                "conversation_ref": payload["conversation_ref"],
-                "accepted_result_ref": payload["accepted_result_ref"],
-                "turn_id": turn_id,
-                "accepted_seq": accepted_seq,
-            }
-            model_payload_json = canonical_json(model_payload)
-            conn.execute(
-                "INSERT INTO result_events (event_id, request_json, request_sha256, "
-                "receipt_json, accepted_result_ref_json, goal, result_text, "
-                "result_text_sha256, model_payload_json, model_payload_sha256) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    event_id,
-                    request_json,
-                    request_sha256,
-                    canonical_json(receipt),
-                    canonical_json(payload["accepted_result_ref"]),
-                    goal,
-                    result_text,
-                    sha256_hex(result_text.encode("utf-8")),
-                    model_payload_json,
-                    sha256_hex(model_payload_json.encode("utf-8")),
-                ),
-            )
-            conn.execute(
-                "INSERT INTO turns (turn_id, conversation_id, source_kind, input_id, "
-                "event_id, accepted_seq, request_json, request_sha256, "
-                "requested_mode, effective_mode, interrupt_target_turn_id, "
-                "admission_result, state, handoff, body_json) VALUES "
-                "(?, ?, 'work_result', NULL, ?, ?, ?, ?, 'queued', 'queued', NULL, "
-                "'queued', 'queued', 'none', ?)",
-                (
-                    turn_id,
-                    conversation_id,
-                    event_id,
-                    accepted_seq,
-                    request_json,
-                    request_sha256,
-                    canonical_json(_new_sc_body()),
-                ),
-            )
-            conn.execute(
-                "UPDATE conversations SET last_accepted_seq = ? "
-                "WHERE conversation_id = ?",
-                (accepted_seq, conversation_id),
-            )
-            return receipt
-
-    def has_work_failures(self) -> bool:
-        return (
-            _query_one(self._conn, "SELECT 1 FROM failure_events LIMIT 1", ())
-            is not None
-        )
-
-    def _check_failure_event(self, row: sqlite3.Row, conversations: set[str]) -> None:
-        raise StoreError("Профиль не поддерживает события work_failure")
-
-    def _check_failure_turn(
-        self, row: sqlite3.Row, event: sqlite3.Row, body: JsonObject
-    ) -> None:
-        raise StoreError("Профиль не поддерживает ходы work_failure")
-
-    def _check_change_turn(self, row: sqlite3.Row, body: JsonObject) -> None:
-        raise StoreError("Профиль не поддерживает инженерные исходы")
-
-    @staticmethod
-    def _notice_text(row: SCTurnRow) -> str | None:
-        return None
-
     def claim(
         self,
         conversation_id: str,
@@ -1029,14 +735,6 @@ class ConversationStore:
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise StoreError(f"{name} должен быть положительным целым")
         with _immediate_transaction(self._conn) as conn:
-            row = conn.execute(
-                f"SELECT {self._turn_fields} {self._turn_from} WHERE t.turn_id=?",
-                (turn_id,),
-            ).fetchone()
-            if row is not None and self._notice_text(self._row(row)) is not None:
-                raise StoreError(
-                    str(row["source_kind"]) + " требует атомарного завершения"
-                )
             return self._claim(
                 conn,
                 conversation_id,
@@ -1485,40 +1183,3 @@ class ConversationStore:
                 )
             return None
         return self._row(row)
-
-    def get_turn_by_event(self, event_id: str) -> SCTurnRow | None:
-        row = _query_one(
-            self._conn,
-            f"SELECT {self._turn_fields} {self._turn_from} WHERE t.event_id = ?",
-            (event_id,),
-        )
-        if row is None:
-            return None
-        return self._row(row)
-
-    def get_event(self, event_id: str) -> EventRow | None:
-        row = _query_one(
-            self._conn, "SELECT * FROM result_events WHERE event_id = ?", (event_id,)
-        )
-        if row is None:
-            return None
-        return EventRow(
-            event_id=cast(str, row["event_id"]),
-            payload=cast(JsonObject, json.loads(row["request_json"])),
-            request_sha256=cast(str, row["request_sha256"]),
-            receipt=cast(JsonObject, json.loads(row["receipt_json"])),
-            accepted_result_ref=cast(
-                JsonObject, json.loads(row["accepted_result_ref_json"])
-            ),
-            goal=cast(str, row["goal"]),
-            result_text=cast(str, row["result_text"]),
-            result_text_sha256=cast(str, row["result_text_sha256"]),
-            model_payload=cast(JsonObject, json.loads(row["model_payload_json"])),
-        )
-
-
-def _event_json(event_id: str, raw: str, field: str) -> object:
-    try:
-        return json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise StoreError(f"битое поле {field} события {event_id}: {exc}") from exc

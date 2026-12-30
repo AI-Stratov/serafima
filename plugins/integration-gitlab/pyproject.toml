@@ -16,13 +16,9 @@ serafima-plugin-api = { path = "../../platform/sdk/packages/plugin-api", develop
 serafima-plugin-sdk = { path = "../../platform/sdk/packages/plugin-sdk", develop = true }
 
 [tool.poetry.group.dev.dependencies]
-serafima-agent-runtime = { path = "../agent-runtime", develop = true }
 pytest = "8.3.5"
 pytest-asyncio = "0.26.0"
 hypothesis = "6.131.9"
-serafima-agent-pydantic = { path = "../agent-pydantic", develop = true }
-serafima-agent-deepagents = { path = "../agent-deepagents", develop = true }
-serafima-procedures = { path = "../procedures", develop = true }
 
 [tool.serafima.plugin]
 factory = "serafima_gitlab.plugin:create"

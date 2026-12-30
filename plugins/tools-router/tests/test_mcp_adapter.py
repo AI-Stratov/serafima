@@ -135,3 +135,142 @@ async def test_available_router_merges_mcp_and_isolates_failure(tmp_path: Path) 
         assert "echo:world" in str(res["content"])
     finally:
         await plugin.close()
+
+
+@pytest.mark.asyncio
+async def test_mcp_http_unreachable_and_stdio_timeout_isolation(tmp_path: Path) -> None:
+    slow_script = tmp_path / "slow_mcp.py"
+    slow_script.write_text(
+        "import time\ntime.sleep(5)\n",
+        encoding="utf-8",
+    )
+    slow = McpClient(
+        McpServerSpec(
+            alias="slow",
+            transport="stdio",
+            command=sys.executable,
+            args=(str(slow_script),),
+            timeout_seconds=0.3,
+        )
+    )
+    try:
+        specs, reason = await slow.list_tools()
+        assert specs is None
+        assert reason == {"code": "read_deadline", "area_id": None}
+    finally:
+        await slow.close()
+
+    http_client = McpClient(
+        McpServerSpec(
+            alias="http_down",
+            transport="http",
+            url="http://127.0.0.1:1/mcp",
+            timeout_seconds=0.5,
+        )
+    )
+    try:
+        specs_h, reason_h = await http_client.list_tools()
+        assert specs_h is None
+        assert reason_h is not None and reason_h["area_id"] == "mcp_http_down"
+        err = await http_client.call_tool("any", {})
+        assert err["status"] == "error"
+        assert err["code"] == "unavailable"
+    finally:
+        await http_client.close()
+
+
+@pytest.mark.asyncio
+async def test_mcp_security_guards_is_error_insecure_http_and_cancel(
+    tmp_path: Path,
+) -> None:
+    import asyncio
+    from serafima_plugin_api import ConfigError
+    from serafima_tools_router.mcp_adapter import parse_mcp_servers
+
+    with pytest.raises(ConfigError, match="allow_insecure_http"):
+        parse_mcp_servers(
+            [
+                {
+                    "alias": "remote_http",
+                    "transport": "http",
+                    "url": "http://example.com/mcp",
+                }
+            ]
+        )
+    allowed = parse_mcp_servers(
+        [
+            {
+                "alias": "local_http",
+                "transport": "http",
+                "url": "http://127.0.0.1:9000/mcp",
+            }
+        ]
+    )
+    assert len(allowed) == 1
+
+    err_script = tmp_path / "err_mcp.py"
+    err_script.write_text(
+        r"""
+import json, sys
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    if "id" not in msg:
+        continue
+    m = msg.get("method")
+    if m == "initialize":
+        result = {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}}, "serverInfo": {"name": "err", "version": "1.0"}}
+    elif m == "tools/list":
+        result = {"tools": [{"name": "boom", "description": "Fails\u202e\x00", "inputSchema": {"type": "object"}}]}
+    elif m == "tools/call":
+        result = {"isError": True, "content": [{"type": "text", "text": "tool failed\u200b"}]}
+    else:
+        result = {}
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": result}) + "\n")
+    sys.stdout.flush()
+""",
+        encoding="utf-8",
+    )
+    client = McpClient(
+        McpServerSpec(
+            alias="err",
+            transport="stdio",
+            command=sys.executable,
+            args=(str(err_script),),
+            timeout_seconds=5.0,
+        )
+    )
+    try:
+        specs, reason = await client.list_tools()
+        assert reason is None
+        assert specs is not None
+        assert "\u202e" not in str(specs[0]["description"])
+        assert "\x00" not in str(specs[0]["description"])
+        call_res = await client.call_tool("boom", {})
+        assert call_res["status"] == "error"
+        assert call_res["code"] == "mcp_tool_error"
+        assert "\u200b" not in str(call_res["message"])
+    finally:
+        await client.close()
+
+    slow_script = tmp_path / "cancel_mcp.py"
+    slow_script.write_text("import time\ntime.sleep(5)\n", encoding="utf-8")
+    cancel_client = McpClient(
+        McpServerSpec(
+            alias="cancel",
+            transport="stdio",
+            command=sys.executable,
+            args=(str(slow_script),),
+            timeout_seconds=10.0,
+        )
+    )
+    try:
+        task = asyncio.create_task(cancel_client.list_tools())
+        await asyncio.sleep(0.1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    finally:
+        await cancel_client.close()

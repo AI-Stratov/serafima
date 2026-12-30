@@ -9,7 +9,79 @@ use serde_json::{Value, json};
 
 use super::UiError;
 use super::bindings::{BridgeCtx, OwnerRef};
-use super::draft_policy::{sha256, strict_json};
+
+fn sha256(bytes: &[u8]) -> String {
+    ring::digest::digest(&ring::digest::SHA256, bytes)
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn strict_json(bytes: &[u8]) -> Result<Value, String> {
+    struct Unique(Value);
+    impl<'de> Deserialize<'de> for Unique {
+        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            struct Visitor;
+            impl<'de> serde::de::Visitor<'de> for Visitor {
+                type Value = Unique;
+                fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+                    formatter.write_str("unique JSON")
+                }
+                fn visit_bool<E: serde::de::Error>(self, value: bool) -> Result<Unique, E> {
+                    Ok(Unique(value.into()))
+                }
+                fn visit_i64<E: serde::de::Error>(self, value: i64) -> Result<Unique, E> {
+                    Ok(Unique(value.into()))
+                }
+                fn visit_u64<E: serde::de::Error>(self, value: u64) -> Result<Unique, E> {
+                    Ok(Unique(value.into()))
+                }
+                fn visit_f64<E: serde::de::Error>(self, value: f64) -> Result<Unique, E> {
+                    serde_json::Number::from_f64(value)
+                        .map(|number| Unique(number.into()))
+                        .ok_or_else(|| E::custom("nonfinite JSON"))
+                }
+                fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Unique, E> {
+                    Ok(Unique(value.into()))
+                }
+                fn visit_string<E: serde::de::Error>(self, value: String) -> Result<Unique, E> {
+                    Ok(Unique(value.into()))
+                }
+                fn visit_unit<E: serde::de::Error>(self) -> Result<Unique, E> {
+                    Ok(Unique(Value::Null))
+                }
+                fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                    self,
+                    mut values: A,
+                ) -> Result<Unique, A::Error> {
+                    let mut result = Vec::new();
+                    while let Some(value) = values.next_element::<Unique>()? {
+                        result.push(value.0);
+                    }
+                    Ok(Unique(result.into()))
+                }
+                fn visit_map<A: serde::de::MapAccess<'de>>(
+                    self,
+                    mut values: A,
+                ) -> Result<Unique, A::Error> {
+                    let mut result = serde_json::Map::new();
+                    while let Some(key) = values.next_key::<String>()? {
+                        if result.contains_key(&key) {
+                            return Err(serde::de::Error::custom("duplicate JSON key"));
+                        }
+                        result.insert(key, values.next_value::<Unique>()?.0);
+                    }
+                    Ok(Unique(result.into()))
+                }
+            }
+            deserializer.deserialize_any(Visitor)
+        }
+    }
+    serde_json::from_slice::<Unique>(bytes)
+        .map(|unique| unique.0)
+        .map_err(|_| "Некорректный JSON".into())
+}
 
 pub const WIRE_MUTATE: &str = "credentials.mutate.v2";
 pub const WIRE_RECEIPT: &str = "credentials.receipt.v2";

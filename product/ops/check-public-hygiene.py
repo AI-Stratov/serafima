@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Public hygiene guard for the open Serafima monorepo.
 
-Scans tracked/workspace files and git history (if .git exists) for corporate
-domains, internal identifiers, internal PyPI indices, personal tokens, private
-keys, legacy corporate workspace references, and forbidden trailers.
+Scans tracked/workspace files and git history (if .git exists) for internal
+PyPI indices, personal tokens, private keys, and forbidden trailers. Optional
+private organization rules may be loaded from SERAFIMA_PRIVATE_HYGIENE_RULES.
 """
 
 from __future__ import annotations
 
+import json
+import os
 import re
 import subprocess
 import sys
@@ -32,28 +34,12 @@ SKIP_DIRS = frozenset(
 
 FORBIDDEN_SUFFIXES = frozenset({".key", ".pem"})
 
-# Build sensitive literals dynamically so this checker never triggers its own rules.
-_CORP_WORD = "ci" + "sm"
-_CORP_DOMAIN = _CORP_WORD + "-ms.ru"
-_LEGACY_PROJECT = "signal" + "-web"
-_CORP_EMAIL_PREFIX = "a.istra" + "tov@"
 _GITLAB_PAT_PREFIX = "gl" + "pat-"
-_LEGACY_IMPORT_DIR = "corporate" + "-import"
 _PRIV_KEY_HEADER = "-----BEGIN "
 _PRIV_KEY_TAIL = "PRIVATE KEY-----"
 _CO_AUTHOR_PREFIX = "Co-Authored" + "-By:"
 
-TEXT_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("corp_domain", re.compile(re.escape(_CORP_DOMAIN), re.IGNORECASE)),
-    (
-        "corp_identifier",
-        re.compile(
-            rf"(?<![a-z0-9]){re.escape(_CORP_WORD)}(?![a-z0-9])",
-            re.IGNORECASE,
-        ),
-    ),
-    ("legacy_project", re.compile(re.escape(_LEGACY_PROJECT), re.IGNORECASE)),
-    ("corp_email", re.compile(re.escape(_CORP_EMAIL_PREFIX), re.IGNORECASE)),
+BASE_TEXT_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "internal_pypi",
         re.compile(
@@ -68,20 +54,46 @@ TEXT_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
             re.escape(_PRIV_KEY_HEADER) + r"[A-Z0-9 ]*" + re.escape(_PRIV_KEY_TAIL)
         ),
     ),
-    ("legacy_workspace", re.compile(re.escape(_LEGACY_IMPORT_DIR), re.IGNORECASE)),
 )
 
-GIT_LOG_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
-    *TEXT_RULES,
-    ("co_authored_by", re.compile(re.escape(_CO_AUTHOR_PREFIX), re.IGNORECASE)),
-)
+
+def load_private_rules() -> tuple[tuple[str, re.Pattern[str]], ...]:
+    rules_path_raw = os.environ.get("SERAFIMA_PRIVATE_HYGIENE_RULES", "").strip()
+    if not rules_path_raw:
+        return ()
+    rules_path = Path(rules_path_raw)
+    if not rules_path.is_file():
+        raise RuntimeError(
+            f"SERAFIMA_PRIVATE_HYGIENE_RULES points to missing file: {rules_path}"
+        )
+    data = json.loads(rules_path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or not isinstance(data.get("rules"), list):
+        raise RuntimeError(
+            f"SERAFIMA_PRIVATE_HYGIENE_RULES must be a JSON object with a 'rules' list: {rules_path}"
+        )
+    compiled: list[tuple[str, re.Pattern[str]]] = []
+    for idx, item in enumerate(data["rules"]):
+        if not isinstance(item, dict):
+            raise RuntimeError(f"Invalid rule entry #{idx} in {rules_path}")
+        name = item.get("name")
+        pattern = item.get("pattern")
+        if not (
+            isinstance(name, str) and name and isinstance(pattern, str) and pattern
+        ):
+            raise RuntimeError(
+                f"Rule entry #{idx} in {rules_path} requires non-empty 'name' and 'pattern'"
+            )
+        compiled.append((name, re.compile(pattern, re.IGNORECASE)))
+    return tuple(compiled)
 
 
 def _should_skip(path: Path) -> bool:
     return any(part in SKIP_DIRS for part in path.parts)
 
 
-def scan_files(root: Path) -> list[str]:
+def scan_files(
+    root: Path, text_rules: tuple[tuple[str, re.Pattern[str]], ...]
+) -> list[str]:
     findings: list[str] = []
     for path in sorted(root.rglob("*")):
         rel = path.relative_to(root)
@@ -95,7 +107,7 @@ def scan_files(root: Path) -> list[str]:
         except UnicodeDecodeError:
             continue
         for lineno, line in enumerate(content.splitlines(), 1):
-            for rule_name, pattern in TEXT_RULES:
+            for rule_name, pattern in text_rules:
                 match = pattern.search(line)
                 if match:
                     findings.append(
@@ -104,7 +116,9 @@ def scan_files(root: Path) -> list[str]:
     return findings
 
 
-def scan_git_history(root: Path) -> list[str]:
+def scan_git_history(
+    root: Path, git_rules: tuple[tuple[str, re.Pattern[str]], ...]
+) -> list[str]:
     if not (root / ".git").exists():
         return []
     proc = subprocess.run(
@@ -114,21 +128,23 @@ def scan_git_history(root: Path) -> list[str]:
             str(root),
             "log",
             "--all",
-            "--format=%H%n%an <%ae>%n%cn <%ce>%n%B%n---END-COMMIT---",
+            "--format=SERAFIMA-COMMIT:%H%n%an <%ae>%n%cn <%ce>%n%B%n---END-COMMIT---",
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     if proc.returncode != 0:
-        return []
+        raise RuntimeError(f"git log failed with exit code {proc.returncode}")
     findings: list[str] = []
     current_commit = "unknown"
     for line in proc.stdout.splitlines():
-        if re.fullmatch(r"[0-9a-f]{40}", line):
-            current_commit = line[:12]
+        if line.startswith("SERAFIMA-COMMIT:"):
+            current_commit = line.removeprefix("SERAFIMA-COMMIT:")[:12]
             continue
-        for rule_name, pattern in GIT_LOG_RULES:
+        for rule_name, pattern in git_rules:
             match = pattern.search(line)
             if match:
                 findings.append(
@@ -138,7 +154,16 @@ def scan_git_history(root: Path) -> list[str]:
 
 
 def main() -> int:
-    findings = [*scan_files(ROOT), *scan_git_history(ROOT)]
+    try:
+        text_rules = (*BASE_TEXT_RULES, *load_private_rules())
+        git_rules = (
+            *text_rules,
+            ("co_authored_by", re.compile(re.escape(_CO_AUTHOR_PREFIX), re.IGNORECASE)),
+        )
+        findings = [*scan_files(ROOT, text_rules), *scan_git_history(ROOT, git_rules)]
+    except (RuntimeError, ValueError, OSError, re.error) as exc:
+        print(f"Public hygiene check ERROR: {exc}", file=sys.stderr)
+        return 2
     if findings:
         print("Public hygiene check FAILED:", file=sys.stderr)
         for item in findings:

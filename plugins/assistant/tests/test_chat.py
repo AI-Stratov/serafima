@@ -12,16 +12,15 @@ from conftest import (
     Gate,
     ensure_submit,
     stub_agent,
+    stub_context,
 )
 from serafima_assistant.plugin import create_chat
-from serafima_assistant.static_context import create as create_context
 
 BLOCKS = [{"source_ref": "config:instructions", "text": "Отвечай по существу вопроса."}]
 
 
 def chat_at(path, calls, *, agent=None):
     env = EnvStub(path)
-    context = create_context({"blocks": BLOCKS}, env)
     delivered = asyncio.Queue()
     receipts = {}
 
@@ -53,7 +52,7 @@ def chat_at(path, calls, *, agent=None):
 
     plugin = create_chat(dict(CONFIG), env)
     env._callers = {
-        "context": context.provides["assistant.context.collect.v1"],
+        "context": stub_context(BLOCKS),
         "agent": agent or execute,
         "delivery_offer": offer,
         "delivery_lookup": lookup,
@@ -76,6 +75,8 @@ def test_chat_has_no_work_dependencies_or_result_services(tmp_path):
         "context": "assistant.context.collect.v1",
         "delivery_offer": "delivery.offer.v0",
         "delivery_lookup": "delivery.lookup.v0",
+    }
+    assert plugin.optional_requires == {
         "process": "assistant.process.v1",
     }
     assert set(plugin.provides) == {

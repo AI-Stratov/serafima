@@ -19,8 +19,10 @@ from serafima_plugin_sdk.contracts.memory import (
     ContextItem,
     ContextPack,
     ContextPriority,
+    MemoryReranker,
     MemoryUnit,
     QueryRequest,
+    ScoredMemoryCandidate,
     TrustTier,
     canonical_entity_key,
     estimate_tokens,
@@ -39,6 +41,7 @@ from serafima_memory_engine_fts.embeddings import (
     cosine_similarity,
 )
 from serafima_memory_engine_fts.query_parser import (
+    STOP_WORDS,
     extract_query_entities,
     sanitize_fts5_query,
 )
@@ -65,14 +68,25 @@ class _ScoredCandidate:
     score: float
 
 
-def compute_config_hash(embedding_mode: EmbeddingMode = "local") -> str:
+def compute_config_hash(
+    embedding_mode: EmbeddingMode = "local",
+    *,
+    reranker_id: str | None = None,
+) -> str:
+    from .query_parser import STOP_WORDS
+
+    sw_digest = hashlib.sha256(
+        ",".join(sorted(STOP_WORDS)).encode("utf-8")
+    ).hexdigest()[:8]
     cfg = {
         "engine_id": ENGINE_ID,
         "schema_version": SCHEMA_VERSION,
         "tokenizer": "unicode61 remove_diacritics 2",
+        "stop_words_sha": sw_digest,
         "rrf_k": RRF_K,
         "decay": "power_law_30d_-0.25",
         "embedding_mode": embedding_mode,
+        "reranker_id": reranker_id or "none",
     }
     return hashlib.sha256(json.dumps(cfg, sort_keys=True).encode("utf-8")).hexdigest()[
         :16
@@ -118,12 +132,23 @@ class FtsMemoryEngine:
         state_dir: Path,
         *,
         embedding_mode: EmbeddingMode = "local",
+        reranker: MemoryReranker | None = None,
     ) -> None:
+        if embedding_mode == "remote":
+            raise NotImplementedError(
+                "embedding_mode='remote' требует подключённого RemoteEmbedder (запланировано в MEM-2.0)"
+            )
         self._db_path = Path(state_dir) / "engine_a_fts5.sqlite3"
         self._conn: sqlite3.Connection | None = None
         self._embedding_mode: EmbeddingMode = embedding_mode
+        self._reranker = reranker
         self._embedder = LocalSemanticEmbedder()
-        self._config_hash = compute_config_hash(embedding_mode)
+        reranker_id = (
+            f"{type(reranker).__module__}.{type(reranker).__qualname__}"
+            if reranker is not None
+            else None
+        )
+        self._config_hash = compute_config_hash(embedding_mode, reranker_id=reranker_id)
         self._receipts = CommandReceiptStore(table="engine_command_receipts")
 
     @property
@@ -302,6 +327,62 @@ class FtsMemoryEngine:
             conn.execute("DROP TABLE IF EXISTS indexed_units")
             conn.execute("DROP TABLE IF EXISTS projection_meta")
             self._create_schema(conn)
+
+    @staticmethod
+    def _apply_claim_unit(
+        conn: sqlite3.Connection,
+        unit: MemoryUnit,
+        entity_keys: list[str],
+        is_revoked: bool,
+    ) -> None:
+        if (
+            unit.trust_tier != "user_explicit"
+            or is_revoked
+            or unit.body_raw == REDACTED_MARKER
+        ):
+            return
+        if unit.target_unit_id is not None:
+            conn.execute(
+                """
+                UPDATE active_rules
+                SET superseded_by_seq = COALESCE(superseded_by_seq, ?),
+                    superseded_at = COALESCE(superseded_at, ?)
+                WHERE unit_id = ?
+                """,
+                (unit.seq, unit.occurred_at, unit.target_unit_id),
+            )
+        if unit.supersedes_key is not None:
+            conn.execute(
+                """
+                UPDATE active_rules
+                SET superseded_by_seq = COALESCE(superseded_by_seq, ?),
+                    superseded_at = COALESCE(superseded_at, ?)
+                WHERE supersedes_key = ? AND unit_id != ?
+                """,
+                (unit.seq, unit.occurred_at, unit.supersedes_key, unit.unit_id),
+            )
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO active_rules (
+                seq, unit_id, unit_type, occurred_at, valid_until,
+                trust_tier, source_uri, target_unit_id, supersedes_key,
+                entity_keys_json, body_raw
+            )
+            VALUES (?, ?, ?, ?, ?, 'user_explicit', ?, ?, ?, ?, ?)
+            """,
+            (
+                unit.seq,
+                unit.unit_id,
+                unit.unit_type,
+                unit.occurred_at,
+                unit.valid_until,
+                unit.source_uri,
+                unit.target_unit_id,
+                unit.supersedes_key,
+                json.dumps(entity_keys, ensure_ascii=False),
+                unit.body_raw,
+            ),
+        )
 
     def _delete_from_fts_and_index(
         self, conn: sqlite3.Connection, unit_id: str
@@ -497,120 +578,17 @@ class FtsMemoryEngine:
                                 """,
                                 (unit.seq, unit.occurred_at, unit.target_unit_id),
                             )
-                elif unit.unit_type == "rule":
-                    # P0_RULE isolation: never promote untrusted or peer rules.
+                elif unit.unit_type in ("rule", "correction"):
                     revoked = conn.execute(
                         "SELECT 1 FROM revoked_units WHERE unit_id = ?",
                         (unit.unit_id,),
                     ).fetchone()
+                    self._apply_claim_unit(conn, unit, entity_keys, revoked is not None)
                     if (
-                        unit.trust_tier == "user_explicit"
+                        unit.unit_type == "correction"
                         and revoked is None
                         and unit.body_raw != REDACTED_MARKER
                     ):
-                        if unit.target_unit_id is not None:
-                            conn.execute(
-                                """
-                                UPDATE active_rules
-                                SET superseded_by_seq = COALESCE(superseded_by_seq, ?),
-                                    superseded_at = COALESCE(superseded_at, ?)
-                                WHERE unit_id = ?
-                                """,
-                                (unit.seq, unit.occurred_at, unit.target_unit_id),
-                            )
-                        if unit.supersedes_key is not None:
-                            conn.execute(
-                                """
-                                UPDATE active_rules
-                                SET superseded_by_seq = COALESCE(superseded_by_seq, ?),
-                                    superseded_at = COALESCE(superseded_at, ?)
-                                WHERE supersedes_key = ? AND unit_id != ?
-                                """,
-                                (
-                                    unit.seq,
-                                    unit.occurred_at,
-                                    unit.supersedes_key,
-                                    unit.unit_id,
-                                ),
-                            )
-                        conn.execute(
-                            """
-                            INSERT OR IGNORE INTO active_rules (
-                                seq, unit_id, unit_type, occurred_at, valid_until,
-                                trust_tier, source_uri, target_unit_id, supersedes_key,
-                                entity_keys_json, body_raw
-                            )
-                            VALUES (?, ?, 'rule', ?, ?, 'user_explicit', ?, ?, ?, ?, ?)
-                            """,
-                            (
-                                unit.seq,
-                                unit.unit_id,
-                                unit.occurred_at,
-                                unit.valid_until,
-                                unit.source_uri,
-                                unit.target_unit_id,
-                                unit.supersedes_key,
-                                json.dumps(entity_keys, ensure_ascii=False),
-                                unit.body_raw,
-                            ),
-                        )
-                elif unit.unit_type == "correction":
-                    revoked = conn.execute(
-                        "SELECT 1 FROM revoked_units WHERE unit_id = ?",
-                        (unit.unit_id,),
-                    ).fetchone()
-                    if (
-                        unit.trust_tier == "user_explicit"
-                        and revoked is None
-                        and unit.body_raw != REDACTED_MARKER
-                    ):
-                        if unit.target_unit_id is not None:
-                            conn.execute(
-                                """
-                                UPDATE active_rules
-                                SET superseded_by_seq = COALESCE(superseded_by_seq, ?),
-                                    superseded_at = COALESCE(superseded_at, ?)
-                                WHERE unit_id = ?
-                                """,
-                                (unit.seq, unit.occurred_at, unit.target_unit_id),
-                            )
-                        if unit.supersedes_key is not None:
-                            conn.execute(
-                                """
-                                UPDATE active_rules
-                                SET superseded_by_seq = COALESCE(superseded_by_seq, ?),
-                                    superseded_at = COALESCE(superseded_at, ?)
-                                WHERE supersedes_key = ? AND unit_id != ?
-                                """,
-                                (
-                                    unit.seq,
-                                    unit.occurred_at,
-                                    unit.supersedes_key,
-                                    unit.unit_id,
-                                ),
-                            )
-                        conn.execute(
-                            """
-                            INSERT OR IGNORE INTO active_rules (
-                                seq, unit_id, unit_type, occurred_at, valid_until,
-                                trust_tier, source_uri, target_unit_id, supersedes_key,
-                                entity_keys_json, body_raw
-                            )
-                            VALUES (?, ?, 'correction', ?, ?, 'user_explicit', ?, ?, ?, ?, ?)
-                            """,
-                            (
-                                unit.seq,
-                                unit.unit_id,
-                                unit.occurred_at,
-                                unit.valid_until,
-                                unit.source_uri,
-                                unit.target_unit_id,
-                                unit.supersedes_key,
-                                json.dumps(entity_keys, ensure_ascii=False),
-                                unit.body_raw,
-                            ),
-                        )
-                    if revoked is None and unit.body_raw != REDACTED_MARKER:
                         self._index_observation_row(conn, unit, entity_keys)
                         self._supersede_matching_observations(conn, unit)
                 else:
@@ -656,7 +634,8 @@ class FtsMemoryEngine:
             (effective_ts, effective_ts, effective_ts),
         ).fetchall()
         hint_set = set(query_entities)
-        q_tokens = {tok.lower() for tok in query_text.split() if len(tok) >= 3}
+        q_tokens = {tok.strip(".,!?:;()[]{}\"'").lower() for tok in query_text.split()}
+        q_tokens = {tok for tok in q_tokens if len(tok) >= 3 and tok not in STOP_WORDS}
 
         def rule_rank(row: sqlite3.Row) -> tuple[int, int, int]:
             row_entities = set(json.loads(cast(str, row["entity_keys_json"])))
@@ -970,6 +949,28 @@ class FtsMemoryEngine:
                 dropped += 1
 
         # Unused P0 and all of P1_STATE flow down into P2_VERBATIM.
+        if self._reranker is not None and candidates:
+            by_id = {cand.unit_id: cand for cand in candidates}
+            scored_in = [
+                ScoredMemoryCandidate(
+                    unit_id=cand.unit_id,
+                    text=cand.body_raw,
+                    score=cand.score,
+                    occurred_at=cand.occurred_at,
+                    trust_tier=cand.trust_tier,
+                    source_uri=cand.source_uri,
+                )
+                for cand in candidates
+            ]
+            reranked = self._reranker.rerank(req.query_text, scored_in)
+            reordered = [
+                by_id[item.unit_id] for item in reranked if item.unit_id in by_id
+            ]
+            seen_ids = {cand.unit_id for cand in reordered}
+            reordered.extend(
+                cand for cand in candidates if cand.unit_id not in seen_ids
+            )
+            candidates = reordered
         p2_ceiling = budget - conflict_reserve
         for cand in candidates:
             if cand.unit_id in included_unit_ids:

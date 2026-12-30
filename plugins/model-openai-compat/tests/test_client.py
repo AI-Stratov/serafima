@@ -469,13 +469,13 @@ async def test_multichunk_done_with_junk_still_within_prefix_limit() -> None:
 async def test_default_transport_pool_limits_and_no_env_ca() -> None:
     client = OpenAICompatClient(CONFIG, TOKEN)
     try:
-        pool = cast(Any, cast(Any, client._client._transport)._pool)
+        pool = cast(Any, cast(Any, client._http._transport)._pool)
         assert pool._max_connections == CONFIG.max_concurrent_requests
 
         def handler(request: httpx.Request) -> httpx.Response:
             return sse_response(data_bytes("text_stop.sse"))
 
-        client._client._transport = httpx.MockTransport(handler)
+        client._http._transport = httpx.MockTransport(handler)
         result = await client.complete(text_input())
     finally:
         await client.close()
@@ -488,7 +488,7 @@ async def test_default_transport_ignores_ssl_cert_env(monkeypatch: Any) -> None:
     monkeypatch.setenv("SSL_CERT_FILE", "/nonexistent/ca.pem")
     client = OpenAICompatClient(CONFIG, TOKEN)
     try:
-        assert client._client._transport is not None
+        assert client._http._transport is not None
     finally:
         await client.close()
 
@@ -606,3 +606,69 @@ async def test_request_id_bounded_to_256() -> None:
         await client.close()
 
     assert result.diagnostics.provider_request_id == "r" * 256
+
+
+@pytest.mark.asyncio
+async def test_stream_on_delta_emits_incremental_chunks() -> None:
+    chunks: list[str] = []
+
+    async def body() -> AsyncIterator[bytes]:
+        yield b'data: {"id":"c","model":"glm-5.3","choices":[{"index":0,"delta":{"role":"assistant","content":"Hello "},"finish_reason":null}]}\n\n'
+        yield b'data: {"id":"c","model":"glm-5.3","choices":[{"index":0,"delta":{"content":"world!"},"finish_reason":null}]}\n\n'
+        yield b'data: {"id":"c","model":"glm-5.3","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n'
+        yield b"data: [DONE]\n\n"
+
+    async def on_delta(text: str) -> None:
+        chunks.append(text)
+
+    client = make_client(lambda _req: sse_response(body()))
+    try:
+        result = await client.complete(text_input(), on_delta=on_delta)
+    finally:
+        await client.close()
+
+    assert chunks == ["Hello ", "world!"]
+    assert result.output["message"]["content"] == "Hello world!"
+
+
+def test_parse_json_completion_extracts_cached_and_reasoning_tokens() -> None:
+    from serafima_model_openai_compat.client import (
+        CallDiagnostics,
+        _assemble_json_completion,
+    )
+
+    raw = json.dumps(
+        {
+            "model": "gpt-test",
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {"role": "assistant", "content": "ok"},
+                    "finish_reason": "stop",
+                }
+            ],
+            "usage": {
+                "prompt_tokens": 100,
+                "completion_tokens": 40,
+                "total_tokens": 140,
+                "prompt_tokens_details": {"cached_tokens": 30},
+                "completion_tokens_details": {"reasoning_tokens": 15},
+            },
+        }
+    ).encode("utf-8")
+    res = _assemble_json_completion(
+        raw,
+        CallDiagnostics(
+            endpoint_url="https://example.invalid/v1/chat/completions",
+            requested_alias="gpt-test",
+            wire_body={},
+            request_sha256="",
+        ),
+    )
+    assert res.usage == {
+        "prompt_tokens": 100,
+        "completion_tokens": 40,
+        "total_tokens": 140,
+        "cached_prompt_tokens": 30,
+        "reasoning_tokens": 15,
+    }

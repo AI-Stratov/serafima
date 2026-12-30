@@ -8,7 +8,7 @@ fi
 ROOT="$(git rev-parse --show-toplevel)"
 TREE="$(git -C "${ROOT}" rev-parse --verify --end-of-options "$1^{tree}")"
 VERSION="$(git -C "${ROOT}" show "${TREE}:product/VERSION")"
-[[ "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+-rc\.[1-9][0-9]*$ ]] || { echo "Expected an RC version" >&2; exit 1; }
+[[ "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]] || { echo "Expected a semver release or RC version" >&2; exit 1; }
 mkdir -p "$2"
 OUT="$(cd "$2" && pwd -P)"
 DEST="${OUT}/${VERSION}"
@@ -27,7 +27,7 @@ python3 "${SRC}/product/ops/check-public-hygiene.py"
 PREFIX="serafima-${VERSION}"
 COPYFILE_DISABLE=1 tar -czf "${STAGE}/${PREFIX}-source.tar.gz" -C "${WORK}" serafima
 (cd "${SRC}/desktop" && npm ci --prefer-offline --no-audit --no-fund)
-bash "${SRC}/scripts/install-tray-mac.sh" --build-only "${WORK}/Серафима.app"
+bash "${SRC}/desktop/scripts/install-tray-mac.sh" --build-only "${WORK}/Серафима.app"
 ARCH="$(lipo -archs "${WORK}/Серафима.app/Contents/MacOS/serafima-tray" | tr ' ' '-')"
 ZIP="${PREFIX}-macos-${ARCH}.zip"
 ditto -c -k --sequesterRsrc --keepParent "${WORK}/Серафима.app" "${STAGE}/${ZIP}"

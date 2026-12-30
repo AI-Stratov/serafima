@@ -51,6 +51,7 @@ def _build_failure_areas(
     isolated: list[str] = [
         name
         for name in (
+            "gitlab",
             "jira",
             "confluence",
             "voice_bridge",
@@ -134,13 +135,14 @@ def build_personal_assistant_profile(
     telegram_config: JsonObject | None = None,
     memory_ledger_config: JsonObject | None = None,
     memory_engine_config: JsonObject | None = None,
+    memory_engine_provider: Provider | None = None,
+    mcp_servers: Sequence[JsonObject] | None = None,
     extra_plugins: Sequence[ExtraPlugin] | None = None,
     assistant_limits: Mapping[str, int] | None = None,
     agent_limits: Mapping[str, int] | None = None,
-    include_procedures: bool = True,
     include_memory: bool = True,
     use_personal_gateway: bool = True,
-    agent_engine: Literal["basic", "langgraph"] = "basic",
+    agent_engine: Literal["basic", "langgraph"] = "langgraph",
 ) -> JsonObject:
     if model.distribution in FORBIDDEN_PERSONAL_DISTRIBUTIONS:
         raise ConfigError("Модель не может принадлежать замороженному кодинг-контуру")
@@ -152,25 +154,31 @@ def build_personal_assistant_profile(
 
     company_context_factory = "serafima_company_context.plugin:create"
     company_context_wiring: dict[str, str] = {}
-    if include_procedures:
-        company_context_wiring["procedures_skills"] = "procedures"
     if include_memory:
         company_context_wiring["memory_query"] = "memory_engine"
         company_context_wiring["memory_append"] = "memory_ledger"
 
-    plugins: list[JsonObject] = [entry("model", model)]
-    if include_procedures:
-        plugins.append(
-            entry(
-                "procedures",
-                Provider(
-                    "serafima-procedures",
-                    "serafima_procedures.plugin:create_assistant",
-                    {},
-                ),
-            )
+    resolved_model = model
+    model_wiring: dict[str, str] | None = None
+    if (
+        use_personal_gateway
+        and model.distribution == "serafima-model-openai-compat"
+        and model.factory == "serafima_model_openai_compat.plugin:create"
+    ):
+        resolved_model = Provider(
+            model.distribution,
+            "serafima_model_openai_compat.plugin:create_streaming",
+            model.config,
         )
+        model_wiring = {"stream_push": "gateway"}
+
+    plugins: list[JsonObject] = [entry("model", resolved_model, model_wiring)]
     if include_memory:
+        resolved_engine = memory_engine_provider or Provider(
+            "serafima-memory-engine-fts",
+            "serafima_memory_engine_fts.plugin:create",
+            dict(memory_engine_config or {}),
+        )
         plugins.extend(
             [
                 entry(
@@ -183,11 +191,7 @@ def build_personal_assistant_profile(
                 ),
                 entry(
                     "memory_engine",
-                    Provider(
-                        "serafima-memory-engine-fts",
-                        "serafima_memory_engine_fts.plugin:create",
-                        dict(memory_engine_config or {}),
-                    ),
+                    resolved_engine,
                     {
                         "ledger_read_batch": "memory_ledger",
                         "ledger_cursor_get": "memory_ledger",
@@ -336,7 +340,7 @@ def build_personal_assistant_profile(
             0,
             {
                 "alias": "gitlab",
-                "optional": False,
+                "optional": True,
                 "tool_names": ["gitlab_mr_analyze"],
             },
         )
@@ -562,6 +566,13 @@ def build_personal_assistant_profile(
     else:
         gateway_factory = "serafima_client_gateway.plugin:create_ui_text_sc"
 
+    if agent_engine == "langgraph":
+        full_ui_instances.append("agent")
+
+    router_config: JsonObject = {"providers": router_providers}
+    if mcp_servers:
+        router_config["mcp_servers"] = [dict(row) for row in mcp_servers]
+
     plugins.extend(
         [
             entry(
@@ -569,7 +580,7 @@ def build_personal_assistant_profile(
                 Provider(
                     "serafima-tools-router",
                     "serafima_tools_router.available:create",
-                    {"providers": router_providers},
+                    router_config,
                 ),
                 router_wiring,
             ),
@@ -606,7 +617,6 @@ def build_personal_assistant_profile(
                     "context": "company_context",
                     "delivery_offer": "gateway",
                     "delivery_lookup": "gateway",
-                    "process": "assistant",
                 },
             ),
             entry(
@@ -629,6 +639,7 @@ def build_personal_assistant_profile(
                     "catalog_query": "ui_catalog",
                     "catalog_command": "ui_catalog",
                     "catalog_docs_read": "ui_catalog",
+                    "catalog_settings_schema": "ui_catalog",
                     "self_dispatch": "gateway",
                     "assistant_ensure": "assistant",
                     "assistant_submit": "assistant",

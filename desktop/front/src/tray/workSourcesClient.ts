@@ -244,14 +244,6 @@ export function createWorkSourcesActions(
     removeMailCalendarSecret: () => removeMailCalendarSecretSource(getHost()),
     checkMailCalendar: () => checkMailCalendarSource(getHost()),
     pollMailCalendarNow: () => pollMailCalendarNowSource(getHost()),
-    saveTelegram: async input => {
-      const host = getHost();
-      const save = host.transport.saveTelegram;
-      if (!save) {
-        throw new Error('Настройки Telegram недоступны');
-      }
-      return await mutateSlice(host, 'telegram', () => save(input));
-    },
     saveTelegramFull: input => saveTelegramFullSource(getHost(), input),
     removeTelegramSession: () => removeTelegramSessionSource(getHost()),
     checkTelegram: () => checkTelegramSource(getHost()),

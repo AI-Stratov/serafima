@@ -151,6 +151,7 @@ class ResponseAssembler:
         self._provider_finish: str | None = None
         self._content_parts: list[str] = []
         self.content_seen = False
+        self.last_content_delta: str | None = None
         self._reasoning_seen = False
         self._slots: dict[int, _Slot] = {}
         self._model: str | None = None
@@ -158,6 +159,7 @@ class ResponseAssembler:
         self._usage = _Usage()
 
     def feed(self, data: str) -> None:
+        self.last_content_delta = None
         if self._done:
             raise _protocol_error("данные после [DONE]")
         if data == "[DONE]":
@@ -291,6 +293,7 @@ class ResponseAssembler:
             self._content_parts.append(content)
             if content:
                 self.content_seen = True
+                self.last_content_delta = content
         reasoning = delta.get("reasoning_content")
         if reasoning is not None and not isinstance(reasoning, str):
             raise _protocol_error(
@@ -372,12 +375,16 @@ class ResponseAssembler:
         if not self._slots:
             raise _protocol_error("tool_calls требует хотя бы один вызов")
         batch: list[JsonObject] = []
+        seen_ids: set[str] = set()
         for index in range(len(self._slots)):
             slot = self._slots.get(index)
             if slot is None:
                 raise _protocol_error("индексы tool_calls непрерывны от 0")
             if not slot.call_id or not slot.name:
                 raise _protocol_error("tool call без id или имени")
+            if slot.call_id in seen_ids:
+                raise _protocol_error(f"дублирующийся tool_call_id: {slot.call_id}")
+            seen_ids.add(slot.call_id)
             batch.append(
                 {
                     "id": slot.call_id,

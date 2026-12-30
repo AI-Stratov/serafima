@@ -22,7 +22,7 @@ HOST_BACKEND = REPO_ROOT / "platform" / "host" / "src" / "backend"
 KNOWLEDGE_DIR = PRODUCT_DIR / "data" / "personal-assistant-knowledge"
 DEFAULT_TOKEN = "personal-assistant-local-demo-token"
 
-for path_entry in (PRODUCT_DIR, PRODUCT_DIR / "tests", HOST_BACKEND):
+for path_entry in (PRODUCT_DIR, HOST_BACKEND):
     text = str(path_entry)
     if text not in sys.path:
         sys.path.insert(0, text)
@@ -37,14 +37,16 @@ from composition.personal_assistant import (  # noqa: E402
 )
 from infrastructure.container.runtime import Runtime  # noqa: E402
 from infrastructure.runtime.profile import build_profile  # noqa: E402
-from text_common import CERT_FILE, KEY_FILE  # noqa: E402
-from ws_client import (
+from ops._demo_transport import (  # noqa: E402
     TEXT_PROTOCOL,
     TEXT_WS_PATH,
     UI_PROTOCOL,
     UI_WS_PATH,
+    create_ephemeral_tls_pair,
     ws_connect,
-)  # noqa: E402
+)
+
+CERT_FILE, KEY_FILE = create_ephemeral_tls_pair()
 
 
 async def _start_local_model_stub() -> tuple[asyncio.AbstractServer, str]:
@@ -254,8 +256,7 @@ async def _run_demo(*, port: int, smoke: bool, runtime_dir: Path | None) -> dict
         )
         os.environ.setdefault(
             "SERAFIMA_DEMO_MODEL_KEY",
-            os.environ.get("SERAFIMA_MODEL_GLM_CREDENTIAL", "")
-            or os.environ.get("SERAFIMA_MODEL_API_KEY", "demo"),
+            os.environ.get("SERAFIMA_MODEL_API_KEY", "demo"),
         )
     else:
         stub_server, endpoint_url = await _start_local_model_stub()
@@ -276,7 +277,8 @@ async def _run_demo(*, port: int, smoke: bool, runtime_dir: Path | None) -> dict
     }
 
     agent_engine = (
-        os.environ.get("SERAFIMA_AGENT_ENGINE", "basic").strip().lower() or "basic"
+        os.environ.get("SERAFIMA_AGENT_ENGINE", "langgraph").strip().lower()
+        or "langgraph"
     )
     if agent_engine not in ("basic", "langgraph"):
         raise RuntimeError("SERAFIMA_AGENT_ENGINE must be basic or langgraph")

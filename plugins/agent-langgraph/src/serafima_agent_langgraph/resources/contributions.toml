@@ -1,0 +1,80 @@
+manifest_version = 2
+
+[[contributions]]
+local_id = "graph"
+kind = "ui.query"
+contract_version = "v1"
+
+[contributions.payload.service]
+contract = "agent.graph.mermaid.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+properties = {}
+required = []
+additionalProperties = false
+
+[[contributions]]
+local_id = "checkpoints"
+kind = "ui.query"
+contract_version = "v1"
+
+[contributions.payload.service]
+contract = "agent.checkpoint.list.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+properties = {}
+required = []
+additionalProperties = false
+
+[[contributions]]
+local_id = "resume"
+kind = "command"
+contract_version = "v0"
+
+[contributions.payload]
+title = "Возобновить остановленный шаг агента"
+requires_resource_revision = false
+replay = "same_request_id"
+
+[contributions.payload.handler]
+contract = "agent.checkpoint.resume.v1"
+
+[contributions.payload.input_schema]
+type = "object"
+required = ["thread_id", "decision"]
+additionalProperties = false
+
+[contributions.payload.input_schema.properties.thread_id]
+type = "string"
+minLength = 1
+maxLength = 128
+
+[contributions.payload.input_schema.properties.decision]
+type = "object"
+required = ["approved"]
+additionalProperties = false
+
+[contributions.payload.input_schema.properties.decision.properties.approved]
+type = "boolean"
+
+[contributions.payload.input_schema.properties.decision.properties.reason]
+type = "string"
+maxLength = 500
+
+[contributions.payload.request_query]
+id = "resume_request"
+
+[contributions.payload.request_query.service]
+contract = "agent.checkpoint.request.v1"
+
+[contributions.payload.request_query.input_schema]
+type = "object"
+required = ["request_id"]
+additionalProperties = false
+
+[contributions.payload.request_query.input_schema.properties.request_id]
+type = "string"
+minLength = 1
+maxLength = 128

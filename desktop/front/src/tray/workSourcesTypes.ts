@@ -1,4 +1,4 @@
-import type {TelegramChat, TelegramSaveInput, TelegramSourceStatus, TrayFeedResponse} from './types';
+import type {TelegramChat, TrayFeedResponse} from './types';
 
 export type TelegramSessionBackend = 'sqlite' | 'redisthon' | 'alchemysession';
 
@@ -110,7 +110,11 @@ export interface MailCalendarCheckResult {
   imap?: MailCalendarChannelCheck;
 }
 
-export interface TelegramFullSourceStatus extends TelegramSourceStatus {
+export interface TelegramFullSourceStatus {
+  settings_revision: string;
+  allowed_chats: TelegramChat[];
+  managed: boolean;
+  configured: boolean;
   available?: boolean;
   read_only?: boolean;
   token_configured?: boolean;
@@ -192,7 +196,6 @@ export interface WorkSourcesActions {
   removeMailCalendarSecret: () => Promise<MailCalendarSourceStatus>;
   checkMailCalendar: () => Promise<MailCalendarCheckResult>;
   pollMailCalendarNow: () => Promise<Record<string, unknown>>;
-  saveTelegram: (input: TelegramSaveInput) => Promise<TelegramSourceStatus>;
   saveTelegramFull: (input: TelegramFullSaveInput) => Promise<TelegramFullSourceStatus>;
   removeTelegramSession: () => Promise<TelegramFullSourceStatus>;
   checkTelegram: () => Promise<TelegramCheckResult>;

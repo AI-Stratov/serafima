@@ -14,7 +14,6 @@ import type {
   SourcesStatus,
   TelegramCheckResult,
   TelegramFullSourceStatus,
-  TelegramSourceStatus,
   TextTurnRecord,
   ThemeCatalogResponse,
   TrayFeedResponse,
@@ -78,7 +77,6 @@ export function createTauriTrayTransport(): TrayTransport {
       apply: (view, actionId, input, expectedRevision) => invoke('ui_tray_connection_apply', {view, actionId, input, expectedRevision}),
     },
     getSources: () => invoke<SourcesStatus>('ui_tray_sources_status'),
-    saveTelegram: input => invoke<TelegramSourceStatus>('ui_tray_telegram_save', {input}),
     saveGitLab: ({base_url, token, expected_revision}) =>
       invoke<GitLabSourceStatus>('ui_tray_gitlab_save', {
         baseUrl: base_url,
@@ -273,6 +271,7 @@ export function createTauriTrayTransport(): TrayTransport {
         'tray://quiet-hour',
         'tray://opened',
         'tray://focus-card',
+        'tray://text-stream',
         'ui://text-event',
       ];
       const settled = await Promise.allSettled(

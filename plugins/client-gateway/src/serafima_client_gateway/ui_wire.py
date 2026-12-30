@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 UI_PROTOCOL = "serafima.ui.v1"
 UI_WS_PATH = "/ui/v1/ws"
 CATALOG_CAP = 8 * 1024 * 1024
-ALLOWED_PUSH_TOPICS = frozenset({"suggestions.feed"})
+ALLOWED_PUSH_TOPICS = frozenset({"suggestions.feed", "text.stream"})
 CredentialHandler = Callable[[str, JsonObject], Awaitable[JsonObject]]
 DirectoryHandler = Callable[[JsonObject], Awaitable[JsonObject]]
 
@@ -98,6 +98,7 @@ CATALOG_ALIASES: Mapping[str, str] = {
     "catalog.query": "catalog_query",
     "catalog.command": "catalog_command",
     "catalog.docs_read": "catalog_docs_read",
+    "settings.schema": "catalog_settings_schema",
 }
 
 
@@ -128,7 +129,7 @@ def build_ui_hello(
 
     if text_hello is not None and text_hello.get("server_id") != server_id:
         raise ConfigError("text_hello.server_id расходится с server_id UI handshake")
-    features = ["catalog.v1"]
+    features = ["catalog.v1", "settings.schema.v1"]
     if text_hello is not None:
         if not isinstance(text_hello.get("protocol"), str):
             raise ConfigError("text_hello.protocol должен быть строкой")

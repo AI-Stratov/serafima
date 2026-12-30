@@ -10,7 +10,6 @@ mod native_widget;
 mod prefs;
 mod sources;
 mod surface;
-mod telegram;
 mod themes;
 mod voice;
 mod window;
@@ -321,7 +320,6 @@ pub fn run(controller: Controller, context: ::tauri::Context<::tauri::Wry>) -> R
             connections::ui_tray_connections_list,
             connections::ui_tray_connection_read,
             connections::ui_tray_connection_apply,
-            telegram::ui_tray_telegram_save,
             sources::ui_tray_gitlab_save,
             sources::ui_tray_gitlab_remove,
             sources::ui_tray_gitlab_check,
@@ -601,7 +599,7 @@ fn spawn_event_bridges(
     tauri::async_runtime::spawn(async move {
         if app
             .state::<Controller>()
-            .subscribe_events(&["suggestions.feed"])
+            .subscribe_events(&["suggestions.feed", "text.stream"])
             .await
             .is_ok()
         {
@@ -622,12 +620,15 @@ fn spawn_event_bridges(
                             app.state::<TrayRuntime>().connected.store(true, Ordering::Relaxed);
                             let _ = app
                                 .state::<Controller>()
-                                .subscribe_events(&["suggestions.feed"])
+                                .subscribe_events(&["suggestions.feed", "text.stream"])
                                 .await;
                             sync_connected_feed(&app).await;
                         }
                         Ok(ConnectionEvent::ServerEvent { topic, payload }) if topic == "suggestions.feed" => {
                             publish_connected_feed(&app, payload);
+                        }
+                        Ok(ConnectionEvent::ServerEvent { topic, payload }) if topic == "text.stream" => {
+                            let _ = app.emit_to(POPOVER_LABEL, "tray://text-stream", payload);
                         }
                         Ok(ConnectionEvent::ServerEvent { .. }) => {}
                         Ok(ConnectionEvent::Disconnected) => {
@@ -641,7 +642,7 @@ fn spawn_event_bridges(
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
                             let _ = app
                                 .state::<Controller>()
-                                .subscribe_events(&["suggestions.feed"])
+                                .subscribe_events(&["suggestions.feed", "text.stream"])
                                 .await;
                             sync_connected_feed(&app).await;
                         }

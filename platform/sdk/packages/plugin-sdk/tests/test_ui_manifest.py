@@ -281,29 +281,3 @@ def test_ui_manifest_rejects_unknown_payload_field(editable_owner) -> None:
     )
     with pytest.raises(ConfigError, match="ui.surface"):
         load_ui_package(ROOT_PACKAGE, MANIFEST_PATH, owner=owner)
-
-
-def test_load_manifest_reads_toml_once_and_scaffold_handles_prereleases(
-    editable_owner, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import serafima_plugin_sdk.manifest as manifest_mod
-    from serafima_plugin_sdk import load_manifest
-    from serafima_plugin_sdk.scaffold import _version_matches
-
-    calls = 0
-    original = manifest_mod._read_manifest
-
-    def counting_read(package: str, path: str, *, owner):
-        nonlocal calls
-        calls += 1
-        return original(package, path, owner=owner)
-
-    monkeypatch.setattr("serafima_plugin_sdk.ui_manifest._read_manifest", counting_read)
-    owner = editable_owner(UI_TOML)
-    items = load_manifest(ROOT_PACKAGE, MANIFEST_PATH, owner=owner)
-    assert len(items) == 3
-    assert calls == 1
-
-    assert _version_matches("0.3.0b3", ">=0.1,<1.0")
-    assert _version_matches("0.3.0-beta.3", ">=0.3.0,<0.4")
-    assert not _version_matches("0.3.0b3", ">=0.4.0")

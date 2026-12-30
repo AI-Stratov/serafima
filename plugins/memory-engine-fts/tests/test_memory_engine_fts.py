@@ -395,3 +395,58 @@ async def test_plugin_sync_replay_from_seq0_and_readonly_tools(
         # Ensure redacted P0 rule plaintext is scrubbed from engine DB file too.
         engine_bytes = (tmp_path / "engine" / "engine_a_fts5.sqlite3").read_bytes()
         assert b"Always verify WAL PRAGMAs" not in engine_bytes
+
+
+def test_pluggable_memory_reranker_hook_reorders_candidates(tmp_path: Path) -> None:
+    from serafima_plugin_sdk.contracts.memory import (
+        MemoryReranker,
+        ScoredMemoryCandidate,
+    )
+
+    class PreferSecondReranker:
+        def rerank(
+            self,
+            query: str,
+            candidates: list[ScoredMemoryCandidate],
+            *,
+            top_k: int | None = None,
+        ) -> list[ScoredMemoryCandidate]:
+            ordered = sorted(
+                candidates,
+                key=lambda c: (0 if "preferred-fact" in c.text else 1, -c.score),
+            )
+            return ordered[:top_k] if top_k is not None else ordered
+
+    reranker = PreferSecondReranker()
+    assert isinstance(reranker, MemoryReranker)
+
+    engine = FtsMemoryEngine(tmp_path / "rerank", reranker=reranker)
+    engine.open()
+    try:
+        u1 = _make_unit(
+            seq=1,
+            unit_id="u-r1",
+            trust_tier="user_explicit",
+            content_role="human_user",
+            source_system="notes",
+            source_uri="notes://1",
+            body_raw="alpha deployment note deployment note deployment note",
+        )
+        u2 = _make_unit(
+            seq=2,
+            unit_id="u-r2",
+            trust_tier="team_peer",
+            content_role="human_peer",
+            source_system="notes",
+            source_uri="notes://2",
+            body_raw="alpha preferred-fact deployment",
+        )
+        engine.apply_batch([u1, u2], "live")
+        pack = engine.query(
+            QueryRequest(query_text="alpha deployment", token_budget=2000)
+        )
+        p2 = [item for item in pack.items if item.priority == "P2_VERBATIM"]
+        assert len(p2) >= 2
+        assert "preferred-fact" in p2[0].text
+    finally:
+        engine.close()

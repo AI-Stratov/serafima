@@ -1,9 +1,14 @@
+"""SQLite runtime trace store with optional buffered async batch commits."""
+
 from __future__ import annotations
 
 import json
 import os
+import queue
 import sqlite3
+import threading
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -14,6 +19,7 @@ from domain.runtime.invocation import CallRecord
 
 SCHEMA_VERSION = 1
 TRACE_PAYLOADS_ENV = "SERAFIMA_HOST_TRACE_PAYLOADS"
+TRACE_SYNC_ENV = "SERAFIMA_HOST_TRACE_SYNC"
 DEFAULT_MAX_CALLS = 10000
 DEFAULT_MAX_EVENTS = 25000
 DEFAULT_MAX_EPOCHS = 200
@@ -82,6 +88,10 @@ def _trace_payloads_enabled() -> bool:
     return os.environ.get(TRACE_PAYLOADS_ENV, "0").strip() == "1"
 
 
+def _trace_buffered_default() -> bool:
+    return os.environ.get(TRACE_SYNC_ENV, "0").strip() != "1"
+
+
 def _int_env(name: str, default: int) -> int:
     raw = os.environ.get(name, "").strip()
     if not raw:
@@ -143,6 +153,35 @@ def _redact_error(error: str | None) -> str | None:
     return _REDACTED_JSON
 
 
+@dataclass(frozen=True)
+class _BatchWrite:
+    statements: list[tuple[str, tuple]]
+    check_rowcount_on_first: bool = False
+    missing_call_message: str = ""
+    prune_force: bool = False
+
+
+@dataclass(frozen=True)
+class _FlushSignal:
+    done: threading.Event
+
+
+@dataclass(frozen=True)
+class _StopSignal:
+    done: threading.Event
+
+
+type _QueueItem = _BatchWrite | _FlushSignal | _StopSignal
+
+
+_TRACE_QUEUE_MAXSIZE = 4096
+_TRACE_WAIT_TIMEOUT_SECONDS = 15.0
+
+
+class _MissingTraceCallError(TraceWriteError):
+    """Raised when a finish_call targets a missing call row."""
+
+
 class TraceStore:
     def __init__(
         self,
@@ -154,6 +193,7 @@ class TraceStore:
         max_events: int | None = None,
         max_epochs: int | None = None,
         prune_every: int | None = None,
+        buffered: bool = False,
     ) -> None:
         self._conn = connection
         self.now = now
@@ -179,6 +219,19 @@ class TraceStore:
             DEFAULT_PRUNE_EVERY if prune_every is None else max(0, prune_every)
         )
         self._write_count = 0
+        self._buffered = buffered
+        self._io_lock = threading.Lock()
+        self._async_error: TraceWriteError | None = None
+        self._queue: queue.Queue[_QueueItem] | None = None
+        self._writer_thread: threading.Thread | None = None
+        if buffered:
+            self._queue = queue.Queue(maxsize=_TRACE_QUEUE_MAXSIZE)
+            self._writer_thread = threading.Thread(
+                target=self._writer_loop,
+                name="serafima-trace-writer",
+                daemon=True,
+            )
+            self._writer_thread.start()
 
     @property
     def stores_payloads(self) -> bool:
@@ -195,11 +248,13 @@ class TraceStore:
         max_events: int | None = None,
         max_epochs: int | None = None,
         prune_every: int | None = None,
+        buffered: bool | None = None,
     ) -> TraceStore:
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
+        use_buffered = _trace_buffered_default() if buffered is None else buffered
         try:
-            conn = sqlite3.connect(path)
+            conn = sqlite3.connect(path, check_same_thread=not use_buffered)
         except (sqlite3.Error, OSError) as exc:
             raise TraceWriteError(f"trace не открывается: {exc}") from exc
         try:
@@ -240,6 +295,7 @@ class TraceStore:
             max_events=max_events,
             max_epochs=max_epochs,
             prune_every=prune_every,
+            buffered=use_buffered,
         )
 
     @classmethod
@@ -260,7 +316,148 @@ class TraceStore:
         if version != SCHEMA_VERSION:
             conn.close()
             raise ConfigError(f"неизвестная версия trace: {version}")
-        return cls(conn, now)
+        return cls(conn, now, buffered=False)
+
+    def _set_async_error(self, exc: TraceWriteError) -> None:
+        with self._io_lock:
+            if self._async_error is None:
+                self._async_error = exc
+
+    def _get_async_error(self) -> TraceWriteError | None:
+        with self._io_lock:
+            return self._async_error
+
+    def _raise_if_failed(self) -> None:
+        err = self._get_async_error()
+        if err is not None:
+            raise err
+
+    def _raise_and_clear_missing(self) -> None:
+        with self._io_lock:
+            err = self._async_error
+            if isinstance(err, _MissingTraceCallError):
+                self._async_error = None
+        if err is not None:
+            raise err
+
+    def _can_buffer(self) -> bool:
+        return (
+            self._buffered
+            and self._queue is not None
+            and self._writer_thread is not None
+            and self._writer_thread.is_alive()
+            and isinstance(self._conn, sqlite3.Connection)
+        )
+
+    def _writer_loop(self) -> None:
+        assert self._queue is not None
+        try:
+            while True:
+                item = self._queue.get()
+                if isinstance(item, _StopSignal):
+                    item.done.set()
+                    return
+                if isinstance(item, _FlushSignal):
+                    item.done.set()
+                    continue
+                batch: list[_BatchWrite] = [item]
+                signals: list[_FlushSignal | _StopSignal] = []
+                while True:
+                    try:
+                        nxt = self._queue.get_nowait()
+                    except queue.Empty:
+                        break
+                    if isinstance(nxt, _BatchWrite):
+                        batch.append(nxt)
+                    elif isinstance(nxt, _FlushSignal):
+                        signals.append(nxt)
+                    elif isinstance(nxt, _StopSignal):
+                        signals.append(nxt)
+                        break
+                try:
+                    if self._get_async_error() is None:
+                        self._commit_batches(batch)
+                except TraceWriteError as exc:
+                    self._set_async_error(exc)
+                except BaseException as exc:
+                    self._set_async_error(
+                        TraceWriteError(f"внутренний сбой записи trace: {exc}")
+                    )
+                    return
+                finally:
+                    stop_now = False
+                    for sig in signals:
+                        sig.done.set()
+                        if isinstance(sig, _StopSignal):
+                            stop_now = True
+                    if stop_now:
+                        return
+        except BaseException as exc:
+            self._set_async_error(
+                TraceWriteError(f"внутренний сбой writer-потока trace: {exc}")
+            )
+        finally:
+            while True:
+                try:
+                    leftover = self._queue.get_nowait()
+                except queue.Empty:
+                    break
+                if isinstance(leftover, (_FlushSignal, _StopSignal)):
+                    leftover.done.set()
+
+    def _commit_batches(self, batches: list[_BatchWrite]) -> None:
+        should_prune = False
+        try:
+            with self._io_lock:
+                with self._conn:
+                    for batch in batches:
+                        for idx, (sql, params) in enumerate(batch.statements):
+                            cursor = self._conn.execute(sql, params)
+                            if (
+                                idx == 0
+                                and batch.check_rowcount_on_first
+                                and getattr(cursor, "rowcount", 1) == 0
+                            ):
+                                raise _MissingTraceCallError(batch.missing_call_message)
+                        self._write_count += 1
+                        if batch.prune_force or (
+                            self._prune_every > 0
+                            and self._write_count % self._prune_every == 0
+                        ):
+                            should_prune = True
+            if should_prune:
+                self._prune_sync(raise_on_error=False)
+        except sqlite3.Error as exc:
+            raise TraceWriteError(f"ошибка записи trace: {exc}") from exc
+
+    def _enqueue(self, batch: _BatchWrite) -> None:
+        if self._can_buffer():
+            self._raise_if_failed()
+            assert self._queue is not None
+            try:
+                self._queue.put(batch, timeout=_TRACE_WAIT_TIMEOUT_SECONDS)
+            except queue.Full:
+                self.flush()
+                self._commit_batches([batch])
+            return
+        self.flush()
+        self._commit_batches([batch])
+
+    def flush(self) -> None:
+        if self._queue is not None and self._writer_thread is not None:
+            if self._writer_thread.is_alive():
+                done = threading.Event()
+                try:
+                    self._queue.put(
+                        _FlushSignal(done), timeout=_TRACE_WAIT_TIMEOUT_SECONDS
+                    )
+                except queue.Full as exc:
+                    raise TraceWriteError(
+                        "очередь trace переполнена при flush"
+                    ) from exc
+                if not done.wait(timeout=_TRACE_WAIT_TIMEOUT_SECONDS):
+                    raise TraceWriteError("таймаут ожидания flush trace-потока")
+        self._raise_if_failed()
 
     def begin_epoch(
         self,
@@ -275,94 +472,102 @@ class TraceStore:
     ) -> None:
         at = self.now()
         stored_profile = profile if self._store_payloads else _REDACTED_JSON
-        self._transaction(
-            [
-                (
-                    "INSERT INTO epochs (epoch, python_version, host_version,"
-                    " api_version, sdk_version, code_digests, profile, snapshot,"
-                    " started_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)",
+        self._enqueue(
+            _BatchWrite(
+                statements=[
                     (
-                        epoch,
-                        python_version,
-                        host_version,
-                        api_version,
-                        sdk_version,
-                        code_digests,
-                        stored_profile,
-                        at,
+                        "INSERT INTO epochs (epoch, python_version, host_version,"
+                        " api_version, sdk_version, code_digests, profile, snapshot,"
+                        " started_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)",
+                        (
+                            epoch,
+                            python_version,
+                            host_version,
+                            api_version,
+                            sdk_version,
+                            code_digests,
+                            stored_profile,
+                            at,
+                        ),
                     ),
-                ),
-                (
-                    "INSERT INTO events (epoch, instance, call_id, kind, payload, at)"
-                    " VALUES (?, NULL, NULL, 'epoch_started', ?, ?)",
-                    (epoch, epoch, at),
-                ),
-            ]
+                    (
+                        "INSERT INTO events (epoch, instance, call_id, kind, payload, at)"
+                        " VALUES (?, NULL, NULL, 'epoch_started', ?, ?)",
+                        (epoch, epoch, at),
+                    ),
+                ],
+                prune_force=True,
+            )
         )
-        self._maybe_prune(force=True)
 
     def finish_epoch(self, epoch: str, fatal_cause: str | None = None) -> None:
         at = self.now()
-        self._transaction(
-            [
-                (
-                    "UPDATE epochs SET finished_at = ?, fatal_cause = ?"
-                    " WHERE epoch = ?",
-                    (at, fatal_cause, epoch),
-                ),
-                (
-                    "INSERT INTO events (epoch, instance, call_id, kind, payload, at)"
-                    " VALUES (?, NULL, NULL, 'epoch_finished', ?, ?)",
-                    (epoch, epoch, at),
-                ),
-            ]
+        self._enqueue(
+            _BatchWrite(
+                statements=[
+                    (
+                        "UPDATE epochs SET finished_at = ?, fatal_cause = ?"
+                        " WHERE epoch = ?",
+                        (at, fatal_cause, epoch),
+                    ),
+                    (
+                        "INSERT INTO events (epoch, instance, call_id, kind, payload, at)"
+                        " VALUES (?, NULL, NULL, 'epoch_finished', ?, ?)",
+                        (epoch, epoch, at),
+                    ),
+                ]
+            )
         )
+        self.flush()
 
     def set_snapshot(self, epoch: str, snapshot: str) -> None:
-        self._transaction(
-            [
-                (
-                    "UPDATE epochs SET snapshot = ? WHERE epoch = ?",
-                    (snapshot, epoch),
-                )
-            ]
+        self._enqueue(
+            _BatchWrite(
+                statements=[
+                    (
+                        "UPDATE epochs SET snapshot = ? WHERE epoch = ?",
+                        (snapshot, epoch),
+                    )
+                ]
+            )
         )
 
     def start_call(self, record: CallRecord, event_payload: str) -> None:
         stored_input = record.input if self._store_payloads else _REDACTED_JSON
-        self._transaction(
-            [
-                (
-                    "INSERT INTO calls (call_id, run_id, parent_call_id, epoch,"
-                    " caller_instance, provider_instance, contract, input,"
-                    " started_at, finished_at, state, result, error)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'running', NULL, NULL)",
+        self._enqueue(
+            _BatchWrite(
+                statements=[
                     (
-                        record.call_id,
-                        record.run_id,
-                        record.parent_call_id,
-                        record.epoch,
-                        record.caller_instance,
-                        record.provider_instance,
-                        record.contract,
-                        stored_input,
-                        record.started_at,
+                        "INSERT INTO calls (call_id, run_id, parent_call_id, epoch,"
+                        " caller_instance, provider_instance, contract, input,"
+                        " started_at, finished_at, state, result, error)"
+                        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'running', NULL, NULL)",
+                        (
+                            record.call_id,
+                            record.run_id,
+                            record.parent_call_id,
+                            record.epoch,
+                            record.caller_instance,
+                            record.provider_instance,
+                            record.contract,
+                            stored_input,
+                            record.started_at,
+                        ),
                     ),
-                ),
-                (
-                    "INSERT INTO events (epoch, instance, call_id, kind, payload, at)"
-                    " VALUES (?, ?, ?, 'call_started', ?, ?)",
                     (
-                        record.epoch,
-                        record.provider_instance,
-                        record.call_id,
-                        event_payload,
-                        record.started_at,
+                        "INSERT INTO events (epoch, instance, call_id, kind, payload, at)"
+                        " VALUES (?, ?, ?, 'call_started', ?, ?)",
+                        (
+                            record.epoch,
+                            record.provider_instance,
+                            record.call_id,
+                            event_payload,
+                            record.started_at,
+                        ),
                     ),
-                ),
-            ]
+                ]
+            )
         )
-        self._maybe_prune()
 
     def finish_call(
         self,
@@ -377,10 +582,12 @@ class TraceStore:
     ) -> None:
         at = self.now()
         if epoch is None or provider_instance is None:
-            epoch_row = self._conn.execute(
-                "SELECT epoch, provider_instance FROM calls WHERE call_id = ?",
-                (call_id,),
-            ).fetchone()
+            self.flush()
+            with self._io_lock:
+                epoch_row = self._conn.execute(
+                    "SELECT epoch, provider_instance FROM calls WHERE call_id = ?",
+                    (call_id,),
+                ).fetchone()
             if epoch_row is None:
                 raise TraceWriteError(f"вызов не найден в trace: {call_id}")
             epoch, instance = str(epoch_row[0]), str(epoch_row[1])
@@ -392,23 +599,28 @@ class TraceStore:
             else (_REDACTED_JSON if result is not None else None)
         )
         stored_error = error if self._store_payloads else _redact_error(error)
+        self._enqueue(
+            _BatchWrite(
+                statements=[
+                    (
+                        "UPDATE calls SET state = ?, finished_at = ?, result = ?,"
+                        " error = ? WHERE call_id = ?",
+                        (state, at, stored_result, stored_error, call_id),
+                    ),
+                    (
+                        "INSERT INTO events (epoch, instance, call_id, kind, payload, at)"
+                        " VALUES (?, ?, ?, 'call_finished', ?, ?)",
+                        (epoch, instance, call_id, event_payload, at),
+                    ),
+                ],
+                check_rowcount_on_first=True,
+                missing_call_message=f"вызов не найден в trace: {call_id}",
+            )
+        )
         try:
-            with self._conn:
-                cursor = self._conn.execute(
-                    "UPDATE calls SET state = ?, finished_at = ?, result = ?,"
-                    " error = ? WHERE call_id = ?",
-                    (state, at, stored_result, stored_error, call_id),
-                )
-                if getattr(cursor, "rowcount", 1) == 0:
-                    raise TraceWriteError(f"вызов не найден в trace: {call_id}")
-                self._conn.execute(
-                    "INSERT INTO events (epoch, instance, call_id, kind, payload, at)"
-                    " VALUES (?, ?, ?, 'call_finished', ?, ?)",
-                    (epoch, instance, call_id, event_payload, at),
-                )
-        except sqlite3.Error as exc:
-            raise TraceWriteError(f"ошибка записи trace: {exc}") from exc
-        self._maybe_prune()
+            self.flush()
+        except TraceWriteError:
+            self._raise_and_clear_missing()
 
     def emit_event(
         self,
@@ -421,18 +633,19 @@ class TraceStore:
         stored_payload = (
             payload if self._store_payloads else _sanitize_event_payload(kind, payload)
         )
-        self._transaction(
-            [
-                (
-                    "INSERT INTO events (epoch, instance, call_id, kind, payload, at)"
-                    " VALUES (?, ?, ?, ?, ?, ?)",
-                    (epoch, instance, call_id, kind, stored_payload, self.now()),
-                )
-            ]
+        self._enqueue(
+            _BatchWrite(
+                statements=[
+                    (
+                        "INSERT INTO events (epoch, instance, call_id, kind, payload, at)"
+                        " VALUES (?, ?, ?, ?, ?, ?)",
+                        (epoch, instance, call_id, kind, stored_payload, self.now()),
+                    )
+                ]
+            )
         )
-        self._maybe_prune()
 
-    def prune(self, *, raise_on_error: bool = True) -> None:
+    def _prune_sync(self, *, raise_on_error: bool = True) -> None:
         statements: list[tuple[str, tuple]] = [
             (
                 "DELETE FROM calls WHERE state != 'running'"
@@ -452,23 +665,25 @@ class TraceStore:
             ),
         ]
         try:
-            self._transaction(statements)
-        except TraceWriteError:
+            with self._io_lock:
+                with self._conn:
+                    for sql, params in statements:
+                        self._conn.execute(sql, params)
+        except sqlite3.Error as exc:
             if raise_on_error:
-                raise
+                raise TraceWriteError(f"ошибка записи trace: {exc}") from exc
 
-    def _maybe_prune(self, *, force: bool = False) -> None:
-        self._write_count += 1
-        if force or (
-            self._prune_every > 0 and self._write_count % self._prune_every == 0
-        ):
-            self.prune(raise_on_error=False)
+    def prune(self, *, raise_on_error: bool = True) -> None:
+        self.flush()
+        self._prune_sync(raise_on_error=raise_on_error)
 
     def recover_interrupted(self) -> int:
-        rows = self._conn.execute(
-            "SELECT call_id, epoch, provider_instance FROM calls WHERE state ="
-            " 'running'"
-        ).fetchall()
+        self.flush()
+        with self._io_lock:
+            rows = self._conn.execute(
+                "SELECT call_id, epoch, provider_instance FROM calls WHERE state ="
+                " 'running'"
+            ).fetchall()
         if not rows:
             return 0
         at = self.now()
@@ -487,19 +702,21 @@ class TraceStore:
                     (epoch, instance, call_id, call_id, at),
                 )
             )
-        self._transaction(statements)
+        self._commit_batches([_BatchWrite(statements=statements)])
         return len(rows)
 
     def _query_rows(
         self, sql: str, parameters: tuple[object, ...] = ()
     ) -> list[dict[str, object]]:
-        self._conn.row_factory = sqlite3.Row
-        try:
-            return [dict(row) for row in self._conn.execute(sql, parameters)]
-        except sqlite3.Error as exc:
-            raise TraceWriteError(f"trace не читается: {exc}") from exc
-        finally:
-            self._conn.row_factory = None
+        self.flush()
+        with self._io_lock:
+            self._conn.row_factory = sqlite3.Row
+            try:
+                return [dict(row) for row in self._conn.execute(sql, parameters)]
+            except sqlite3.Error as exc:
+                raise TraceWriteError(f"trace не читается: {exc}") from exc
+            finally:
+                self._conn.row_factory = None
 
     def read_calls(self) -> list[dict[str, object]]:
         return self._query_rows("SELECT * FROM calls")
@@ -526,15 +743,29 @@ class TraceStore:
         return rows[0] if rows else None
 
     def close(self) -> None:
+        first_err: TraceWriteError | None = None
+        if self._queue is not None and self._writer_thread is not None:
+            if self._writer_thread.is_alive():
+                done = threading.Event()
+                try:
+                    self._queue.put(
+                        _StopSignal(done), timeout=_TRACE_WAIT_TIMEOUT_SECONDS
+                    )
+                    if not done.wait(timeout=_TRACE_WAIT_TIMEOUT_SECONDS):
+                        first_err = TraceWriteError(
+                            "таймаут ожидания остановки trace-потока"
+                        )
+                except queue.Full:
+                    first_err = TraceWriteError("очередь trace переполнена при close")
+                self._writer_thread.join(timeout=5.0)
+        async_err = self._get_async_error()
+        if async_err is not None:
+            first_err = async_err
         try:
-            self._conn.close()
+            with self._io_lock:
+                self._conn.close()
         except sqlite3.Error as exc:
-            raise TraceWriteError(f"trace не закрывается: {exc}") from exc
-
-    def _transaction(self, statements: list[tuple[str, tuple]]) -> None:
-        try:
-            with self._conn:
-                for statement, parameters in statements:
-                    self._conn.execute(statement, parameters)
-        except sqlite3.Error as exc:
-            raise TraceWriteError(f"ошибка записи trace: {exc}") from exc
+            if first_err is None:
+                first_err = TraceWriteError(f"trace не закрывается: {exc}")
+        if first_err is not None:
+            raise first_err

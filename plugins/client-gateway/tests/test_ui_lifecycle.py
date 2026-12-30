@@ -39,7 +39,7 @@ async def test_ui_listener_serves_hello(tmp_path, monkeypatch):
             "type": "hello",
             "protocol": "serafima.ui.v1",
             "server_id": "ui-gw-test",
-            "features": ["catalog.v1"],
+            "features": ["catalog.v1", "settings.schema.v1"],
             "text_hello": None,
         }
         await client.close()
@@ -97,7 +97,7 @@ async def test_text_sc_serves_both_routes(tmp_path, monkeypatch):
         )
         assert client.accepted and client.subprotocol == UI_PROTOCOL
         hello = json.loads((await client.receive()).data)
-        assert hello["features"] == ["catalog.v1", "text.v1"]
+        assert hello["features"] == ["catalog.v1", "settings.schema.v1", "text.v1"]
         assert hello["text_hello"]["protocol"] == "serafima.text.v1"
         assert hello["text_hello"]["server_id"] == "ui-gw-test"
         await client.close()

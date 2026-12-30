@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import sqlite3
 import uuid
 from dataclasses import dataclass
@@ -97,10 +99,29 @@ class RuleStore:
             return {"status": "unknown", "request_id": request_id}
         return receipt
 
+    @staticmethod
+    def _fingerprint(payload: dict[str, object]) -> str:
+        raw = json.dumps(
+            payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+        ).encode("utf-8")
+        return hashlib.sha256(raw).hexdigest()
+
     def upsert(self, request: RuleUpsertRequest) -> JsonObject:
         conn = self._require()
+        fp = self._fingerprint(
+            {
+                "op": "upsert",
+                "rule_id": request.rule_id,
+                "scope_kind": request.scope_kind.value,
+                "project_key": request.project_key,
+                "task_kind": request.task_kind,
+                "text": request.text,
+                "source": request.source,
+                "enabled": request.enabled,
+            }
+        )
         with immediate_transaction(conn):
-            cached = self._receipts.check(conn, request.request_id)
+            cached = self._receipts.check(conn, request.request_id, fp)
             if cached is not None:
                 return cached
             now = datetime.now(UTC).isoformat()
@@ -143,13 +164,20 @@ class RuleStore:
                 (rule_id,),
             ).fetchone()
             response: JsonObject = {"status": "ok", "rule": self._row_to_json(row)}
-            self._receipts.save(conn, request.request_id, response)
+            self._receipts.save(conn, request.request_id, response, fingerprint=fp)
             return response
 
     def toggle(self, request: RuleToggleRequest) -> JsonObject:
         conn = self._require()
+        fp = self._fingerprint(
+            {
+                "op": "toggle",
+                "rule_id": request.rule_id,
+                "enabled": request.enabled,
+            }
+        )
         with immediate_transaction(conn):
-            cached = self._receipts.check(conn, request.request_id)
+            cached = self._receipts.check(conn, request.request_id, fp)
             if cached is not None:
                 return cached
             now = datetime.now(UTC).isoformat()
@@ -166,7 +194,7 @@ class RuleStore:
                 (request.rule_id,),
             ).fetchone()
             response: JsonObject = {"status": "ok", "rule": self._row_to_json(row)}
-            self._receipts.save(conn, request.request_id, response)
+            self._receipts.save(conn, request.request_id, response, fingerprint=fp)
             return response
 
     def list_rules(
@@ -306,3 +334,91 @@ class KnowledgeLoader:
                 )
             )
         return items
+
+    def load_skills(self) -> list[JsonObject]:
+        from importlib.resources import files
+
+        by_id: dict[str, JsonObject] = {}
+        try:
+            bundled = files("serafima_company_context").joinpath("resources", "skills")
+            for entry in sorted(bundled.iterdir(), key=lambda p: p.name):
+                skill_file = entry.joinpath("SKILL.md")
+                if not skill_file.is_file():
+                    continue
+                raw = skill_file.read_text("utf-8")
+                name, description, body = _parse_skill_doc(raw, entry.name)
+                by_id[entry.name] = {
+                    "id": entry.name,
+                    "name": name,
+                    "description": description,
+                    "body": body,
+                }
+        except (OSError, FileNotFoundError, ModuleNotFoundError):
+            pass
+
+        if self._root is not None and self._root.is_dir():
+            root = self._root.resolve()
+            skills_dir = (root / "skills").resolve()
+            if skills_dir.is_relative_to(root) and skills_dir.is_dir():
+                for entry in sorted(skills_dir.iterdir(), key=lambda p: p.name):
+                    resolved = entry.resolve()
+                    if not resolved.is_relative_to(skills_dir):
+                        continue
+                    skill_path: Path | None = None
+                    skill_id = entry.name
+                    if entry.is_dir():
+                        cand = entry / "SKILL.md"
+                        if cand.is_file():
+                            skill_path = cand
+                    elif entry.is_file() and entry.suffix == ".md":
+                        skill_path = entry
+                        skill_id = entry.stem
+                    if skill_path is None:
+                        continue
+                    try:
+                        resolved_skill = skill_path.resolve()
+                        if (
+                            not resolved_skill.is_relative_to(skills_dir)
+                            or not resolved_skill.is_file()
+                        ):
+                            continue
+                        raw_bytes = resolved_skill.read_bytes()
+                    except OSError:
+                        continue
+                    if len(raw_bytes) > MAX_DOC_BYTES:
+                        continue
+                    try:
+                        raw = raw_bytes.decode("utf-8")
+                    except UnicodeDecodeError:
+                        continue
+                    name, description, body = _parse_skill_doc(raw, skill_id)
+                    by_id[skill_id] = {
+                        "id": skill_id,
+                        "name": name,
+                        "description": description,
+                        "body": body,
+                    }
+        return [by_id[k] for k in sorted(by_id)]
+
+
+def _parse_skill_doc(raw: str, fallback_name: str) -> tuple[str, str, str]:
+    text = raw.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not text.startswith("---\n"):
+        return fallback_name, "", text
+    _, _, remainder = text.partition("---\n")
+    front, sep, body = remainder.partition("\n---")
+    if not sep:
+        return fallback_name, "", text
+    name = fallback_name
+    description = ""
+    for line in front.splitlines():
+        key, colon, val = line.partition(":")
+        if not colon:
+            continue
+        clean_key = key.strip()
+        clean_val = val.strip().strip('"').strip("'")
+        if clean_key == "name" and clean_val:
+            name = clean_val
+        elif clean_key == "description" and clean_val:
+            description = clean_val
+    return name, description, body.strip()

@@ -1,0 +1,142 @@
+# Functional Requirements Graph (Demand) for Serafima 1.0.0.
+# Every active capability in capabilities.toml must map to a REQ-* ID below
+# and never violate any ANTI-* boundary.
+
+schema_version = 1
+
+[requirements.REQ-HOST-01]
+title = "Локальный Host с валидацией композиции, optional_requires и изоляцией отказов (failure_areas)"
+tier = "P0-core"
+release = "1.0"
+source = "docs/adr/001-plugin-host-and-fault-isolation.md"
+acceptance = "product/tests/test_personal_assistant_composition.py"
+
+[requirements.REQ-HOST-02]
+title = "Локальная телеметрия TraceStore без тел запросов по умолчанию и экспорт JSONL / OTLP"
+tier = "P1-daily"
+release = "1.0"
+source = "ARCHITECTURE.md"
+acceptance = "platform/host/tests"
+
+[requirements.REQ-MODEL-01]
+title = "Унифицированный OpenAI-совместимый адаптер модели (chat + optional embeddings)"
+tier = "P0-core"
+release = "1.0"
+source = "docs/adr/005-cross-platform-desktop-and-mcp.md"
+acceptance = "plugins/model-openai-compat/tests"
+
+[requirements.REQ-AGENT-01]
+title = "Базовый детерминированный цикл агента (fallback для компактных установок)"
+tier = "P1-daily"
+release = "1.0"
+source = "docs/adr/002-custom-loop-vs-langgraph.md"
+acceptance = "plugins/agent-basic/tests"
+
+[requirements.REQ-AGENT-02]
+title = "Графовый движок агента (LangGraph) с чекпоинтами HITL и экспортом Mermaid"
+tier = "P0-core"
+release = "1.0"
+source = "docs/adr/002-custom-loop-vs-langgraph.md"
+acceptance = "plugins/agent-langgraph/tests"
+
+[requirements.REQ-TOOLS-01]
+title = "Маршрутизация инструментов с деградацией и расширяемость через MCP stdio/HTTP"
+tier = "P0-core"
+release = "1.0"
+source = "docs/adr/005-cross-platform-desktop-and-mcp.md"
+acceptance = "plugins/tools-router/tests"
+
+[requirements.REQ-MEM-01]
+title = "Append-only журнал памяти с маскированием секретов, bidi-очисткой и защитой от петли"
+tier = "P0-core"
+release = "1.0"
+source = "docs/adr/004-event-sourced-hybrid-memory.md"
+acceptance = "plugins/memory-ledger/tests"
+
+[requirements.REQ-MEM-02]
+title = "Перестраиваемая гибридная проекция поиска с учётом времени, отзывов (tombstone) и цитат"
+tier = "P0-core"
+release = "1.0"
+source = "docs/adr/004-event-sourced-hybrid-memory.md"
+acceptance = "plugins/memory-engine-fts/tests"
+
+[requirements.REQ-CTX-01]
+title = "Правила компании/владельца и переиспользуемые процедуры/навыки"
+tier = "P0-core"
+release = "1.0"
+source = "ARCHITECTURE.md"
+acceptance = "plugins/company-context/tests"
+
+[requirements.REQ-CHAT-01]
+title = "Диалоговая история ассистента, сбор контекста и проверка обоснованности ссылок"
+tier = "P0-core"
+release = "1.0"
+source = "ARCHITECTURE.md"
+acceptance = "plugins/assistant/tests"
+
+[requirements.REQ-INBOX-01]
+title = "Лента проактивных саджешенов с режимом тишины, дедупликацией и обратной связью"
+tier = "P0-core"
+release = "1.0"
+source = "ARCHITECTURE.md"
+acceptance = "plugins/suggestions/tests"
+
+[requirements.REQ-GATE-01]
+title = "Двухфазный Action Gate (preview/confirm, SHA-256 content_hash, идемпотентность, критик)"
+tier = "P0-core"
+release = "1.0"
+source = "docs/adr/003-action-gate-and-trust-boundary.md"
+acceptance = "platform/sdk/packages/plugin-sdk/tests/test_action_gate.py"
+
+[requirements.REQ-UI-01]
+title = "WSS-шлюз клиента, RPC-каталог и кроссплатформенный tray-клиент (+ виджет macOS)"
+tier = "P0-core"
+release = "1.0"
+source = "docs/adr/005-cross-platform-desktop-and-mcp.md"
+acceptance = "plugins/client-gateway/tests"
+
+[requirements.REQ-CONN-01]
+title = "Рабочие коннекторы с изоляцией отказов: GitLab, Jira, Confluence, Sentry"
+tier = "P1-daily"
+release = "1.0"
+source = "ARCHITECTURE.md"
+acceptance = "product/tests/test_personal_assistant_composition.py"
+
+[requirements.REQ-CONN-02]
+title = "Read-only личные каналы с изоляцией отказов: Mail/Calendar и Telegram"
+tier = "P1-daily"
+release = "1.0"
+source = "ARCHITECTURE.md"
+acceptance = "product/tests/test_personal_assistant_work_sources_wss.py"
+
+[requirements.REQ-VOICE-01]
+title = "Голосовой ввод (STT) и опциональный WS-мост к настольному компаньону StackChan"
+tier = "P1-daily"
+release = "1.0"
+source = "ARCHITECTURE.md"
+acceptance = "plugins/bridge-stackchan/tests"
+
+[requirements.REQ-EVAL-01]
+title = "Кроссплатформенные детерминированные эвалы и автоматические архитектурные инварианты"
+tier = "P0-core"
+release = "1.0"
+source = "docs/experiments/README.md"
+acceptance = "product/tests/test_architecture_invariants.py"
+
+[anti_requirements.ANTI-CODING]
+reason = "Автономный кодинг (Work/Workspace/Executor) сознательно исключён из скоупа Serafima"
+
+[anti_requirements.ANTI-WORKSPACE-CHAT]
+reason = "Многопроектный чат-воркспейс с архивом тредов исключён из скоупа личного ассистента"
+
+[anti_requirements.ANTI-CABINET-DSL]
+reason = "Устаревший многоэкранный кабинет и ui.surface/ui.placement DSL не развиваются"
+
+[anti_requirements.ANTI-AUTO-UPDATER]
+reason = "Встроенный автоапдейтер и дистрибуция для коллег не входят в публичный релиз 1.0"
+
+[anti_requirements.ANTI-NIGHTLY-TG-DEBUG]
+reason = "Ночные отчёты о бенчмарках и дебаг-уведомления в Telegram запрещены (удалены 14.11.2026)"
+
+[anti_requirements.ANTI-CORP-LEAK]
+reason = "В публичном репозитории запрещены корпоративные домены, ключи и личные идентификаторы"

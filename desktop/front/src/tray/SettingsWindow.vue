@@ -88,7 +88,6 @@ onUnmounted(() => {
         :check-git-lab="() => controller.checkGitLab()"
         :confirm-git-lab-review="id => controller.confirmGitLabReview(id)"
         :configure-git-lab-watch="input => controller.configureGitLabWatch(input)"
-        :save-telegram="input => controller.saveTelegram(input)"
         :save-jira="input => controller.saveJira(input)"
         :remove-jira-token="() => controller.removeJiraToken()"
         :check-jira="() => controller.checkJira()"

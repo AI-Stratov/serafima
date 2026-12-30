@@ -21,6 +21,8 @@ class ModelClient:
         tools: list[JsonObject],
         max_output_tokens: int,
         context: CallContext | None = None,
+        *,
+        stream_target: JsonObject | None = None,
     ) -> JsonObject:
         payload = cast(
             JsonObject,
@@ -35,6 +37,8 @@ class ModelClient:
             outbound = json_copy(payload)
         except (ConfigError, ValueError) as exc:
             raise ServiceError("bad_request", str(exc), {}) from exc
+        if stream_target is not None:
+            outbound["stream_target"] = json_copy(stream_target)
         result = await self._caller(outbound, context)
         try:
             validate_complete_output(result, "output")

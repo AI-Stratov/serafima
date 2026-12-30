@@ -43,7 +43,7 @@ async def test_hello_ui_only(tmp_path, monkeypatch):
             "type": "hello",
             "protocol": "serafima.ui.v1",
             "server_id": "ui-gw-test",
-            "features": ["catalog.v1"],
+            "features": ["catalog.v1", "settings.schema.v1"],
             "text_hello": None,
         }
     finally:
@@ -67,7 +67,7 @@ async def test_hello_text_pair_and_ensure(tmp_path, monkeypatch):
     try:
         await session.run()
         hello = json.loads(ws.sent[0])
-        assert hello["features"] == ["catalog.v1", "text.v1"]
+        assert hello["features"] == ["catalog.v1", "settings.schema.v1", "text.v1"]
         assert hello["text_hello"]["server_id"] == "ui-gw-test"
         assert hello["text_hello"]["default_conversation_id"] == "c1"
         assert assistant.ensure_count == 2
@@ -339,6 +339,37 @@ async def test_oversized_other_response_entry_too_large(tmp_path, monkeypatch):
         await session.run()
         response = json.loads(ws.sent[1])
         assert response["error"]["code"] == "entry_too_large"
+    finally:
+        await plugin.close()
+        await env.cancel_spawned()
+
+
+@pytest.mark.asyncio
+async def test_settings_schema_rpc_and_hello_feature(tmp_path, monkeypatch):
+    async def catalog_settings_schema(payload, context=None):
+        return {"schema_version": 1, "sources": [{"instance_id": "suggestions"}]}
+
+    plugin, env, _ = build_ui(
+        tmp_path,
+        monkeypatch,
+        handlers={"catalog_settings_schema": catalog_settings_schema},
+    )
+    await plugin.open()
+    ws = FakeWebSocket(
+        [FakeWebSocket.frame({"rpc_id": "r-ss", "op": "settings.schema", "input": {}})],
+        env=env,
+    )
+    session = UiSession(ws, env, build_ui_hello("ui-gw-test", None))
+    try:
+        await session.run()
+        hello = json.loads(ws.sent[0])
+        assert "settings.schema.v1" in hello["features"]
+        response = json.loads(ws.sent[1])
+        assert response["ok"] is True
+        assert response["result"] == {
+            "schema_version": 1,
+            "sources": [{"instance_id": "suggestions"}],
+        }
     finally:
         await plugin.close()
         await env.cancel_spawned()

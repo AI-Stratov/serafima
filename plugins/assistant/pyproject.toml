@@ -7,7 +7,7 @@ requires-python = ">=3.13,<3.14"
 dependencies = ["serafima-plugin-api>=0.1.1,<0.2", "serafima-plugin-sdk>=0.1.7,<0.2"]
 
 [tool.poetry]
-include = [{ path = "src/serafima_assistant/data/*.txt", format = ["sdist", "wheel"] }, { path = "src/serafima_assistant/data/*.toml", format = ["sdist", "wheel"] }]
+include = [{ path = "src/serafima_assistant/data/*.txt", format = ["sdist", "wheel"] }]
 
 [tool.poetry.dependencies]
 serafima-plugin-api = { path = "../../platform/sdk/packages/plugin-api", develop = true }

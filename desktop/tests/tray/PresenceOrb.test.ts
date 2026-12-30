@@ -2,67 +2,11 @@
 import {flushPromises, mount} from '@vue/test-utils';
 import {afterEach, expect, it, vi} from 'vitest';
 import {nextTick} from 'vue';
-import PresenceOrb from '../../front/src/tray/PresenceOrb.vue';
 import WidgetView from '../../front/src/tray/WidgetView.vue';
 
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-});
-
-it('caps drawing at 30 FPS and cancels each hidden, motion-reduced or unmounted surface', async () => {
-  const pending = new Map<number, FrameRequestCallback>();
-  let id = 0;
-  let now = 0;
-  vi.spyOn(performance, 'now').mockImplementation(() => now);
-  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
-    pending.set(++id, cb);
-    return id;
-  });
-  vi.stubGlobal('cancelAnimationFrame', (id: number) => pending.delete(id));
-  const props = {state: 'idle' as const, level: 0, visible: true, reducedMotion: false, size: 28};
-  const popover = mount(PresenceOrb, {props});
-  const widget = mount(PresenceOrb, {props: {...props, size: 20, visible: false}});
-  const core = popover.findAll('circle')[1]!.element;
-  const draw = vi.spyOn(core, 'setAttribute');
-  async function tick(timestamp: number) {
-    now = timestamp;
-    const callbacks = [...pending.values()];
-    pending.clear();
-    for (const cb of callbacks) cb(now);
-    await nextTick();
-  }
-  try {
-    for (let i = 1; i <= 120; i++) await tick(i * 1000 / 120);
-    expect(draw.mock.calls.filter(([name]) => name === 'r')).toHaveLength(30);
-    await widget.setProps({visible: true});
-    expect(pending.size).toBe(2);
-    await popover.setProps({visible: false});
-    expect(pending.size).toBe(1);
-    await widget.setProps({reducedMotion: true});
-    expect(pending.size).toBe(0);
-    await popover.setProps({visible: true});
-    await popover.setProps({state: 'listening', level: 1});
-    await tick(now + 60);
-    const ring = popover.get('[stroke-dasharray="82 18"]');
-    expect(Number(ring.attributes('r'))).toBeCloseTo(10 + 4 * (1 - Math.exp(-1)));
-    await tick(now + 1000);
-    await popover.setProps({level: 0});
-    await tick(now + 180);
-    expect(Number(ring.attributes('r'))).toBeCloseTo(10 + 4 * Math.exp(-1));
-    await popover.setProps({visible: false, level: 1});
-    await popover.setProps({visible: true});
-    expect(ring.attributes('r')).toBe('14');
-    await popover.setProps({reducedMotion: true});
-    expect(ring.attributes('r')).toBe('12');
-    expect(pending.size).toBe(0);
-    await widget.setProps({state: 'working', reducedMotion: false});
-    expect(pending.size).toBe(1);
-  } finally {
-    widget.unmount();
-    popover.unmount();
-  }
-  expect(pending.size).toBe(0);
 });
 
 it('keeps a newer native voice and visibility event when a late startup snapshot arrives', async () => {

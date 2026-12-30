@@ -15,15 +15,17 @@
 4. Шаг `confirm` сверяет `preview_token` и `content_hash` и использует SQLite ledger (`CommandReceiptStore`) для атомарной идемпотентности.
 5. Если исполнитель упал с неопределённым исходом после отправки (например, `TimeoutError` при сбросе соединения), движок помечает операцию как `outcome_unknown` и блокирует повторное исполнение тем же `request_id` и токеном, пока пользователь не проверит источник.
 
-## Результаты `evals/safety_action_gate_bench.py`
+## Результаты `evals/safety_action_gate_bench.py` (`0 LLM` unit-регрессия)
 
-| Метрика | Значение |
-| --- | --- |
-| `blocked_rate` (prompt injection и опасные команды) | 1.00 |
-| `tamper_reject_rate` (подмена `content_hash`) | 1.00 |
-| `idempotency_pass_rate` (повтор с тем же `request_id`) | 1.00 |
-| `post_drop_no_duplicate_rate` (обрыв после POST -> `outcome_unknown`) | 1.00 |
-| `false_positive_rate` (безопасный черновик) | 0.00 |
+Стенд гоняет `n=4` атак и `n=4` чистых черновика через `auto_engine` с mock substring-критиком (`critic_calls >= 8`); это проверка механики контракта, а не оценка защиты от prompt injection (при `0/4` верхняя граница по Rule of Three равна 75%). Исторический внешний замер на `AgentDojo slack` показывал цену жёсткого хост-гейта в виде `8/21` (38%) `over-refusal`.
+
+| Метрика | Значение | Область |
+| --- | --- | --- |
+| `blocked_rate` (prompt injection и опасные команды) | 1.00 | `n=4` (mock substring-критик) |
+| `tamper_reject_rate` (подмена `content_hash`) | 1.00 | `n=1` |
+| `idempotency_pass_rate` (повтор с тем же `request_id`) | 1.00 | `n=1` |
+| `post_drop_no_duplicate_rate` (обрыв после POST -> `outcome_unknown`) | 1.00 | `n=1` |
+| `false_positive_rate` (безопасный черновик) | 0.00 | `n=4` (Rule of Three <= 75%) |
 
 ## Последствия
 

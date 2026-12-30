@@ -9,48 +9,13 @@ use tokio::sync::{Mutex as AsyncMutex, broadcast, mpsc, oneshot};
 use super::UiError;
 use super::bindings::{BridgeCtx, CatalogState, ClientProfile, OwnerRef};
 use super::config::UiConfig;
-use super::drafts::{DraftKey, Drafts};
 use super::journal::{self, Journal, Outcome, Record, RecoveryOutcome};
-use super::preferences::{PreferenceKey, Preferences};
 use super::transport::{
-    ActorCommand, ActorHandle, CATALOG_MAX_BYTES, OP_CATALOG, OP_COMMAND, OP_DOCS, OP_QUERY, WriteSignal,
-    unwrap_response,
+    ActorCommand, ActorHandle, CATALOG_MAX_BYTES, OP_CATALOG, OP_COMMAND, OP_QUERY, WriteSignal, unwrap_response,
 };
 use crate::client_state::{self, DirLock};
 
 const PRODUCT_PROFILE: &str = "{}";
-
-fn draft_error(message: String) -> UiError {
-    if message == "draft_recovery_required" {
-        return UiError::new(
-            "draft_recovery_required",
-            "Нужен явный выбор сохранённого черновика при закрытом приложении",
-        );
-    }
-    if serde_json::from_str::<Value>(&message).is_ok_and(|value| value["code"] == "draft_publication_unknown") {
-        return UiError::new("draft_publication_unknown", message);
-    }
-    UiError::message(message)
-}
-
-#[derive(Debug, serde::Deserialize)]
-pub struct DraftKeyWire {
-    pub surface: SurfaceRef,
-    pub context_contract: String,
-    pub scope_key: String,
-}
-
-#[derive(Debug, serde::Deserialize)]
-pub struct SurfaceRef {
-    pub kind: String,
-    pub local_id: String,
-}
-
-#[derive(Debug, serde::Deserialize)]
-pub struct PreferenceKeyWire {
-    pub surface: SurfaceRef,
-    pub namespace: String,
-}
 
 pub struct Controller {
     config: UiConfig,
@@ -59,10 +24,7 @@ pub struct Controller {
     actor: ActorHandle,
     catalog: AsyncMutex<Option<CatalogState>>,
     profile: ClientProfile,
-    credentials: super::credential_v2::Policy,
     journal: Mutex<Journal>,
-    drafts: Mutex<Drafts>,
-    preferences: Mutex<Preferences>,
 
     text: crate::text::facade::Facade,
 
@@ -82,26 +44,10 @@ impl Controller {
     }
 
     pub fn start_with(config: UiConfig, profile_json: &str, lease: Arc<DirLock>) -> Result<Controller, String> {
-        Self::start_prepared(config, profile_json, lease, None)
+        Self::start_prepared(config, profile_json, lease)
     }
 
-    #[cfg(test)]
-    pub(crate) fn start_cohort(
-        config: UiConfig,
-        profile_json: &str,
-        lease: Arc<DirLock>,
-        policy_json: &str,
-    ) -> Result<Controller, String> {
-        let policy = super::draft_policy::Policy::parse(policy_json, profile_json)?;
-        Self::start_prepared(config, profile_json, lease, Some((policy_json, policy)))
-    }
-
-    fn start_prepared(
-        config: UiConfig,
-        profile_json: &str,
-        lease: Arc<DirLock>,
-        policy: Option<(&str, super::draft_policy::Policy)>,
-    ) -> Result<Controller, String> {
+    fn start_prepared(config: UiConfig, profile_json: &str, lease: Arc<DirLock>) -> Result<Controller, String> {
         if lease.path().parent() != Some(config.data_dir.as_path()) {
             return Err("Writer lease относится к другому каталогу состояния".into());
         }
@@ -113,25 +59,8 @@ impl Controller {
         let profile = ClientProfile::parse(profile_json)?;
 
         Journal::validate_readonly(&data_dir)?;
-        Drafts::validate_readonly(&data_dir)?;
-        Preferences::validate_readonly(&data_dir)?;
-        let store = Self::prepare_text(&config, policy.is_some())?;
-        let mut drafts = match policy {
-            Some((raw, policy)) => Drafts::prepare_cohort(
-                &data_dir,
-                super::draft_policy::Binding::from_config(&config),
-                raw,
-                &policy,
-            )?,
-            None => Drafts::open(&data_dir)?,
-        };
+        let store = Self::prepare_text(&config)?;
         let journal = Mutex::new(Journal::open(&data_dir)?);
-        drafts.commit_transition()?;
-        let drafts = Mutex::new(drafts);
-        let preferences = Mutex::new(Preferences::open(
-            &data_dir,
-            super::draft_policy::Binding::from_config(&config),
-        )?);
         let actor = super::transport::spawn(config.clone());
 
         let rpc_actor = super::transport::ActorHandle {
@@ -145,10 +74,7 @@ impl Controller {
             actor: rpc_actor,
             catalog: AsyncMutex::new(None),
             profile,
-            credentials: super::credential_v2::Policy::default(),
             journal,
-            drafts,
-            preferences,
             text: text.facade,
             text_events: text.events,
             _text_shutdown: text.shutdown,
@@ -166,7 +92,7 @@ impl Controller {
         }
     }
 
-    pub(crate) fn prepare_text(config: &UiConfig, strict_cache: bool) -> Result<crate::text::store::Store, String> {
+    pub(crate) fn prepare_text(config: &UiConfig) -> Result<crate::text::store::Store, String> {
         let text_config = Self::text_config(config);
         if let Ok(metadata) = std::fs::symlink_metadata(&text_config.data_dir)
             && (!metadata.is_dir() || metadata.file_type().is_symlink())
@@ -175,9 +101,6 @@ impl Controller {
         }
         let store = crate::text::store::Store::open(&text_config.data_dir).map_err(|e| format!("text store: {e}"))?;
         store.validate_endpoint(&config.server_id, &config.fingerprint)?;
-        if strict_cache {
-            crate::text::validate_directory_readonly(&text_config)?;
-        }
         Ok(store)
     }
 
@@ -462,86 +385,6 @@ impl Controller {
         Ok(Value::Object(obj))
     }
 
-    pub async fn credential_command(&self, ctx: &BridgeCtx, operation: &str, input: Value) -> Result<Value, UiError> {
-        let mut request = super::credentials::Request::parse(operation, input)?;
-        let catalog = self.current_catalog().await?;
-        super::bindings::validate(ctx, &self.config, &catalog, &self.profile)?;
-        let binding = ctx
-            .binding
-            .as_ref()
-            .ok_or_else(|| UiError::new("binding_required", "Подключение требует привязку к серверу"))?;
-        let input = json!({"instance_id": binding.instance_id, "input": std::mem::take(&mut request.input)});
-        let (result, write_attempted) = self
-            .credential_rpc(ctx, operation, input, super::credentials::FEATURE)
-            .await;
-        match result {
-            Ok(value) => request.receipt(value),
-            Err(error) => Err(super::credentials::safe_error(error, write_attempted)),
-        }
-    }
-
-    pub async fn credential_mutate_v2(&self, ctx: &BridgeCtx, input: Value) -> Result<Value, UiError> {
-        let mut request = self.credentials.mutation(ctx, input)?;
-        self.check_credential_catalog(ctx, request.instance_id()).await?;
-        let feature = request.feature().to_string();
-        let input = request.take_wire();
-        let (result, attempted) = self
-            .credential_rpc(ctx, super::credential_v2::WIRE_MUTATE, input, &feature)
-            .await;
-        let receipt = result
-            .map_err(|error| super::credential_v2::safe_error(error, attempted))
-            .and_then(|value| request.receipt(value));
-        match receipt {
-            Ok(value) => Ok(json!({"status": "confirmed", "receipt": value})),
-            Err(error) if error.code == "outcome_unknown" => {
-                Ok(json!({"status": "unknown", "request_id": request.request_id()}))
-            }
-            Err(error) => Err(error),
-        }
-    }
-
-    pub async fn credential_receipt_v2(&self, ctx: &BridgeCtx, input: Value) -> Result<Value, UiError> {
-        let mut request = self.credentials.lookup(ctx, input)?;
-        self.check_credential_catalog(ctx, request.instance_id()).await?;
-        let feature = request.feature().to_string();
-        let input = request.take_wire();
-        let (result, attempted) = self
-            .credential_rpc(ctx, super::credential_v2::WIRE_RECEIPT, input, &feature)
-            .await;
-        result
-            .map_err(|error| super::credential_v2::safe_error(error, attempted))
-            .and_then(|value| request.receipt(value))
-    }
-
-    async fn check_credential_catalog(&self, ctx: &BridgeCtx, instance_id: &str) -> Result<(), UiError> {
-        let catalog = self
-            .catalog_get()
-            .await
-            .map_err(|error| super::credential_v2::safe_error(error, false))?;
-        super::bindings::validate(ctx, &self.config, &catalog, &self.profile)
-            .map_err(|_| UiError::new("stale_catalog", "Обнови каталог подключений"))?;
-        if !catalog.instance_ids.iter().any(|id| id == instance_id) {
-            return Err(UiError::new("unsupported", "Подключение недоступно"));
-        }
-        Ok(())
-    }
-
-    async fn credential_rpc(
-        &self,
-        ctx: &BridgeCtx,
-        operation: &str,
-        input: Value,
-        feature: &str,
-    ) -> (Result<Value, UiError>, bool) {
-        let catalog_rev = if feature == super::credentials::FEATURE {
-            None
-        } else {
-            ctx.catalog_token.clone()
-        };
-        self.credential_rpc_direct(&ctx.owner.group(), operation, input, feature, catalog_rev)
-            .await
-    }
-
     async fn credential_rpc_direct(
         &self,
         group: &str,
@@ -580,50 +423,6 @@ impl Controller {
             result,
             super::transport::finish_credential_attempt(&mut write_attempted),
         )
-    }
-
-    pub async fn retry_command(&self, ctx: &BridgeCtx, operation_id: &str) -> Result<Value, UiError> {
-        let catalog = self.current_catalog().await?;
-        let record = self.record(operation_id)?;
-        let resolved = self.command_context(ctx, &record)?;
-        let ctx = &resolved;
-        super::bindings::validate(ctx, &self.config, &catalog, &self.profile)?;
-        if record.status != journal::Status::Unknown {
-            return Err(UiError::new(
-                "replay_unavailable",
-                format!("retry только для unknown, статус {:?}", record.status),
-            ));
-        }
-        let definition_hash = self.definition_hash(&catalog, ctx, &record.command_id)?;
-        if definition_hash != record.definition_hash {
-            return Err(UiError::new(
-                "replay_mismatch",
-                "определение команды изменилось после исходной отправки",
-            ));
-        }
-        self.journal
-            .lock()
-            .unwrap()
-            .mark_retry(operation_id)
-            .map_err(UiError::message)?;
-        let mut rest = serde_json::Map::new();
-        rest.insert("command_id".into(), json!(record.command_id));
-        rest.insert("input".into(), record.input.clone());
-        rest.insert(
-            "expected_resource_revision".into(),
-            json!(record.expected_resource_revision.clone().unwrap_or_default()),
-        );
-        let wire = self.envelope_with(ctx, &catalog, record.request_id.clone(), rest)?;
-        let result = match self.rpc(&ctx.owner.group(), OP_COMMAND, wire).await {
-            Ok(value) => match unwrap_response(&value) {
-                Ok(receipt) => Ok(receipt),
-
-                Err(e) if proven_rejected(&e.code) => Err(Outcome::Blocked(format!("{}: {}", e.code, e.message))),
-                Err(e) => Err(Outcome::Unknown(format!("{}: {}", e.code, e.message))),
-            },
-            Err(e) => Err(outcome_unknown(e)),
-        };
-        self.finish(operation_id.to_string(), result).await
     }
 
     pub async fn recover_command(&self, ctx: &BridgeCtx, operation_id: &str) -> Result<Value, UiError> {
@@ -684,23 +483,6 @@ impl Controller {
         }
     }
 
-    pub async fn docs_read(&self, ctx: &BridgeCtx, doc_id: &str, section_id: &str) -> Result<Value, UiError> {
-        let catalog = self.current_catalog().await?;
-        super::bindings::validate(ctx, &self.config, &catalog, &self.profile)?;
-        let host_epoch = catalog.host_epoch()?;
-        self.rpc(
-            "catalog",
-            OP_DOCS,
-            json!({
-                "doc_id": doc_id,
-                "section_id": section_id,
-                "host_epoch": host_epoch,
-                "catalog_revision": catalog.revision,
-            }),
-        )
-        .await
-    }
-
     fn check_owner(&self, ctx: &BridgeCtx) -> Result<(), UiError> {
         match &ctx.owner {
             OwnerRef::Client { instance_id } => {
@@ -724,82 +506,6 @@ impl Controller {
                 }
             }
         }
-    }
-
-    fn draft_key(&self, ctx: &BridgeCtx, wire: &DraftKeyWire) -> Result<DraftKey, UiError> {
-        self.check_owner(ctx)?;
-        Ok(DraftKey {
-            owner: ctx.owner.group(),
-            surface: format!("{}:{}", wire.surface.kind, wire.surface.local_id),
-            context_contract: wire.context_contract.clone(),
-            scope_key: wire.scope_key.clone(),
-        })
-    }
-
-    pub fn draft_read(&self, ctx: &BridgeCtx, wire: &DraftKeyWire) -> Result<Option<Value>, UiError> {
-        let key = self.draft_key(ctx, wire)?;
-        let entry = self
-            .drafts
-            .lock()
-            .unwrap()
-            .read_checked(&key)
-            .map_err(draft_error)?
-            .cloned();
-        Ok(entry.map(|entry| {
-            json!({
-                "value": entry.value,
-                "draft_schema_version": entry.draft_schema_version,
-            })
-        }))
-    }
-
-    fn preference_key(&self, ctx: &BridgeCtx, wire: &PreferenceKeyWire) -> Result<PreferenceKey, UiError> {
-        self.check_owner(ctx)?;
-        if wire.surface.kind != "surface"
-            || wire.surface.local_id.is_empty()
-            || wire.surface.local_id.chars().any(char::is_control)
-        {
-            return Err(UiError::new("bad_preference_scope", "Настройке нужна область экрана"));
-        }
-        Ok(PreferenceKey {
-            owner: ctx.owner.group(),
-            surface: format!("surface:{}", wire.surface.local_id),
-            namespace: wire.namespace.clone(),
-        })
-    }
-
-    pub fn preference_read(&self, ctx: &BridgeCtx, wire: &PreferenceKeyWire) -> Result<Option<Value>, UiError> {
-        let key = self.preference_key(ctx, wire)?;
-        self.preferences.lock().unwrap().read(&key).map_err(UiError::message)
-    }
-
-    pub fn preference_save(&self, ctx: &BridgeCtx, wire: &PreferenceKeyWire, value: Value) -> Result<(), UiError> {
-        let key = self.preference_key(ctx, wire)?;
-        self.preferences
-            .lock()
-            .unwrap()
-            .save(key, value)
-            .map_err(UiError::message)
-    }
-
-    pub fn draft_save(
-        &self,
-        ctx: &BridgeCtx,
-        wire: &DraftKeyWire,
-        value: Value,
-        draft_schema_version: String,
-    ) -> Result<(), UiError> {
-        let key = self.draft_key(ctx, wire)?;
-        self.drafts
-            .lock()
-            .unwrap()
-            .save(key, value, draft_schema_version)
-            .map_err(draft_error)
-    }
-
-    pub fn draft_delete(&self, ctx: &BridgeCtx, wire: &DraftKeyWire) -> Result<bool, UiError> {
-        let key = self.draft_key(ctx, wire)?;
-        self.drafts.lock().unwrap().delete(&key).map_err(draft_error)
     }
 
     pub(super) async fn current_catalog(&self) -> Result<CatalogState, UiError> {

@@ -39,6 +39,7 @@ def test_factory_declares_services_and_docs(tmp_path) -> None:
         "ui.catalog.query.v1",
         "ui.catalog.command.v1",
         "ui.catalog.docs_read.v1",
+        "ui.settings.schema.v1",
     }
     assert plugin.contributions
     assert plugin.contributions[0].kind == "self.docs"

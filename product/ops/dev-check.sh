@@ -6,6 +6,9 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:${PATH}"
 SCRIPT_REALPATH="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "${BASH_SOURCE[0]}")"
 ROOT="$(cd "$(dirname "${SCRIPT_REALPATH}")/../.." && pwd)"
 PY="${ROOT}/product/.venv/bin/python"
+if [[ ! -x "${PY}" && -x "${ROOT}/product/.venv/Scripts/python.exe" ]]; then
+  PY="${ROOT}/product/.venv/Scripts/python.exe"
+fi
 if [[ -d /opt/homebrew/bin ]]; then
   export PATH="/opt/homebrew/bin:/opt/homebrew/opt/rustup/bin:${PATH}"
 fi
@@ -14,6 +17,34 @@ if [[ ! -x "${PY}" ]]; then
   echo "Не найден ${PY}" >&2
   exit 1
 fi
+
+MODE="full"
+PKG_TARGET=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --invariants)
+      MODE="invariants"
+      shift
+      ;;
+    --fast)
+      MODE="fast"
+      shift
+      ;;
+    --pkg)
+      MODE="pkg"
+      PKG_TARGET="${2:-}"
+      if [[ -z "${PKG_TARGET}" ]]; then
+        echo "Использование: $0 --pkg <name>" >&2
+        exit 2
+      fi
+      shift 2
+      ;;
+    *)
+      echo "Неизвестный аргумент: $1" >&2
+      exit 2
+      ;;
+  esac
+done
 
 find_tool() {
   local name="$1"
@@ -49,10 +80,51 @@ find_tool() {
   return 1
 }
 
+require_tool() {
+  local name="$1"
+  local found=""
+  if found="$(find_tool "${name}")"; then
+    echo "${found}"
+    return 0
+  fi
+  echo "ОШИБКА: ${name} не найден (fail-closed проверка)" >&2
+  return 1
+}
+
+resolve_flake8() {
+  if FLAKE8_BIN="$(find_tool pflake8)"; then
+    echo "${FLAKE8_BIN}|pyproject"
+    return 0
+  fi
+  if FLAKE8_BIN="$(find_tool flake8)"; then
+    if [[ -f "${ROOT}/plugins/.flake8" ]]; then
+      echo "${FLAKE8_BIN}|dotfile"
+    else
+      echo "${FLAKE8_BIN}|inline"
+    fi
+    return 0
+  fi
+  echo "ОШИБКА: flake8/pflake8 не найден (fail-closed проверка)" >&2
+  return 1
+}
+
+run_flake8() {
+  local spec="$1"
+  shift
+  local bin="${spec%%|*}"
+  local kind="${spec#*|}"
+  case "${kind}" in
+    pyproject) "${bin}" --config pyproject.toml "$@" ;;
+    dotfile) "${bin}" --config .flake8 "$@" ;;
+    inline) "${bin}" --max-line-length=140 --extend-ignore=E203,W503,E402,B903 "$@" ;;
+  esac
+}
+
 SDK_SRCS=(
   platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/contracts/_primitives.py
   platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/contracts/action_gate.py
   platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/contracts/memory.py
+  platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/contracts/schemas.py
   platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/clients/memory.py
   platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/action_gate.py
   platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/bindings.py
@@ -74,6 +146,7 @@ SDK_TESTS=(
   platform/sdk/packages/plugin-sdk/tests/test_cross_platform_fs.py
   platform/sdk/packages/plugin-sdk/tests/test_harness.py
   platform/sdk/packages/plugin-sdk/tests/test_memory_contracts.py
+  platform/sdk/packages/plugin-sdk/tests/test_pydantic_contracts.py
   platform/sdk/packages/plugin-sdk/tests/test_round3_sdk.py
 )
 
@@ -82,7 +155,6 @@ FULL_PLUGIN_PACKAGES=(
   memory-engine-fts
   company-context
   suggestions
-  procedures
   bridge-stackchan
   integration-confluence
   integration-jira
@@ -126,6 +198,8 @@ PRODUCT_SRCS=(
   composition/_types.py
   composition/personal_assistant.py
   serve_personal_assistant.py
+  settings.py
+  ops/_demo_transport.py
   ops/check-public-hygiene.py
   ops/run-personal-assistant-demo.py
 )
@@ -135,6 +209,8 @@ PRODUCT_TESTS=(
   tests/sc_common.py
   tests/text_common.py
   tests/test_architecture_invariants.py
+  tests/test_chaos_proxy.py
+  tests/test_settings.py
   tests/test_personal_assistant_composition.py
   tests/test_personal_assistant_wss.py
   tests/test_personal_assistant_jira_wss.py
@@ -145,18 +221,54 @@ PRODUCT_TESTS=(
   tests/test_upgrade_connections.py
 )
 
+if [[ "${MODE}" == "invariants" ]]; then
+  echo "=== Гигиена и архитектурные инварианты ==="
+  "${PY}" "${ROOT}/product/ops/check-public-hygiene.py"
+  (cd "${ROOT}/product" && "${PY}" -m pytest tests/test_architecture_invariants.py)
+  exit 0
+fi
+
+if [[ "${MODE}" == "fast" ]]; then
+  echo "=== Быстрая L0-проверка (гигиена, инварианты, SDK, evals) ==="
+  "${PY}" "${ROOT}/product/ops/check-public-hygiene.py"
+  (cd "${ROOT}/product" && "${PY}" -m pytest tests/test_architecture_invariants.py tests/test_chaos_proxy.py)
+  "${PY}" -m pytest "${SDK_TESTS[@]/#/${ROOT}/}"
+  bash "${ROOT}/scripts/run-evals.sh"
+  echo "=== fast-check завершён успешно ==="
+  exit 0
+fi
+
+if [[ "${MODE}" == "pkg" ]]; then
+  MYPY="$(require_tool mypy)"
+  FLAKE8_SPEC="$(resolve_flake8)"
+  echo "=== Прицельная проверка пакета: ${PKG_TARGET} ==="
+  if [[ -d "${ROOT}/plugins/${PKG_TARGET}" ]]; then
+    (cd "${ROOT}/plugins/${PKG_TARGET}" && "${PY}" -m pytest tests)
+    (cd "${ROOT}/plugins" && "${MYPY}" --config-file pyproject.toml "${PKG_TARGET}/src")
+    (cd "${ROOT}/plugins" && run_flake8 "${FLAKE8_SPEC}" "${PKG_TARGET}/src")
+  elif [[ "${PKG_TARGET}" == "platform/sdk" ]]; then
+    "${PY}" -m pytest "${SDK_TESTS[@]/#/${ROOT}/}"
+    (cd "${ROOT}" && "${MYPY}" --config-file platform/sdk/pyproject.toml "${SDK_SRCS[@]}")
+    (cd "${ROOT}/platform/sdk" && run_flake8 "${FLAKE8_SPEC}" packages/plugin-sdk/src)
+  elif [[ "${PKG_TARGET}" == "platform/host" ]]; then
+    (cd "${ROOT}/platform/host" && "${PY}" -m pytest -o addopts="" tests/unit/runtime)
+  elif [[ "${PKG_TARGET}" == "product" ]]; then
+    (cd "${ROOT}/product" && "${PY}" -m pytest tests/test_architecture_invariants.py tests/test_chaos_proxy.py tests/test_settings.py tests/test_personal_assistant_composition.py)
+    (cd "${ROOT}/product" && "${MYPY}" --config-file pyproject.toml "${PRODUCT_SRCS[@]}")
+    (cd "${ROOT}/product" && run_flake8 "${FLAKE8_SPEC}" "${PRODUCT_SRCS[@]}")
+  else
+    echo "ОШИБКА: неизвестный пакет '${PKG_TARGET}' (ожидается имя из plugins/, platform/sdk, platform/host или product)" >&2
+    exit 1
+  fi
+  echo "=== Проверка ${PKG_TARGET} завершена успешно ==="
+  exit 0
+fi
+
 echo "=== 0. Проверка публичной гигиены монорепо ==="
 "${PY}" "${ROOT}/product/ops/check-public-hygiene.py"
 
 echo "=== 1. Тесты SDK и плагинов personal-assistant ==="
-"${PY}" -m pytest \
-  "${ROOT}/platform/sdk/packages/plugin-sdk/tests/test_action_gate.py" \
-  "${ROOT}/platform/sdk/packages/plugin-sdk/tests/test_citations.py" \
-  "${ROOT}/platform/sdk/packages/plugin-sdk/tests/test_connection_store.py" \
-  "${ROOT}/platform/sdk/packages/plugin-sdk/tests/test_cross_platform_fs.py" \
-  "${ROOT}/platform/sdk/packages/plugin-sdk/tests/test_harness.py" \
-  "${ROOT}/platform/sdk/packages/plugin-sdk/tests/test_memory_contracts.py" \
-  "${ROOT}/platform/sdk/packages/plugin-sdk/tests/test_round3_sdk.py"
+"${PY}" -m pytest "${SDK_TESTS[@]/#/${ROOT}/}"
 for pkg in "${FULL_PLUGIN_PACKAGES[@]}"; do
   (cd "${ROOT}/plugins/${pkg}" && "${PY}" -m pytest tests)
 done
@@ -164,11 +276,12 @@ done
 (cd "${ROOT}/plugins/client-gateway" && "${PY}" -m pytest tests)
 (cd "${ROOT}/plugins/assistant" && "${PY}" -m pytest tests)
 
-echo "=== 2. Архитектурные инварианты, композиция и WSS на настоящем Host ==="
+echo "=== 2. Архитектурные инварианты, композиция, WSS на настоящем Host и evals ==="
 (
   cd "${ROOT}/product"
   "${PY}" -m pytest \
     tests/test_architecture_invariants.py \
+    tests/test_chaos_proxy.py \
     tests/test_personal_assistant_composition.py \
     tests/test_personal_assistant_wss.py \
     tests/test_personal_assistant_jira_wss.py \
@@ -184,51 +297,33 @@ PLUGIN_LINT_TARGETS=("${FULL_PLUGIN_PACKAGES[@]/%//src}" "${PARTIAL_PLUGIN_SRCS[
 
 SERAFIMA_MODEL_ENDPOINT_URL= SERAFIMA_MODEL_BASE_URL= SERAFIMA_AGENT_ENGINE=basic "${PY}" "${ROOT}/product/ops/run-personal-assistant-demo.py" --smoke
 SERAFIMA_MODEL_ENDPOINT_URL= SERAFIMA_MODEL_BASE_URL= SERAFIMA_AGENT_ENGINE=langgraph "${PY}" "${ROOT}/product/ops/run-personal-assistant-demo.py" --smoke
+bash "${ROOT}/scripts/run-evals.sh"
 
-echo "=== 3. Проверка типов и стиля Python ==="
-if MYPY="$(find_tool mypy)"; then
-  (cd "${ROOT}" && "${MYPY}" --config-file platform/sdk/pyproject.toml "${SDK_SRCS[@]}")
-  (cd "${ROOT}/plugins" && "${MYPY}" --config-file pyproject.toml "${PLUGIN_LINT_TARGETS[@]}")
-  (cd "${ROOT}/product" && "${MYPY}" --config-file pyproject.toml "${PRODUCT_SRCS[@]}")
-else
-  echo "mypy не найден, пропуск"
-fi
+echo "=== 3. Проверка типов и стиля Python (fail-closed) ==="
+MYPY="$(require_tool mypy)"
+(cd "${ROOT}" && "${MYPY}" --config-file platform/sdk/pyproject.toml "${SDK_SRCS[@]}")
+(cd "${ROOT}/plugins" && "${MYPY}" --config-file pyproject.toml "${PLUGIN_LINT_TARGETS[@]}")
+(cd "${ROOT}/product" && "${MYPY}" --config-file pyproject.toml "${PRODUCT_SRCS[@]}")
 
-if FLAKE8="$(find_tool pflake8)"; then
-  FLAKE8_ARGS=(--config pyproject.toml)
-elif FLAKE8="$(find_tool flake8)"; then
-  if [[ -f "${ROOT}/plugins/.flake8" ]]; then
-    FLAKE8_ARGS=(--config .flake8)
-  else
-    FLAKE8_ARGS=(--max-line-length=140 --extend-ignore=E203,W503,E402,B903)
-  fi
-else
-  FLAKE8=""
-fi
+FLAKE8_SPEC="$(resolve_flake8)"
+(cd "${ROOT}/platform/sdk" && run_flake8 "${FLAKE8_SPEC}" packages/plugin-sdk/src)
+(cd "${ROOT}/plugins" && run_flake8 "${FLAKE8_SPEC}" "${PLUGIN_LINT_TARGETS[@]}")
+(cd "${ROOT}/product" && run_flake8 "${FLAKE8_SPEC}" "${PRODUCT_SRCS[@]}")
+(cd "${ROOT}/product" && run_flake8 "${FLAKE8_SPEC}" ../evals)
 
-if [[ -n "${FLAKE8}" ]]; then
-  (cd "${ROOT}/platform/sdk" && "${FLAKE8}" "${FLAKE8_ARGS[@]}" packages/plugin-sdk/src)
-  (cd "${ROOT}/plugins" && "${FLAKE8}" "${FLAKE8_ARGS[@]}" "${PLUGIN_LINT_TARGETS[@]}")
-  (cd "${ROOT}/product" && "${FLAKE8}" "${FLAKE8_ARGS[@]}" "${PRODUCT_SRCS[@]}")
-else
-  echo "flake8 не найден, пропуск"
-fi
-
-if BLACK="$(find_tool black)"; then
-  BLACK_TARGETS=(
-    "${SDK_SRCS[@]}"
-    "${SDK_TESTS[@]}"
-    "${FULL_PLUGIN_PACKAGES[@]/#/plugins/}"
-    "${PARTIAL_PLUGIN_SRCS[@]/#/plugins/}"
-    plugins/integration-gitlab/tests/test_assistant_bridges.py
-    plugins/client-gateway/tests/test_ui_push.py
-    "${PRODUCT_SRCS[@]/#/product/}"
-    "${PRODUCT_TESTS[@]/#/product/}"
-  )
-  (cd "${ROOT}" && "${BLACK}" --check "${BLACK_TARGETS[@]}")
-else
-  echo "black не найден, пропуск"
-fi
+BLACK="$(require_tool black)"
+BLACK_TARGETS=(
+  "${SDK_SRCS[@]}"
+  "${SDK_TESTS[@]}"
+  "${FULL_PLUGIN_PACKAGES[@]/#/plugins/}"
+  "${PARTIAL_PLUGIN_SRCS[@]/#/plugins/}"
+  plugins/integration-gitlab/tests/test_assistant_bridges.py
+  plugins/client-gateway/tests/test_ui_push.py
+  "${PRODUCT_SRCS[@]/#/product/}"
+  "${PRODUCT_TESTS[@]/#/product/}"
+  evals
+)
+(cd "${ROOT}" && "${BLACK}" --check "${BLACK_TARGETS[@]}")
 
 if [[ -d "${ROOT}/desktop/node_modules" ]] && command -v npm >/dev/null 2>&1; then
   echo "=== 4. Проверка desktop tray (TypeScript / Vitest / Rust) ==="

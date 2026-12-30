@@ -3,12 +3,12 @@ import hashlib
 import pytest
 import pytest_asyncio
 
+from _stubs import StubCaller
 from conftest import PLUGIN_ID, command_envelope, query_envelope
 from serafima_plugin_api import CompositionSnapshot, ServiceError
 from serafima_plugin_sdk import (
     CatalogAdapter,
     PluginHarness,
-    StubCaller,
     assert_error,
     assert_result,
 )

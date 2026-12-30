@@ -13,12 +13,9 @@ from serafima_plugin_sdk import PluginHarness
 pytestmark = pytest.mark.asyncio
 
 MODEL = "model.complete.v0"
-LIST = "tools.list.v1"
+LIST = "tools.list.v2"
 CALL = "tools.call.v1"
 EXECUTE = "agent.execute.v1"
-V0_LIST = "tools.list.v0"
-V0_CALL = "tools.call.v0"
-V0_EXECUTE = "agent.execute.v0"
 VECTORS = Path(__file__).parent / "data" / "work-vectors.json"
 TOOLS = [
     {
@@ -38,7 +35,6 @@ ENVELOPE = {
     "turn_id": "turn-1",
     "reply_to": "fixture/owner_a",
 }
-_MISSING = object()
 
 
 def history(tag="one"):
@@ -75,19 +71,29 @@ def request(invocation=ENVELOPE):
 
 
 class RecordingServices:
-    def __init__(self, models=(), tools=(), invocation=_MISSING, catalog=None):
-        self.v1 = invocation is not _MISSING
-        self.list_payload = {"invocation_context": invocation} if self.v1 else {}
+    def __init__(self, models=(), tools=(), invocation=None, catalog=None):
+        self.list_payload = {"invocation_context": invocation}
         self.catalog = TOOLS if catalog is None else catalog
-        self.outcomes = {MODEL: list(models)}
-        self.outcomes[CALL if self.v1 else V0_CALL] = list(tools)
+        self.outcomes = {MODEL: list(models), CALL: list(tools)}
         self.records = []
 
     async def __call__(self, ref, payload, context):
         self.records.append((ref.contract, copy.deepcopy(payload), context))
-        if ref.contract in (LIST, V0_LIST):
+        if ref.contract == LIST:
             assert payload == self.list_payload
-            return {"tools": copy.deepcopy(self.catalog)}
+            providers = (
+                [
+                    {
+                        "provider_instance_id": "p1",
+                        "tool_names": [item["name"] for item in self.catalog],
+                        "status": "available",
+                        "reason": None,
+                    }
+                ]
+                if self.catalog
+                else []
+            )
+            return {"tools": copy.deepcopy(self.catalog), "providers": providers}
         assert ref.contract in self.outcomes
         assert self.outcomes[ref.contract], f"Лишний вызов {ref.contract}"
         outcome = self.outcomes[ref.contract].pop(0)
@@ -102,26 +108,12 @@ class RecordingServices:
 
 
 def agent(tmp_path, services, **limits):
-    from serafima_agent_basic.plugin import create_with_context
+    from serafima_agent_basic.plugin import create_available
 
     config = {"max_model_calls": 4, "max_tool_calls": 8, "max_output_tokens": 512}
     config.update(limits)
     return PluginHarness(
-        create_with_context,
-        config,
-        "agent",
-        tmp_path / "state",
-        identify_package("serafima-agent-basic", "serafima_agent_basic"),
-        stubs={"model": services, "tools_list": services, "tools_call": services},
-    )
-
-
-def agent_v0(tmp_path, services):
-    from serafima_agent_basic.plugin import create
-
-    config = {"max_model_calls": 4, "max_tool_calls": 8, "max_output_tokens": 512}
-    return PluginHarness(
-        create,
+        create_available,
         config,
         "agent",
         tmp_path / "state",
@@ -153,11 +145,11 @@ async def test_factory_shape_is_exact(tmp_path):
         assert instance["provides"] == ["agent.execute.v1"]
         assert instance["requires"] == {
             "model": "model.complete.v0",
-            "tools_list": "tools.list.v1",
+            "tools_list": "tools.list.v2",
             "tools_call": "tools.call.v1",
         }
         with pytest.raises(ServiceError) as error:
-            await harness.invoke(V0_EXECUTE, {"messages": history()})
+            await harness.invoke("agent.execute.v0", {"messages": history()})
     assert error.value.code == "unsupported"
     assert services.records == []
 
@@ -222,7 +214,16 @@ async def test_envelope_passthrough_exact_and_isolated(tmp_path):
         },
     ]
     for payload in services.calls(MODEL):
-        assert set(payload) == {"messages", "tools", "max_output_tokens"}
+        assert set(payload) == {
+            "messages",
+            "tools",
+            "max_output_tokens",
+            "stream_target",
+        }
+        assert payload["stream_target"] == {
+            "conversation_id": "conv-1",
+            "turn_id": "turn-1",
+        }
         assert payload["tools"] == TOOLS
         assert payload["max_output_tokens"] == 512
     assert first["text"] == " готово "
@@ -293,19 +294,6 @@ async def test_invocation_context_byte_boundary(tmp_path, index):
     assert services.calls(MODEL) == [
         {"messages": history(), "tools": TOOLS, "max_output_tokens": 512}
     ]
-
-
-async def test_v0_create_never_sees_envelope(tmp_path):
-    services = RecordingServices([response(assistant("готово"))])
-    async with agent_v0(tmp_path, services) as harness:
-        with pytest.raises(ServiceError) as error:
-            await harness.invoke(V0_EXECUTE, request())
-        assert error.value.code == "bad_request"
-        assert services.records == []
-        output = await harness.invoke(V0_EXECUTE, {"messages": history()})
-    assert output["text"] == "готово"
-    assert services.calls(V0_LIST) == [{}]
-    assert services.calls(V0_CALL) == []
 
 
 async def test_duplicate_catalog_names_rejected_before_model(tmp_path):
@@ -499,7 +487,16 @@ async def test_concurrent_executes_are_isolated(tmp_path):
     async def model(payload, context):
         tag = payload["messages"][1]["content"]
         assert context is contexts[tag]
-        assert set(payload) == {"messages", "tools", "max_output_tokens"}
+        assert set(payload) == {
+            "messages",
+            "tools",
+            "max_output_tokens",
+            "stream_target",
+        }
+        assert payload["stream_target"] == {
+            "conversation_id": "conv-1",
+            "turn_id": "turn-1",
+        }
         assert payload["tools"] == TOOLS
         assert payload["max_output_tokens"] == 512
         if len(payload["messages"]) == 2:

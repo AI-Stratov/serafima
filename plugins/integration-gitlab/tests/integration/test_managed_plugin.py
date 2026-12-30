@@ -12,7 +12,7 @@ from serafima_plugin_sdk import PluginHarness, assert_result, compile_ui_catalog
 from serafima_gitlab import managed
 from serafima_gitlab.connection import ManagedConnectionStore
 from serafima_gitlab.infrastructure.http import GitLabHttp
-from serafima_gitlab.plugin import create_managed
+from serafima_gitlab.managed import create_managed
 
 from test_reader import GitLabFixture, ROOT
 
@@ -308,7 +308,6 @@ async def test_managed_catalog_exposes_only_nonsecret_writer_and_real_docs(
         snapshot = harness.snapshot()
         core = compile_ui_catalog(snapshot, ["gitlab"])
         assert [row["command_id"] for row in core.command_definitions] == [
-            "recheck_unknown",
             "set_review_deadline",
             "watch_configure",
             "watch_configure_scope",
@@ -321,9 +320,6 @@ async def test_managed_catalog_exposes_only_nonsecret_writer_and_real_docs(
             "watch_status",
             "inbox",
             "inbox_report",
-            "manual_reviews",
-            "recheck_status",
-            "review_report",
         }
         common = {
             "request_id": "query-1",

@@ -37,12 +37,6 @@ def empty_object_input(value: object, where: str) -> JsonObject:
     return strict_object(value, set(), where)
 
 
-def bounded_nonblank_text(value: object, where: str, maximum: int = 200) -> str:
-    if not isinstance(value, str) or not value.strip() or len(value) > maximum:
-        raise ConfigError(f"{where}: требуется строка длиной 1..{maximum}")
-    return value
-
-
 def bounded_array(value: object, where: str, maximum: int = 10000) -> list[JsonObject]:
     if not isinstance(value, list) or len(value) > maximum:
         raise ConfigError(f"{where}: требуется массив не длиннее {maximum}")

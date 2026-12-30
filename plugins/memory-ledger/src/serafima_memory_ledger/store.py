@@ -1,8 +1,7 @@
-"""SQLite WAL append-only store for memory_units, engine_cursors, and extraction_cache."""
+"""SQLite WAL append-only store for memory_units and engine_cursors."""
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import json
 import sqlite3
@@ -34,7 +33,7 @@ REDACTED_MARKER = "[REDACTED]"
 
 
 class MemoryLedgerStore:
-    """Append-only canonical SQLite store owning memory_units, cursors, and extraction_cache."""
+    """Append-only canonical SQLite store owning memory_units and engine_cursors."""
 
     def __init__(self, state_dir: Path) -> None:
         self._db_path = Path(state_dir) / "memory_ledger.sqlite3"
@@ -122,27 +121,6 @@ class MemoryLedgerStore:
                     config_hash       TEXT    NOT NULL,
                     error_detail      TEXT
                 )
-                """
-            )
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS extraction_cache (
-                    cache_key         TEXT    PRIMARY KEY,
-                    content_hash      TEXT    NOT NULL,
-                    extractor_kind    TEXT    NOT NULL,
-                    model_id          TEXT    NOT NULL,
-                    prompt_version    TEXT    NOT NULL,
-                    payload_blob      BLOB    NOT NULL,
-                    token_cost_in     INTEGER NOT NULL DEFAULT 0,
-                    token_cost_out    INTEGER NOT NULL DEFAULT 0,
-                    created_at        INTEGER NOT NULL
-                )
-                """
-            )
-            conn.execute(
-                """
-                CREATE INDEX IF NOT EXISTS idx_cache_hash_kind
-                ON extraction_cache(content_hash, extractor_kind)
                 """
             )
             self._receipts.ensure_schema(conn)
@@ -798,13 +776,9 @@ class MemoryLedgerStore:
         cursors = conn.execute(
             "SELECT * FROM engine_cursors ORDER BY engine_id ASC"
         ).fetchall()
-        cache_count = conn.execute(
-            "SELECT COUNT(*) AS cnt FROM extraction_cache"
-        ).fetchone()["cnt"]
         return {
             "total_units": int(stats["total"]),
             "head_seq": int(stats["head_seq"]),
-            "extraction_cache_entries": int(cache_count),
             "engines": [
                 {
                     "engine_id": row["engine_id"],
@@ -879,76 +853,6 @@ class MemoryLedgerStore:
                 ),
             )
         return self.get_cursor(engine_id)
-
-    @staticmethod
-    def _cache_key(
-        content_hash: str, extractor_kind: str, model_id: str, prompt_version: str
-    ) -> str:
-        raw = f"{content_hash}|{extractor_kind}|{model_id}|{prompt_version}"
-        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
-
-    def cache_get(
-        self,
-        *,
-        content_hash: str,
-        extractor_kind: str,
-        model_id: str,
-        prompt_version: str,
-    ) -> JsonObject:
-        conn = self._require()
-        key = self._cache_key(content_hash, extractor_kind, model_id, prompt_version)
-        row = conn.execute(
-            "SELECT payload_blob FROM extraction_cache WHERE cache_key = ?",
-            (key,),
-        ).fetchone()
-        if row is None:
-            return {"found": False, "cache_key": key, "payload_b64": None}
-        b64 = base64.b64encode(bytes(row["payload_blob"])).decode("ascii")
-        return {"found": True, "cache_key": key, "payload_b64": b64}
-
-    def cache_put(
-        self,
-        *,
-        content_hash: str,
-        extractor_kind: str,
-        model_id: str,
-        prompt_version: str,
-        payload_b64: str,
-        token_cost_in: int,
-        token_cost_out: int,
-    ) -> JsonObject:
-        conn = self._require()
-        try:
-            blob = base64.b64decode(payload_b64.encode("ascii"), validate=True)
-        except ValueError as exc:
-            raise ServiceError(
-                "bad_request", "payload_b64 должен быть корректным base64", {}
-            ) from exc
-        key = self._cache_key(content_hash, extractor_kind, model_id, prompt_version)
-        now_ms = time.time_ns() // 1_000_000
-        with immediate_transaction(conn):
-            conn.execute(
-                """
-                INSERT INTO extraction_cache (
-                    cache_key, content_hash, extractor_kind, model_id,
-                    prompt_version, payload_blob, token_cost_in, token_cost_out, created_at
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(cache_key) DO NOTHING
-                """,
-                (
-                    key,
-                    content_hash,
-                    extractor_kind,
-                    model_id,
-                    prompt_version,
-                    blob,
-                    token_cost_in,
-                    token_cost_out,
-                    now_ms,
-                ),
-            )
-        return {"found": True, "cache_key": key, "payload_b64": payload_b64}
 
     def lookup_request(self, request_id: str) -> JsonObject:
         conn = self._require()

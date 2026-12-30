@@ -12,7 +12,7 @@ PYTEST := $(POETRY) $(POETRY_PATH) run python -m pytest
 
 min := 0
 
-.PHONY: help install check test coverage typing run pre-commit-install git-init poetry-info poetry-add poetry-remove
+.PHONY: help install check test coverage typing pre-commit-install git-init poetry-info poetry-add poetry-remove
 help:
 	@echo "Available commands:"
 	@echo "make install   			Install dependencies into src/backend/.venv using Poetry"
@@ -21,7 +21,6 @@ help:
 	@echo "make coverage  			Run pytest and check test coverage percentage"
 	@echo "    Usage: make coverage min=80"
 	@echo "make typing    			  Run a typing check mypy"
-	@echo "make run       			Start the app on 127.0.0.1:5000 (single worker, no reload)"
 	@echo "make poetry-add    			Add a python package in current environment"
 	@echo "    Usage: make poetry-add  p=package_name v=version"
 	@echo "make poetry-remove  			Remove a python package in current environment"
@@ -62,9 +61,6 @@ typing:
 	@echo "Running mypy..."
 	cd $(BACKEND_DIR) && $(POETRY) run mypy --config-file pyproject.toml .
 	@echo "Mypy check completed"
-
-run:
-	$(POETRY) $(POETRY_PATH) run python -m infrastructure.web.server
 
 git-init:
 	git init

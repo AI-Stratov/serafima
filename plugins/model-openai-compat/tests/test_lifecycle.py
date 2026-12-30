@@ -112,7 +112,11 @@ def test_create_declares_plugin_metadata(
     assert plugin.plugin_id == "model-openai-compat"
     assert plugin.api_version == "0.1"
     assert plugin.requires == {}
-    assert set(plugin.provides) == {"model.complete.v0", "model.embed.v1"}
+    assert set(plugin.provides) == {
+        "model.complete.v0",
+        "model.complete.v1",
+        "model.embed.v1",
+    }
     assert len(plugin.contributions) == 1
     contribution = plugin.contributions[0]
     assert contribution.kind == "self.docs"
@@ -302,7 +306,7 @@ async def test_agent_basic_composition(
         async def empty_tools(
             ref: ServiceRef, payload: JsonObject, context: CallContext | None = None
         ) -> JsonObject:
-            return {"tools": []}
+            return {"tools": [], "providers": []}
 
         async def no_tool_call(
             ref: ServiceRef, payload: JsonObject, context: CallContext | None = None
@@ -310,7 +314,7 @@ async def test_agent_basic_composition(
             raise ServiceError("unsupported", "инструменты не ожидаются", {})
 
         async with PluginHarness(
-            agent_basic.create,
+            agent_basic.create_available,
             dict(AGENT_CONFIG),
             "agent",
             tmp_path / "agent",
@@ -322,12 +326,13 @@ async def test_agent_basic_composition(
             },
         ) as agent:
             result = await agent.invoke(
-                "agent.execute.v0",
+                "agent.execute.v1",
                 {
                     "messages": [
                         {"role": "system", "content": SYSTEM},
                         {"role": "user", "content": USER},
-                    ]
+                    ],
+                    "invocation_context": None,
                 },
                 _context(),
             )

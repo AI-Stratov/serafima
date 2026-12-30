@@ -164,6 +164,7 @@ class UiCatalogPlugin:
             "ui.catalog.query.v1": self._query,
             "ui.catalog.command.v1": self._command,
             "ui.catalog.docs_read.v1": self._docs_read,
+            "ui.settings.schema.v1": self._settings_schema,
         }
 
     async def open(self) -> None:
@@ -177,6 +178,68 @@ class UiCatalogPlugin:
     ) -> JsonObject:
         _check_input(payload, _READ_KEYS)
         return self._catalog().core.to_json()
+
+    async def _settings_schema(
+        self, payload: JsonObject, context: CallContext | None
+    ) -> JsonObject:
+        _check_input(payload, _READ_KEYS)
+        core = self._catalog().core
+        sources: dict[str, dict[str, object]] = {}
+
+        def _bucket(instance_id: str) -> dict[str, object]:
+            return sources.setdefault(
+                instance_id,
+                {
+                    "instance_id": instance_id,
+                    "queries": [],
+                    "commands": [],
+                    "cabinet_views": [],
+                    "settings": [],
+                },
+            )
+
+        for instance_id in core.instance_ids:
+            _bucket(instance_id)
+
+        for qrow in core.ui_queries:
+            iid = cast("str", qrow["instance_id"])
+            qpayload = cast("JsonObject", qrow["payload"])
+            cast("list[JsonObject]", _bucket(iid)["queries"]).append(
+                {
+                    "id": cast("str", qrow["local_id"]),
+                    "input_schema": qpayload.get("input_schema", {"type": "object"}),
+                }
+            )
+
+        for crow in cast("list[JsonObject]", core.k_catalog.get("commands", [])):
+            iid = cast("str", crow["instance_id"])
+            cpayload = cast("JsonObject", crow["payload"])
+            cast("list[JsonObject]", _bucket(iid)["commands"]).append(
+                {
+                    "id": cast("str", crow["local_id"]),
+                    "title": cpayload.get("title", crow["local_id"]),
+                    "input_schema": cpayload.get("input_schema", {"type": "object"}),
+                }
+            )
+
+        for vrow in cast("list[JsonObject]", core.k_catalog.get("views", [])):
+            iid = cast("str", vrow["instance_id"])
+            cast("list[JsonObject]", _bucket(iid)["cabinet_views"]).append(
+                {"id": cast("str", vrow["local_id"]), "schema": vrow["payload"]}
+            )
+
+        for srow in cast("list[JsonObject]", core.k_catalog.get("settings", [])):
+            iid = cast("str", srow["instance_id"])
+            cast("list[JsonObject]", _bucket(iid)["settings"]).append(
+                {"id": cast("str", srow["local_id"]), "schema": srow["payload"]}
+            )
+
+        return {
+            "schema_version": 1,
+            "host_epoch": core.host_epoch,
+            "catalog_revision": core.catalog_revision,
+            "sources": [sources[iid] for iid in sorted(sources)],
+        }
 
     async def _query(
         self, payload: JsonObject, context: CallContext | None

@@ -315,16 +315,6 @@ export interface TelegramChat {
   title?: string;
 }
 
-export interface TelegramSaveInput {
-  settings_revision: string;
-  allowed_chats: TelegramChat[];
-}
-
-export interface TelegramSourceStatus extends TelegramSaveInput {
-  managed: boolean;
-  configured: boolean;
-}
-
 export interface SourcesStatus {
   telegram?: TelegramFullSourceStatus | {error: {code: string; message: string}};
   gitlab?: GitLabSourceStatus;
@@ -379,7 +369,6 @@ export interface TrayTransport extends WorkSourcesTransportSlice {
   getState(): Promise<TrayRuntimeState>;
   getFeed(): Promise<TrayFeedResponse>;
   getSources(): Promise<SourcesStatus>;
-  saveTelegram?(input: TelegramSaveInput): Promise<TelegramSourceStatus>;
   saveGitLab(input: {
     base_url: string;
     token: string;

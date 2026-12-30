@@ -8,7 +8,6 @@ import json
 import os
 import re
 import stat
-from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
@@ -154,62 +153,6 @@ class WatchStore:
             if isinstance(self._directory, int):
                 os.close(self._directory)
             self._directory = None
-
-    @contextmanager
-    def recheck_files(self, *, create: bool = False):
-        self._current()
-        if self._directory is None or self._lock is None:
-            raise WatchStorageError("Watch store closed")
-        if isinstance(self._directory, Path):
-            child_path = self._directory / "rechecks"
-            if create:
-                child_path = ensure_private_dir(child_path)
-            elif not child_path.exists():
-                yield None
-                return
-            elif child_path.is_symlink() or not child_path.is_dir():
-                raise ValueError("recheck_directory_ownership")
-            yield StateFiles(child_path)
-            return
-        if create:
-            os.mkdir("rechecks", mode=0o700, dir_fd=self._directory)
-            os.fsync(self._directory)
-        try:
-            child = os.open(
-                "rechecks",
-                os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
-                dir_fd=self._directory,
-            )
-        except FileNotFoundError:
-            if create:
-                raise
-            yield None
-            return
-        try:
-            info = os.fstat(child)
-            if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
-                raise ValueError("recheck_directory_ownership")
-            yield StateFiles(child)
-        finally:
-            os.close(child)
-
-    def recheck_anchor(self, *, create: bool = False) -> bool:
-        self._current()
-        if self._directory is None or self._lock is None:
-            raise WatchStorageError("Watch store closed")
-        files = StateFiles(self._directory)
-        expected = canonical_json(
-            {"owner": "gitlab-rechecks", "schema": 1, "instance_id": self.instance}
-        ).encode("utf-8")
-        raw = files.read("rechecks-owner.json", 4096, private=True)
-        if create:
-            if raw is not None:
-                raise ValueError("recheck_anchor_exists")
-            files.write("rechecks-owner.json", expected)
-            return True
-        if raw is not None and raw != expected:
-            raise ValueError("recheck_anchor_mismatch")
-        return raw is not None
 
     def _initial(self) -> dict:
         return {
@@ -740,20 +683,12 @@ class WatchStore:
         value["inbox_revision"] += 1
         self._save(value)
 
-    def inbox(
-        self, payload: JsonObject, *, items: dict | None = None, revision_delta: int = 0
-    ) -> JsonObject:
+    def inbox(self, payload: JsonObject) -> JsonObject:
         body = exact(payload, {"cursor", "limit"})
         limit = identifier(body["limit"])
         if limit > 50:
             raise bad()
         value = self._current()
-        if items is not None:
-            value = {
-                **value,
-                "items": items,
-                "inbox_revision": value["inbox_revision"] + revision_delta,
-            }
         current = f"gi{value['inbox_revision']}"
         # Offsets from the previous order cannot continue this page.
         cursor_revision = f"{current}/v2"
@@ -831,29 +766,6 @@ class WatchStore:
     def observations(self) -> dict:
         return copy.deepcopy(self._current()["items"])
 
-    def manual_claims(self) -> dict:
-        value = self._current()["manual_claims"]
-        try:
-            for key, row in value.items():
-                sha256(key)
-                exact(row, {"status", "report_id"})
-                if (
-                    row["status"] not in {"analyzing", "done", "unknown"}
-                    or row["status"] == "done"
-                    and row["report_id"] is None
-                ):
-                    raise ValueError("manual_claim_invalid")
-                if row["report_id"] is not None:
-                    sha256(row["report_id"])
-        except (ServiceError, ValueError, KeyError, TypeError) as exc:
-            raise ServiceError(
-                "gitlab_storage_error", "История проверок недоступна", {}
-            ) from exc
-        return copy.deepcopy(value)
-
-    def observation_revision(self) -> int:
-        return self._current()["inbox_revision"]
-
     def begin_manual(self, project: JsonObject, pin: JsonObject) -> None:
         value = copy.deepcopy(self._current())
         key = self.subject_key(project, pin)
@@ -880,11 +792,9 @@ class WatchStore:
         value["inbox_revision"] += 1
         self._save(value)
 
-    def owned_report(self, supplied: JsonObject, *, items: dict | None = None) -> dict:
+    def owned_report(self, supplied: JsonObject) -> dict:
         ref = report_ref(supplied)
-        row = (self._current()["items"] if items is None else items).get(
-            ref["inbox_id"]
-        )
+        row = self._current()["items"].get(ref["inbox_id"])
         if (
             ref["provider_instance_id"] != self.instance
             or row is None

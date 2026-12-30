@@ -264,7 +264,7 @@ def build(
     config: GatewayConfig | None = None,
     outcomes: bool = False,
 ) -> tuple[Any, TestEnv, FakeAssistant]:
-    from serafima_client_gateway.plugin import GatewayPlugin, OutcomesGatewayPlugin
+    from serafima_client_gateway.plugin import GatewayPlugin
 
     config = config or make_config()
     assistant = FakeAssistant()
@@ -276,7 +276,8 @@ def build(
         "assistant_history": assistant.history,
     }
     env = TestEnv(tmp_path / "state", services)
-    plugin = (OutcomesGatewayPlugin if outcomes else GatewayPlugin)(config, env)
+    plugin = GatewayPlugin(config, env)
+    _ = outcomes
     env.bind_plugin(plugin)
     monkeypatch.setenv(config.bearer_env, TOKEN)
     monkeypatch.setenv(config.cert_env, EPHEMERAL_CERT_FILE)
@@ -348,11 +349,8 @@ def build_ui(
     outcomes: bool = False,
 ) -> tuple[Any, TestEnv, FakeAssistant]:
 
-    from serafima_client_gateway.plugin import (
-        create_ui,
-        create_ui_text_sc,
-        create_ui_text_outcomes,
-    )
+    from serafima_client_gateway.config import parse_ui_config
+    from serafima_client_gateway.plugin import UiGatewayPlugin, create_ui_text_sc
 
     services: dict[str, Callable] = dict(handlers or {})
     assistant = FakeAssistant()
@@ -373,6 +371,7 @@ def build_ui(
         "catalog_query",
         "catalog_command",
         "catalog_docs_read",
+        "catalog_settings_schema",
     ):
         services.setdefault(alias, not_configured)
     env = TestEnv(tmp_path / "state", services)
@@ -390,10 +389,11 @@ def build_ui(
             {"conversation_id": "c2", "title": "Второй"},
         ]
         config["default_conversation_id"] = "c1"
+    _ = outcomes
     plugin = (
-        (create_ui_text_outcomes if outcomes else create_ui_text_sc)(config, env)
+        create_ui_text_sc(config, env)
         if text
-        else create_ui(config, env)
+        else UiGatewayPlugin(parse_ui_config(config), env)
     )
     env.bind_plugin(plugin)
     monkeypatch.setenv(UI_SERVER_ID_ENV, "ui-gw-test")

@@ -112,7 +112,7 @@ export function makeMockTransport(overrides: Partial<TrayTransport> = {}) {
       };
       return sources.gitlab;
     },
-    checkGitLab: async () => ({ok: true, account: {username: 'aistratov'}}),
+    checkGitLab: async () => ({ok: true, account: {username: 'demo-user'}}),
     confirmGitLabReview: async () => ({}),
     configureGitLabWatch: async ({enabled, url, expected_revision}) => {
       calls.push({method: 'configureGitLabWatch', args: [enabled, url, expected_revision]});

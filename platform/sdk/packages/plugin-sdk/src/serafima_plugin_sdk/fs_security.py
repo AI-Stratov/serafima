@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import shutil
 import signal
 import stat
 import sys
@@ -19,7 +18,8 @@ def is_posix() -> bool:
 
 
 def _reject_symlink(path: Path, message: str) -> None:
-    if path.is_symlink():
+    is_junction = hasattr(os.path, "isjunction") and os.path.isjunction(path)
+    if path.is_symlink() or is_junction:
         raise OSError(message)
 
 
@@ -83,7 +83,13 @@ def write_private_file(path: Path, content: str) -> Path:
         )
         try:
             os.fchmod(opened, 0o600)
-            os.write(opened, content.encode("utf-8"))
+            raw = content.encode("utf-8")
+            written = 0
+            while written < len(raw):
+                count = os.write(opened, raw[written:])
+                if count <= 0:
+                    raise OSError("Не удалось записать файл полностью")
+                written += count
         finally:
             os.close(opened)
     finally:
@@ -156,32 +162,6 @@ def prepare_private_sqlite(
                 or side_meta.st_nlink != 1
             ):
                 raise OSError(unavailable_message)
-    finally:
-        os.close(descriptor)
-
-
-def safe_copy_sqlite_file(source: Path, target: Path) -> None:
-    if not is_posix():
-        if not source.exists():
-            raise FileNotFoundError(source)
-        if source.is_symlink() or not source.is_file():
-            raise ValueError("SQLite inspection requires an owned regular file")
-        with source.open("rb") as original, target.open("xb") as output:
-            shutil.copyfileobj(original, output)
-        return
-
-    descriptor = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    try:
-        information = os.fstat(descriptor)
-        if (
-            not stat.S_ISREG(information.st_mode)
-            or information.st_uid != os.geteuid()
-            or information.st_nlink != 1
-        ):
-            raise ValueError("SQLite inspection requires an owned regular file")
-        with os.fdopen(descriptor, "rb", closefd=False) as original:
-            with target.open("xb") as output:
-                shutil.copyfileobj(original, output)
     finally:
         os.close(descriptor)
 

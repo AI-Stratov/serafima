@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import sqlite3
 from pathlib import Path
 
@@ -290,34 +289,8 @@ async def test_ledger_batches_cursors_cache_and_ui_contributions(
         assert cursor["found"] is True
         assert cursor["cursor"]["last_applied_seq"] == 5
 
-        b64 = base64.b64encode(b'{"claims":[]}').decode("ascii")
-        await harness.invoke(
-            "memory.ledger.cache.put.v1",
-            {
-                "content_hash": "a" * 64,
-                "extractor_kind": "llm_claims_v1",
-                "model_id": "glm-max",
-                "prompt_version": "v1",
-                "payload_b64": b64,
-                "token_cost_in": 10,
-                "token_cost_out": 5,
-            },
-        )
-        got_cache = await harness.invoke(
-            "memory.ledger.cache.get.v1",
-            {
-                "content_hash": "a" * 64,
-                "extractor_kind": "llm_claims_v1",
-                "model_id": "glm-max",
-                "prompt_version": "v1",
-            },
-        )
-        assert got_cache["found"] is True
-        assert got_cache["payload_b64"] == b64
-
         status = await harness.invoke("memory.ledger.status.v1", {})
         assert status["total_units"] == 5
-        assert status["extraction_cache_entries"] == 1
         assert len(status["engines"]) == 1
         assert len(harness.snapshot().to_json()["instances"][0]["contributions"]) == 6
 

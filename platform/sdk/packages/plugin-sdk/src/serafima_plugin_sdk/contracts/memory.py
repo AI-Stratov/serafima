@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import time
+import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal, Protocol, cast, runtime_checkable
@@ -35,7 +36,6 @@ CONTEXT_PRIORITIES: tuple[str, ...] = (
 UnitType = Literal["observation", "correction", "rule", "tombstone"]
 TrustTier = Literal["user_explicit", "system_of_record", "team_peer", "untrusted_ext"]
 ContentRole = Literal["human_user", "human_peer", "artifact", "system_bot"]
-EngineStatus = Literal["ready", "replaying", "degraded", "failed"]
 ContextPriority = Literal["P0_RULE", "P1_STATE", "P2_VERBATIM", "P3_CONFLICT"]
 
 TRUST_TIER_RANK: dict[TrustTier, int] = {
@@ -945,3 +945,114 @@ def validate_memory_replay_output(value: object, where: str = "output") -> JsonO
     _nonneg_int(value["last_applied_seq"], f"{where}.last_applied_seq")
     _nonneg_int(value["elapsed_ms"], f"{where}.elapsed_ms")
     return cast(JsonObject, value)
+
+
+MEMORY_ENGINE_ENTRY_POINT_GROUP = "serafima.memory_engines"
+
+
+@dataclass(frozen=True)
+class ScoredMemoryCandidate:
+    unit_id: str
+    text: str
+    score: float
+    occurred_at: int
+    trust_tier: TrustTier
+    source_uri: str
+
+
+@runtime_checkable
+class MemoryReranker(Protocol):
+    """Pluggable reranker hook for Layer 2 memory engines (e.g. neural/ONNX models)."""
+
+    def rerank(
+        self,
+        query: str,
+        candidates: Sequence[ScoredMemoryCandidate],
+        *,
+        top_k: int | None = None,
+    ) -> list[ScoredMemoryCandidate]: ...
+
+
+@runtime_checkable
+class MemoryEmbedder(Protocol):
+    """Pluggable dense embedder hook for Layer 2 memory engines."""
+
+    def embed(self, texts: Sequence[str]) -> list[list[float]]: ...
+
+
+_BIDI_AND_TAG_CODEPOINTS = frozenset(
+    {
+        0x061C,
+        0x200B,
+        0x200C,
+        0x200D,
+        0x200E,
+        0x200F,
+        0x202A,
+        0x202B,
+        0x202C,
+        0x202D,
+        0x202E,
+        0x2060,
+        0x2066,
+        0x2067,
+        0x2068,
+        0x2069,
+        0xFEFF,
+    }
+)
+
+
+def strip_invisible_unicode(text: str) -> tuple[str, bool]:
+    """Remove invisible Cf/bidi/tag/control characters while preserving newlines and tabs."""
+    out: list[str] = []
+    changed = False
+    for ch in text:
+        code = ord(ch)
+        if code in _BIDI_AND_TAG_CODEPOINTS or 0xE0000 <= code <= 0xE007F:
+            changed = True
+            continue
+        cat = unicodedata.category(ch)
+        if cat == "Cf":
+            changed = True
+            continue
+        if cat == "Cc" and ch not in ("\n", "\r", "\t"):
+            changed = True
+            continue
+        out.append(ch)
+    return "".join(out), changed
+
+
+def contains_recall_tag(*values: object) -> bool:
+    """Recursively check whether any string value contains MEMORY_RECALL_TAG_PREFIX."""
+    needle = MEMORY_RECALL_TAG_PREFIX.lower()
+    for value in values:
+        if isinstance(value, str):
+            normalized, _ = strip_invisible_unicode(value)
+            if needle in normalized.lower():
+                return True
+        elif isinstance(value, Mapping):
+            if contains_recall_tag(*value.values()):
+                return True
+        elif isinstance(value, (list, tuple, set)):
+            if contains_recall_tag(*value):
+                return True
+    return False
+
+
+def sanitize_memory_text(text: str, max_chars: int = 3000) -> str:
+    """Strip invisible Unicode/control chars, normalize dashes, and bound length."""
+    cleaned, _ = strip_invisible_unicode(text)
+    cleaned = cleaned.replace("\u2014", "-").replace("\u2013", "-").strip()
+    return cleaned[:max_chars].strip()
+
+
+def discover_memory_engines() -> dict[str, tuple[str, str]]:
+    """Discover installed memory engine plugins via serafima.memory_engines entry points."""
+    from importlib.metadata import entry_points
+
+    found: dict[str, tuple[str, str]] = {}
+    for ep in entry_points(group=MEMORY_ENGINE_ENTRY_POINT_GROUP):
+        dist_name = ep.dist.name if ep.dist is not None else ep.name
+        found[ep.name] = (dist_name, ep.value)
+    return found

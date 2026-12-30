@@ -175,9 +175,3 @@ def create(config: JsonObject, env: PluginEnv) -> GitLabPlugin:
             "serafima_gitlab", "resources/contributions.toml", owner=env.artifact
         ),
     )
-
-
-def create_managed(config: JsonObject, env: PluginEnv) -> GitLabPlugin:
-    from .managed import create_managed as build
-
-    return build(config, env)

@@ -177,10 +177,10 @@ class CommandReceiptStore:
         conn.execute(
             f"""
             DELETE FROM {self._table}
-            WHERE {self._col} NOT LIKE '%"pending"%'
+            WHERE json_extract({self._col}, '$.status') IS NOT 'pending'
               AND rowid IN (
                 SELECT rowid FROM {self._table}
-                WHERE {self._col} NOT LIKE '%"pending"%'
+                WHERE json_extract({self._col}, '$.status') IS NOT 'pending'
                 ORDER BY rowid DESC
                 LIMIT -1 OFFSET ?
             )
@@ -250,7 +250,7 @@ class CommandReceiptStore:
     ) -> None:
         if request_id is None:
             return
-        conn.execute(
+        cursor = conn.execute(
             f"""
             INSERT INTO {self._table} (request_id, fingerprint, {self._col}, created_at)
             VALUES (?, ?, ?, ?)
@@ -266,6 +266,12 @@ class CommandReceiptStore:
                 datetime.now(UTC).isoformat(),
             ),
         )
+        if cursor.rowcount == 0:
+            raise ServiceError(
+                "request_id_conflict",
+                "request_id уже использован с другими параметрами",
+                {},
+            )
         self._prune(conn)
 
     def reserve(

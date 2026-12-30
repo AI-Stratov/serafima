@@ -14,10 +14,8 @@ fastapi = "0.115.12"
 uvicorn = "0.34.2"
 pydantic = "2.12.5"
 pydantic-settings = "2.9.1"
-dependency-injector = "4.46.0"
-prometheus-fastapi-instrumentator = "7.1.0"
-prometheus-client = ">=0.21,<0.22"
-sentry-sdk = "2.27.0"
+openai = ">=1.60,<3"
+mcp = ">=1.9,<2"
 
 [tool.poetry.group.dev.dependencies]
 serafima-plugin-sdk = { path = "../platform/sdk/packages/plugin-sdk", develop = true }
@@ -25,7 +23,6 @@ serafima-company-context = { path = "../plugins/company-context", develop = true
 serafima-suggestions = { path = "../plugins/suggestions", develop = true }
 serafima-memory-ledger = { path = "../plugins/memory-ledger", develop = true }
 serafima-memory-engine-fts = { path = "../plugins/memory-engine-fts", develop = true }
-serafima-procedures = { path = "../plugins/procedures", develop = true }
 serafima-bridge-stackchan = { path = "../plugins/bridge-stackchan", develop = true }
 serafima-agent-basic = { path = "../plugins/agent-basic", develop = true }
 serafima-agent-langgraph = { path = "../plugins/agent-langgraph", develop = true }
@@ -37,6 +34,9 @@ serafima-tools-router = { path = "../plugins/tools-router", develop = true }
 serafima-integration-gitlab = { path = "../plugins/integration-gitlab", develop = true }
 serafima-integration-jira = { path = "../plugins/integration-jira", develop = true }
 serafima-integration-confluence = { path = "../plugins/integration-confluence", develop = true }
+serafima-integration-sentry = { path = "../plugins/integration-sentry", develop = true }
+serafima-integration-mail-calendar = { path = "../plugins/integration-mail-calendar", develop = true }
+serafima-integration-telegram = { path = "../plugins/integration-telegram", develop = true }
 serafima-example-formatter = { path = "../plugins/examples/formatter", develop = true }
 pytest = "8.3.5"
 pytest-asyncio = "0.26.0"
@@ -46,6 +46,7 @@ pre-commit = "4.2.0"
 
 [tool.pytest.ini_options]
 asyncio_default_fixture_loop_scope = "function"
+pythonpath = [".", ".."]
 testpaths = ["tests"]
 
 [tool.flake8]

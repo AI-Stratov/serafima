@@ -481,9 +481,13 @@ class SentryHttpClient(RotatingBearerJsonClient):
             return IssuePage(issues, len(issues) < limit, None)
         if next_link.get("results") == "false":
             return IssuePage(issues, True, None)
-        next_cursor = next_link.get("cursor") or httpx.URL(
-            next_link.get("url", "")
-        ).params.get("cursor")
+        next_cursor = next_link.get("cursor")
+        if not next_cursor:
+            raw_next_url = next_link.get("url", "")
+            try:
+                next_cursor = httpx.URL(raw_next_url).params.get("cursor")
+            except httpx.InvalidURL:
+                next_cursor = None
         return IssuePage(issues, False, next_cursor)
 
     async def get_issue(self, issue_id: str) -> JsonObject:

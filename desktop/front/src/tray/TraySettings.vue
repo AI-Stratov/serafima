@@ -3,7 +3,6 @@ import {computed, nextTick, reactive, ref, watch} from 'vue';
 import SourceConnectionCard from './SourceConnectionCard.vue';
 import ConnectionList from './connections/ConnectionList.vue';
 import type {ConnectionTransport} from './connections/types';
-import TelegramChats from './sources/TelegramChats.vue';
 import GitLabWatchSettings from './sources/GitLabWatchSettings.vue';
 import WorkSourcesSettings from './WorkSourcesSettings.vue';
 import MemoryTab from './memory/MemoryTab.vue';
@@ -19,8 +18,6 @@ import type {
   RuleUpsertInput,
   SettingsTab,
   SourcesStatus,
-  TelegramSaveInput,
-  TelegramSourceStatus,
   ThemeCatalogResponse,
   TrayTransport,
   TrayPrefs,
@@ -50,7 +47,6 @@ const props = defineProps<{
   connections?: ConnectionTransport;
   connectionRefresh?: number;
   workSources?: WorkSourcesActions;
-  saveTelegram?: (input: TelegramSaveInput) => Promise<TelegramSourceStatus>;
   saveGitLab: (input: {base_url: string; token: string}) => Promise<unknown>;
   removeGitLab: () => Promise<unknown>;
   checkGitLab: () => Promise<Record<string, unknown>>;
@@ -665,14 +661,6 @@ function onRemoveVoiceToken(): Promise<void> {
           </button>
         </template>
       </SourceConnectionCard>
-
-      <TelegramChats
-        v-if="source === 'telegram' && sources?.telegram && saveTelegram && !workSources"
-        :key="serverId"
-        :source="'error' in sources.telegram ? null : sources.telegram"
-        :load-error="sourceErrors.telegram"
-        :save="saveTelegram"
-      />
 
       <WorkSourcesSettings
         v-if="workSources && sources && (source === 'sentry' || source === 'mail_calendar' || source === 'telegram')"

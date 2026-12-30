@@ -75,6 +75,7 @@ def test_profile_validates_failure_areas_and_isolates_integrations(
     areas = {area.area_id: area for area in profile.failure_areas.areas}
     assert set(areas) == {
         "core",
+        "gitlab",
         "jira",
         "confluence",
         "voice_bridge",
@@ -83,6 +84,7 @@ def test_profile_validates_failure_areas_and_isolates_integrations(
         "telegram",
     }
     for isolated_id in (
+        "gitlab",
         "jira",
         "confluence",
         "voice_bridge",
@@ -92,6 +94,14 @@ def test_profile_validates_failure_areas_and_isolates_integrations(
     ):
         assert isolated_id not in areas["core"].instance_ids
         assert areas[isolated_id].instance_ids == (isolated_id,)
+
+    router_spec = next(
+        row for row in raw_profile["plugins"] if row["id"] == "tools_router"
+    )
+    gl_router = next(
+        row for row in router_spec["config"]["providers"] if row["alias"] == "gitlab"
+    )
+    assert gl_router["optional"] is True
 
     static_gl = build_personal_assistant_profile(
         model=Provider(
@@ -170,9 +180,9 @@ def test_profile_checks_all_plugin_entries_against_forbidden_distributions(
     monkeypatch.setattr(
         pa_mod,
         "FORBIDDEN_PERSONAL_DISTRIBUTIONS",
-        frozenset({"serafima-procedures"}),
+        frozenset({"serafima-suggestions"}),
     )
-    with pytest.raises(ConfigError, match="serafima-procedures"):
+    with pytest.raises(ConfigError, match="serafima-suggestions"):
         pa_mod.build_personal_assistant_profile(
             model=Provider(
                 "serafima-model-openai-compat",
@@ -330,6 +340,28 @@ async def test_personal_assistant_host_end_to_end_and_persistence(
         catalog = await invoke(runtime, "ui_catalog", "ui.catalog.read.v1", {})
         host_epoch = catalog["host_epoch"]
         catalog_rev = catalog["catalog_revision"]
+
+        settings_schema = await invoke(
+            runtime, "ui_catalog", "ui.settings.schema.v1", {}
+        )
+        assert settings_schema["schema_version"] == 1
+        assert any(s["instance_id"] == "agent" for s in settings_schema["sources"])
+
+        graph_resp = await invoke(
+            runtime,
+            "ui_catalog",
+            "ui.catalog.query.v1",
+            {
+                "request_id": "q-agent-graph",
+                "host_epoch": host_epoch,
+                "catalog_revision": catalog_rev,
+                "instance_id": "agent",
+                "query_id": "graph",
+                "input": {},
+            },
+        )
+        assert graph_resp["result"]["engine"] == "langgraph"
+        assert "call_model" in graph_resp["result"]["mermaid"]
 
         await invoke(
             runtime,
@@ -708,3 +740,67 @@ async def test_serve_personal_assistant_overlay_extension_point(
     assert (target_knowledge / "company" / "existing.md").read_text(
         encoding="utf-8"
     ) == "User-customized file."
+
+
+def test_profile_forwards_mcp_servers_to_tools_router(tmp_path: Path) -> None:
+    from serafima_tools_router.mcp_adapter import parse_mcp_servers
+
+    mcp_cfg = [
+        {
+            "alias": "demo_mcp",
+            "transport": "stdio",
+            "command": "python",
+            "args": ["-m", "demo_mcp"],
+        }
+    ]
+    profile = build_personal_assistant_profile(
+        model=Provider(
+            "serafima-model-openai-compat",
+            "serafima_model_openai_compat.plugin:create",
+            {},
+        ),
+        gateway_config=_gateway_config(),
+        company_context_config={"knowledge_dir": str(tmp_path / "knowledge")},
+        mcp_servers=mcp_cfg,
+    )
+    router = next(row for row in profile["plugins"] if row["id"] == "tools_router")
+    assert router["config"]["mcp_servers"] == mcp_cfg
+    parsed = parse_mcp_servers(router["config"]["mcp_servers"])
+    assert len(parsed) == 1
+    assert parsed[0].alias == "demo_mcp"
+    assert parsed[0].args == ("-m", "demo_mcp")
+
+    with pytest.raises(Exception, match="alias"):
+        parse_mcp_servers(
+            [{"alias": "bad-alias", "transport": "http", "url": "http://127.0.0.1:9"}]
+        )
+
+
+def test_profile_swaps_pluggable_memory_engine_layer(tmp_path: Path) -> None:
+    from serafima_plugin_sdk.contracts.memory import discover_memory_engines
+
+    engines = discover_memory_engines()
+    assert engines["fts"] == (
+        "serafima-memory-engine-fts",
+        "serafima_memory_engine_fts.plugin:create",
+    )
+
+    custom_engine = Provider(
+        "serafima-memory-engine-custom",
+        "custom_mem.plugin:create",
+        {"mode": "neural"},
+    )
+    profile = build_personal_assistant_profile(
+        model=Provider(
+            "serafima-model-openai-compat",
+            "serafima_model_openai_compat.plugin:create",
+            {},
+        ),
+        gateway_config=_gateway_config(),
+        company_context_config={"knowledge_dir": str(tmp_path / "knowledge")},
+        memory_engine_provider=custom_engine,
+    )
+    by_id = {row["id"]: row for row in profile["plugins"]}
+    assert "procedures" not in by_id
+    assert by_id["memory_engine"]["distribution"] == "serafima-memory-engine-custom"
+    assert by_id["memory_engine"]["bindings"]["ledger_read_batch"] == "memory_ledger"

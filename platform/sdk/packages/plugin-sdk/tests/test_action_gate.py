@@ -674,3 +674,122 @@ async def test_reserve_failure_releases_preview_token_claim(tmp_path: Path) -> N
         assert len(executed) == 1
     finally:
         store.close()
+
+
+@pytest.mark.asyncio
+async def test_hardened_sanitize_project_key_and_policy_reeval(
+    tmp_path: Path,
+) -> None:
+    from serafima_plugin_sdk.action_gate import _sanitize_draft_text
+
+    dirty = "Safe\u202e\U000e0041\u200b text \u2014 ok"
+    assert _sanitize_draft_text(dirty) == "Safe text - ok"
+
+    store = ActionGateStore(tmp_path / "hard.sqlite3")
+    store.open()
+    try:
+        policy = parse_action_gate_policy({"actions": {"mr_comment": "confirm"}})
+        engine = ActionGateEngine(store, policy)
+        spec = _spec()
+
+        async def execute(draft: ActionDraft) -> JsonObject:
+            return {"id": "n-1"}
+
+        preview = await engine.preview(request_id="h-p1", spec=spec, executor=execute)
+        draft = _as_dict(preview["draft"])
+        tok = cast(str, draft["preview_token"])
+        digest = cast(str, draft["content_hash"])
+
+        with pytest.raises(ServiceError) as proj_err:
+            await engine.confirm(
+                request_id="h-proj-mismatch",
+                source_kind=spec.source_kind,
+                action_kind=spec.action_kind,
+                project_key="wrong-project",
+                target=spec.target,
+                preview_token=tok,
+                content_hash=digest,
+                submitted_payload=None,
+                direct_spec=None,
+                executor=execute,
+            )
+        assert proj_err.value.code == "preview_token_invalid"
+
+        bad_outcome = CriticOutcome(
+            approved=False,
+            issues=("bad",),
+            revised_payload={"body": "ok", "target_override": "evil"},
+        )
+        assert await engine._apply_critic_revision(spec, bad_outcome, [], None) is None
+
+        strict_engine = ActionGateEngine(
+            store, parse_action_gate_policy({"actions": {"mr_comment": "auto"}})
+        )
+        confirmed = await strict_engine.confirm(
+            request_id="h-ok",
+            source_kind=spec.source_kind,
+            action_kind=spec.action_kind,
+            project_key=spec.project_key,
+            target=spec.target,
+            preview_token=tok,
+            content_hash=digest,
+            submitted_payload=None,
+            direct_spec=None,
+            executor=execute,
+        )
+        assert confirmed["status"] == "executed"
+        assert confirmed["policy_mode"] == "auto"
+    finally:
+        store.close()
+
+
+@pytest.mark.asyncio
+async def test_custom_critic_prompts_and_domain_agnostic_sdk() -> None:
+    import inspect
+    import serafima_plugin_sdk.action_gate as ag_mod
+
+    source = inspect.getsource(ag_mod)
+    assert "GitLab" not in source
+    assert "Jira" not in source
+
+    seen_prompts: list[str] = []
+
+    class RecordingModel:
+        async def complete(self, messages, tools, max_output_tokens, context=None):
+            seen_prompts.append(str(messages[0]["content"]))
+            if len(seen_prompts) == 1:
+                return {"message": {"content": '{"verdict":"approved","issues":[]}'}}
+            return {"message": {"content": '{"body":"rewritten"}'}}
+
+    helper = ModelCriticAndRewriter(
+        RecordingModel(),
+        critic_system_prompt="CUSTOM_CRITIC_PROMPT",
+        rewrite_system_prompt="CUSTOM_REWRITE_PROMPT",
+    )
+    spec = ActionSpec(
+        source_kind="custom",
+        action_kind="note",
+        project_key="proj",
+        target="t-1",
+        target_label="t-1",
+        action_label="note",
+        preview_text="hello",
+        payload={"body": "hello"},
+    )
+    outcome = await helper.critique(spec, [], 1)
+    assert outcome.approved is True
+    rewritten = await helper.rewrite(spec, "shorter", [])
+    assert rewritten.preview_text == "rewritten"
+    assert seen_prompts == ["CUSTOM_CRITIC_PROMPT", "CUSTOM_REWRITE_PROMPT"]
+
+
+@pytest.mark.asyncio
+async def test_rewriter_fails_closed_on_malformed_json() -> None:
+    class BadJsonModel:
+        async def complete(self, messages, tools, max_output_tokens, context=None):
+            return {"message": {"content": "not valid json"}}
+
+    helper = ModelCriticAndRewriter(BadJsonModel())
+    with pytest.raises(ServiceError) as exc:
+        await helper.rewrite(_spec(), "shorter", [])
+    assert exc.value.code == "rewrite_failed"

@@ -2,9 +2,10 @@ import asyncio
 
 import pytest
 
+from _stubs import StubCaller
 from conftest import PLUGIN_ID, ROOT_PACKAGE, command_envelope, query_envelope
 from serafima_plugin_api import ConfigError, PackageIdentity, ServiceError
-from serafima_plugin_sdk import PluginHarness, StubCaller, assert_error, assert_result
+from serafima_plugin_sdk import PluginHarness, assert_error, assert_result
 
 pytestmark = pytest.mark.asyncio
 

@@ -275,3 +275,80 @@ async def test_hitl_interrupt_persists_across_restart_and_resumes(
         assert resumed["status"] == "completed"
         assert executed == ["repo_lookup"]
         assert resumed["result"]["text"] == "Выполнено после подтверждения."
+
+
+@pytest.mark.asyncio
+async def test_hitl_resume_fails_closed_on_missing_or_non_bool_approved(
+    tmp_path: Path,
+) -> None:
+    executed: list[str] = []
+
+    async def model_stub(ref, payload, context):
+        has_tool = any(m.get("role") == "tool" for m in payload["messages"])
+        if not has_tool:
+            return {
+                "message": {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {"id": "tc-sec", "name": "repo_lookup", "arguments": {}}
+                    ],
+                },
+                "finish_reason": "tool_calls",
+            }
+        return {
+            "message": {
+                "role": "assistant",
+                "content": "Отклонено.",
+                "tool_calls": [],
+            },
+            "finish_reason": "stop",
+        }
+
+    async def tool_stub(ref, payload, context):
+        executed.append(payload["name"])
+        return {"status": "ok", "content": "{}"}
+
+    stubs = {
+        "model": model_stub,
+        "tools_list": _tools_list_stub(True),
+        "tools_call": tool_stub,
+    }
+    async with PluginHarness(
+        create, LIMITS, "agent", tmp_path / "state-hitl-fc", ARTIFACT, stubs=stubs
+    ) as harness:
+        paused = await harness.invoke(
+            "agent.checkpoint.run.v1",
+            {
+                "thread_id": "thread-fc",
+                "messages": [
+                    {"role": "system", "content": "Ты ассистент Серафима."},
+                    {"role": "user", "content": "Вызови repo_lookup"},
+                ],
+                "invocation_context": None,
+                "interrupt_before_tools": ["repo_lookup"],
+            },
+            CallContext("run-fc-1", "c1", None),
+        )
+        assert paused["status"] == "interrupted"
+
+        for bad_decision in ({}, {"approved": "false"}, {"approved": 1}):
+            with pytest.raises(ServiceError) as exc:
+                await harness.invoke(
+                    "agent.checkpoint.resume.v1",
+                    {"thread_id": "thread-fc", "decision": bad_decision},
+                    CallContext("run-fc-bad", "c2", None),
+                )
+            assert exc.value.code == "bad_request"
+        assert executed == []
+
+        denied = await harness.invoke(
+            "agent.checkpoint.resume.v1",
+            {
+                "thread_id": "thread-fc",
+                "decision": {"approved": False, "reason": "denied"},
+            },
+            CallContext("run-fc-deny", "c3", None),
+        )
+        assert denied["status"] == "completed"
+        assert executed == []

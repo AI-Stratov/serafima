@@ -14,14 +14,11 @@ from serafima_plugin_api import (
     ServiceError,
 )
 from serafima_plugin_api.context import json_copy
-from serafima_plugin_sdk import load_contributions
 
 from .config import (
     GatewayConfig,
     UiGatewayConfig,
     UiTextGatewayConfig,
-    parse_config,
-    parse_ui_config,
     parse_ui_text_config,
     read_secret_env,
     read_server_id,
@@ -32,21 +29,10 @@ from .server import create_app
 from .transport import TransportServer, await_shutdown
 from .ui_server import create_ui_app
 from .ui_wire import build_ui_hello, d_hello, DirectoryHandler
-from .wire import PROTOCOL, OUTCOMES_PROTOCOL
+from .wire import PROTOCOL
 
 _PACKAGE = "serafima_client_gateway"
 _MANIFEST = "resources/contributions.toml"
-
-
-def create_sc(config: JsonObject, env: PluginEnv) -> "GatewayPlugin":
-    if not isinstance(config, dict):
-        raise ConfigError("config должен быть объектом")
-    parsed = parse_config(config)
-    return GatewayPlugin(
-        parsed,
-        env,
-        load_contributions(_PACKAGE, _MANIFEST, owner=env.artifact),
-    )
 
 
 class GatewayPlugin:
@@ -209,6 +195,7 @@ UI_CATALOG_REQUIRES = {
     "catalog_query": "ui.catalog.query.v1",
     "catalog_command": "ui.catalog.command.v1",
     "catalog_docs_read": "ui.catalog.docs_read.v1",
+    "catalog_settings_schema": "ui.settings.schema.v1",
 }
 
 _TEXT_REQUIRES = {
@@ -221,49 +208,10 @@ _TEXT_REQUIRES = {
 }
 
 
-def create_ui(config: JsonObject, env: PluginEnv) -> "UiGatewayPlugin":
-    if not isinstance(config, dict):
-        raise ConfigError("config должен быть объектом")
-    return UiGatewayPlugin(parse_ui_config(config), env)
-
-
 def create_ui_text_sc(config: JsonObject, env: PluginEnv) -> "UiTextGatewayPlugin":
     if not isinstance(config, dict):
         raise ConfigError("config должен быть объектом")
     return UiTextGatewayPlugin(parse_ui_text_config(config), env)
-
-
-def create_outcomes(config: JsonObject, env: PluginEnv) -> "OutcomesGatewayPlugin":
-    if not isinstance(config, dict):
-        raise ConfigError("config должен быть объектом")
-    return OutcomesGatewayPlugin(
-        parse_config(config),
-        env,
-        load_contributions(_PACKAGE, _MANIFEST, owner=env.artifact),
-    )
-
-
-def create_ui_text_outcomes(
-    config: JsonObject, env: PluginEnv
-) -> "UiTextOutcomesGatewayPlugin":
-    if not isinstance(config, dict):
-        raise ConfigError("config должен быть объектом")
-    return UiTextOutcomesGatewayPlugin(parse_ui_text_config(config), env)
-
-
-_OUTCOMES_REQUIRES = {
-    **_TEXT_REQUIRES,
-    "self_dispatch": "text.dispatch.v1",
-    "assistant_get": "assistant.get.v3",
-    "assistant_history": "assistant.history.v3",
-}
-
-
-class OutcomesGatewayPlugin(GatewayPlugin):
-    _outcomes = True
-    _text_protocol = OUTCOMES_PROTOCOL
-    _dispatch_contract = "text.dispatch.v1"
-    requires = _OUTCOMES_REQUIRES
 
 
 class UiGatewayPlugin:
@@ -487,13 +435,6 @@ class UiTextGatewayPlugin(UiGatewayPlugin):
         receipts, self._receipts = self._receipts, None
         if receipts is not None:
             receipts.close()
-
-
-class UiTextOutcomesGatewayPlugin(UiTextGatewayPlugin):
-    _outcomes = True
-    _text_protocol = OUTCOMES_PROTOCOL
-    _dispatch_contract = "text.dispatch.v1"
-    requires = {**UI_CATALOG_REQUIRES, **_OUTCOMES_REQUIRES}
 
 
 def create_ui_text_personal_assistant(

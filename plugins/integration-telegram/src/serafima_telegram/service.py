@@ -12,7 +12,9 @@ from typing import cast
 
 from serafima_plugin_api import CallContext, JsonObject, JsonValue, ServiceError
 from serafima_plugin_sdk.clients.memory import MemoryLedgerClient
-from serafima_plugin_sdk.contracts.memory import MEMORY_RECALL_TAG_PREFIX
+from serafima_plugin_sdk.contracts.memory import (
+    contains_recall_tag as _contains_recall_tag,
+)
 
 from serafima_telegram.client import TelegramMessage, TelegramReadOnlyReader
 from serafima_telegram.connection import ManagedTelegramConnectionStore
@@ -41,13 +43,6 @@ _QUESTION_MARKER_RE = re.compile(
     r"уточни|уточните|посмотри|посмотрите|can you|could you|would you)\b",
     re.IGNORECASE,
 )
-
-
-def _contains_recall_tag(*values: object) -> bool:
-    for value in values:
-        if isinstance(value, str) and MEMORY_RECALL_TAG_PREFIX in value.lower():
-            return True
-    return False
 
 
 def _sanitize_text(text: str, max_chars: int = 2000) -> str:

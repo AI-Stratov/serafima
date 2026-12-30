@@ -78,6 +78,7 @@ async def test_personal_assistant_wss_ui_and_text_channels(
             assert cat_resp["ok"] is True
             catalog = cat_resp["result"]
             assert set(catalog["instance_ids"]) == {
+                "agent",
                 "suggestions",
                 "company_context",
                 "gitlab",

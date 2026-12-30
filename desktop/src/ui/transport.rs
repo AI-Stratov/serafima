@@ -21,7 +21,6 @@ pub const FEATURE: &str = "catalog.v1";
 pub const OP_CATALOG: &str = "catalog.get";
 pub const OP_QUERY: &str = "catalog.query";
 pub const OP_COMMAND: &str = "catalog.command";
-pub const OP_DOCS: &str = "catalog.docs_read";
 pub const RPC_TEXT: &str = "text";
 pub const RPC_TEXT_DIRECTORY: &str = "text.directory";
 pub const RPC_EVENTS_SUBSCRIBE: &str = "events.subscribe";

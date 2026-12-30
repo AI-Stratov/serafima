@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import hashlib
-import resource
 import tempfile
 import time
 from pathlib import Path
 from typing import Any
+
+try:
+    import resource
+except ImportError:
+    resource = None  # type: ignore[assignment]
 
 from serafima_memory_engine_fts.engine import FtsMemoryEngine
 from serafima_memory_ledger.service import MemoryLedgerService
@@ -19,6 +23,8 @@ BASE_TS = 1_700_000_000_000
 
 
 def _rss_mb() -> float:
+    if resource is None:
+        return 0.0
     usage = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     if usage > 10_000_000:
         return round(usage / (1024 * 1024), 2)
@@ -180,7 +186,7 @@ def _eval_mode(
             expect = row["expect"]
             if expect is None:
                 abstain_total += 1
-                if "u9" not in ranked and (not ranked or row["q"].startswith("старый")):
+                if not ranked:
                     abstain_ok += 1
             else:
                 expected_total += 1

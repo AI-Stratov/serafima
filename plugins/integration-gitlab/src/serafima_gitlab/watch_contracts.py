@@ -28,6 +28,31 @@ STATES = {
     "unknown",
     "failure",
 }
+REASONS = {
+    "interrupted",
+    "connection_changed",
+    "revision_changed",
+    "account_changed",
+    "origin_changed",
+    "not_configured",
+    "gitlab_timeout",
+    "gitlab_unavailable",
+    "gitlab_storage_error",
+    "invalid_source_anchors",
+    "semantic_verification_unknown",
+    "current_revision_unavailable",
+    *(
+        f"{stage}_{reason}"
+        for stage in ("analysis", "verification")
+        for reason in (
+            "invalid_json",
+            "invalid_output",
+            "incomplete_output",
+            "context_budget",
+            "model_unavailable",
+        )
+    ),
+}
 REVISION_KEYS = {
     "project_id",
     "mr_iid",

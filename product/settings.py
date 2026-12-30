@@ -1,0 +1,163 @@
+"""Typed pydantic-settings configuration loader for personal Serafima."""
+
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Literal
+
+from pydantic import AliasChoices, Field, ValidationError
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from serafima_plugin_api import ConfigError, JsonObject
+from serafima_plugin_sdk.fs_security import default_data_dir, default_knowledge_dir
+
+AgentEngineKind = Literal["basic", "langgraph"]
+
+
+class SerafimaSettings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="SERAFIMA_",
+        extra="ignore",
+        populate_by_name=True,
+    )
+
+    model_endpoint_url: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "SERAFIMA_MODEL_ENDPOINT_URL",
+            "SERAFIMA_MODEL_BASE_URL",
+            "OPENAI_BASE_URL",
+        ),
+    )
+    model_alias: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "SERAFIMA_MODEL_NAME",
+            "SERAFIMA_MODEL_ALIAS",
+            "OPENAI_MODEL",
+        ),
+    )
+    model_credential_env: str = ""
+    embedding_endpoint_url: str = ""
+    embedding_model: str = ""
+    model_ca_file: str = ""
+
+    model_key_file: str = ""
+    bearer_file: str = ""
+    stackchan_bearer_file: str = ""
+    stt_key_file: str = ""
+
+    data_dir: str = ""
+    knowledge_dir: str = ""
+    overlay_module: str = ""
+
+    gitlab_connection_dir: str = ""
+    jira_connection_dir: str = ""
+    confluence_connection_dir: str = ""
+    voice_connection_dir: str = ""
+    sentry_connection_dir: str = ""
+    mail_calendar_connection_dir: str = ""
+    telegram_connection_dir: str = ""
+
+    gitlab_base_url: str = ""
+    gitlab_credential_env: str = "SERAFIMA_GITLAB_TOKEN"
+    jira_base_url: str = ""
+    jira_token_env: str = "SERAFIMA_JIRA_TOKEN"
+
+    gateway_bind_host: str = "127.0.0.1"
+    gateway_port: int = Field(default=8787, ge=0, le=65535)
+    server_id_env: str = "SERAFIMA_NEXT_SERVER_ID"
+    bearer_env: str = "SERAFIMA_NEXT_BEARER"
+    cert_env: str = "SERAFIMA_NEXT_TLS_CERT"
+    key_env: str = "SERAFIMA_NEXT_TLS_KEY"
+
+    stackchan_bind_host: str = ""
+    stackchan_port: int = Field(default=0, ge=0, le=65535)
+    stackchan_bearer_env: str = "SERAFIMA_STACKCHAN_BEARER"
+    stt_url: str = ""
+    stt_token_env: str = "SERAFIMA_STT_TOKEN"
+    stt_model: str = "whisper-1"
+
+    mcp_servers_json: str = ""
+    agent_engine: AgentEngineKind = "langgraph"
+    memory_engine: str = "fts"
+    host_trace_payloads: str = "0"
+
+    def resolve_model_endpoint(self) -> str:
+        endpoint = self.model_endpoint_url.strip()
+        if not endpoint:
+            raise ConfigError(
+                "Не задан endpoint модели: укажите SERAFIMA_MODEL_ENDPOINT_URL "
+                "(или подключите overlay-модуль через SERAFIMA_OVERLAY_MODULE)"
+            )
+        return endpoint
+
+    def resolve_model_alias(self) -> str:
+        return self.model_alias.strip() or "local-model"
+
+    def resolve_credential_env(
+        self, environ: Mapping[str, str] | None = None
+    ) -> str | None:
+        explicit = self.model_credential_env.strip()
+        if explicit:
+            return explicit
+        env = os.environ if environ is None else environ
+        return next(
+            (
+                name
+                for name in ("SERAFIMA_MODEL_API_KEY", "OPENAI_API_KEY")
+                if env.get(name, "").strip()
+            ),
+            None,
+        )
+
+    def resolve_data_dir(self) -> Path:
+        raw = self.data_dir.strip()
+        return (Path(raw) if raw else default_data_dir()).resolve()
+
+    def resolve_knowledge_dir(self) -> Path:
+        raw = self.knowledge_dir.strip()
+        return (Path(raw) if raw else default_knowledge_dir()).resolve()
+
+    def parse_mcp_servers(self) -> list[JsonObject] | None:
+        raw = self.mcp_servers_json.strip()
+        if not raw:
+            return None
+        try:
+            parsed = json.loads(raw)
+        except ValueError as exc:
+            raise ConfigError(
+                "SERAFIMA_MCP_SERVERS_JSON должен содержать валидный JSON-массив"
+            ) from exc
+        if not isinstance(parsed, list) or not all(
+            isinstance(item, dict) for item in parsed
+        ):
+            raise ConfigError(
+                "SERAFIMA_MCP_SERVERS_JSON должен быть JSON-массивом объектов"
+            )
+        return parsed
+
+    def resolve_memory_engine(self) -> tuple[str, str]:
+        from serafima_plugin_sdk.contracts.memory import discover_memory_engines
+
+        name = self.memory_engine.strip() or "fts"
+        engines = discover_memory_engines()
+        if name in engines:
+            return engines[name]
+        if name == "fts":
+            return (
+                "serafima-memory-engine-fts",
+                "serafima_memory_engine_fts.plugin:create",
+            )
+        raise ConfigError(
+            f"Неизвестный memory_engine '{name}'; доступные: {sorted(engines)}"
+        )
+
+
+def load_settings() -> SerafimaSettings:
+    try:
+        return SerafimaSettings()
+    except ValidationError as exc:
+        raise ConfigError(f"Некорректная конфигурация окружения: {exc}") from exc

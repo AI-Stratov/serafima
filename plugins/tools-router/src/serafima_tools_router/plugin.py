@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 import re
 from typing import cast
 
@@ -9,27 +10,34 @@ from serafima_plugin_sdk import load_contributions
 from .services import RouterServices
 
 _ALIAS = re.compile(r"[a-z][a-z0-9_]*\Z")
+CloseHook = Callable[[], Awaitable[None]]
 
 
 class ToolsRouterPlugin:
     api_version = "0.1"
     plugin_id = "tools.router"
 
-    def __init__(self, services: RouterServices, contributions: tuple) -> None:
+    def __init__(
+        self,
+        services: RouterServices,
+        contributions: tuple,
+        *,
+        close_hook: CloseHook | None = None,
+    ) -> None:
         self.requires = services.requires
         self.provides = {
             "tools.list.v1": services.list,
             "tools.call.v1": services.call,
         }
         self.contributions = contributions
+        self._close_hook = close_hook
 
     async def open(self) -> None:
         return None
 
     async def close(self) -> None:
-        closer = getattr(self, "_close_hook", None)
-        if callable(closer):
-            await closer()
+        if self._close_hook is not None:
+            await self._close_hook()
 
 
 def create(config: JsonObject, env: PluginEnv) -> ToolsRouterPlugin:

@@ -5,7 +5,6 @@ from collections.abc import Awaitable, Callable
 from serafima_plugin_api.context import CallContext, JsonObject
 
 from .agent import AgentClient, AgentV1Client
-from .assistant import AssistantClient, AssistantContextClient
 from .assistant_ar import ARAssistantClient
 from .assistant_sc import ScopedAssistantClient, ScopedAssistantContextClient
 from .availability import ToolsV2Client
@@ -20,8 +19,6 @@ __all__ = [
     "ARAssistantClient",
     "AgentClient",
     "AgentV1Client",
-    "AssistantClient",
-    "AssistantContextClient",
     "Caller",
     "DeliveryClient",
     "MemoryEngineClient",

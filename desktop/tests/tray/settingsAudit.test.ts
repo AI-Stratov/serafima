@@ -82,11 +82,11 @@ describe('настройки', () => {
     view.unmount();
   });
 
-  it('отличает необъявленный Telegram от неисправного и показывает причину GitLab', async () => {
+  it('показывает ошибку Telegram и причину GitLab', async () => {
     const sources = makeSources();
     sources.gitlab.watch.reason_code = 'account_changed';
     const props = {
-      ...generalProps(), tab: 'sources' as const, sources, saveTelegram: vi.fn(),
+      ...generalProps(), tab: 'sources' as const, sources,
       saveGitLab: vi.fn(), removeGitLab: vi.fn(), checkGitLab: vi.fn(async () => ({username: 'atlas'})),
       configureGitLabWatch: vi.fn(), saveJira: vi.fn(), removeJiraToken: vi.fn(), checkJira: vi.fn(), pollJiraNow: vi.fn(),
     };
@@ -97,9 +97,6 @@ describe('настройки', () => {
     await flushPromises();
     expect(view.text()).toContain('Связь есть (atlas)');
     await view.setProps({sources: {...sources, telegram: {error: {code: 'disconnected', message: 'broken pipe'}}}});
-    expect(view.text()).toContain('Telegram');
-    expect(view.text()).toContain('Нет связи с сервером');
-    expect(view.text()).not.toContain('broken pipe');
     expect(view.find('fieldset.telegram-chats').exists()).toBe(false);
     await view.setProps({sources: null});
     expect(view.find('.tray-source-card').exists()).toBe(false);

@@ -174,7 +174,8 @@ class CompanyContextService:
                 )
             )
 
-        for proc in extra_procedures or ():
+        resolved_skills = extra_procedures if extra_procedures is not None else ()
+        for proc in resolved_skills:
             proc_id = str(proc.get("id") or "").strip()
             name = str(proc.get("name") or proc_id).strip()
             description = str(proc.get("description") or "").strip()
@@ -312,7 +313,11 @@ class CompanyContextService:
                 "query": query,
                 "max_chars": max_chars,
             },
-            extra_procedures=extra_procedures,
+            extra_procedures=(
+                extra_procedures
+                if extra_procedures is not None
+                else self._loader.load_skills()
+            ),
             memory_pack=memory_pack,
         )
         blocks = [

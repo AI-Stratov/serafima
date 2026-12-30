@@ -10,7 +10,6 @@ const MODE: u32 = 0o600;
 
 pub(crate) struct StateImage {
     pub bytes: Vec<u8>,
-    pub mode: u32,
 }
 
 pub(crate) fn read_state_file(path: &Path, limit: u64) -> Result<Option<StateImage>, String> {
@@ -36,10 +35,7 @@ pub(crate) fn read_state_file(path: &Path, limit: u64) -> Result<Option<StateIma
     if bytes.len() as u64 > limit {
         return Err("Сохранённое состояние слишком большое".into());
     }
-    Ok(Some(StateImage {
-        bytes,
-        mode: fs_guard::file_mode(&metadata, MODE),
-    }))
+    Ok(Some(StateImage { bytes }))
 }
 
 pub(crate) fn validate_atomic_temporary(path: &Path) -> Result<(), String> {
