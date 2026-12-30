@@ -5,12 +5,10 @@ from typing import TYPE_CHECKING, cast
 from serafima_plugin_api import ConfigError, ServiceError
 from serafima_plugin_api.context import CallContext, JsonObject, canonical_json
 from serafima_plugin_sdk import (
-    AssistantOutcomesClient,
     validate_text_entry,
     validate_text_entry_v2,
 )
 from serafima_plugin_sdk.contracts.text import TEXT_ERROR_CODES
-from serafima_plugin_sdk.clients.assistant_change import AssistantChangeClient
 
 if TYPE_CHECKING:
     from serafima_plugin_sdk.clients.assistant_ar import ARAssistantClient
@@ -36,16 +34,12 @@ def map_service_error(exc: ServiceError) -> ServiceError:
 
 
 async def get_entry(
-    turns: ARAssistantClient | AssistantOutcomesClient | AssistantChangeClient,
+    turns: ARAssistantClient,
     conversation_id: str,
     turn_id: str,
     context: CallContext | None,
 ) -> JsonObject:
     payload = {"conversation_id": conversation_id, "turn_id": turn_id}
-    if isinstance(turns, AssistantChangeClient):
-        return _project_entry(await turns.get_v4(payload, context), outcomes=True)
-    if isinstance(turns, AssistantOutcomesClient):
-        return _project_entry(await turns.get_v3(payload, context), outcomes=True)
     return _project_entry(await turns.get_v2(payload, context))
 
 

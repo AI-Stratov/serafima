@@ -1,12 +1,6 @@
-APP = $(or $(CARGO_TARGET_DIR),target)/release/bundle/macos/Серафима.app
-ID = dev.serafima
+.PHONY: check tray-check tray-bundle tray-install install
 
-.PHONY: check tray-check ui-test front-test install tray-bundle tray-install install-legacy
-
-check: ui-test front-test
-	cargo fmt --check
-	cargo clippy --all-targets -- -D warnings
-	cargo test
+check: tray-check
 
 tray-check: node_modules
 	npm run tray:typecheck
@@ -23,33 +17,8 @@ tray-bundle: node_modules
 tray-install: node_modules
 	./scripts/install-tray-mac.sh $(TRAY_BUILD_FLAGS)
 
-ui-test:
-	for f in ui/*.js; do node --check $$f || exit 1; done
-	node --test tests/ui/*.test.mjs
-
 node_modules: package-lock.json
 	npm ci
 	touch node_modules
 
-node_modules/playwright-core/.local-browsers: node_modules
-	npm run browsers
-	touch $@
-
-front-test: node_modules/playwright-core/.local-browsers
-	npm run build
-	npm test
-
 install: tray-install
-
-install-legacy: node_modules
-	@if test -e "/Applications/Серафима.app" && test "$$(plutil -extract CFBundleIdentifier raw "/Applications/Серафима.app/Contents/Info.plist")" != "$(ID)"; then \
-		echo "Установлена другая версия приложения. Для обновления трея используйте make install." >&2; exit 1; \
-	fi
-	cargo tauri build
-	codesign --force --deep --sign - --identifier $(ID) -r='designated => identifier "$(ID)"' "$(APP)"
-	codesign --verify --strict "$(APP)"
-	@set -eu; stage=$$(mktemp -d "/Applications/.serafima-legacy.XXXXXXXX"); \
-		trap 'rm -rf "$$stage"' EXIT; \
-		ditto "$(APP)" "$$stage/Серафима.app"; \
-		xcrun --sdk macosx swift scripts/replace-tray-bundle.swift "$$stage/Серафима.app" "/Applications/Серафима.app" install
-	open -a "/Applications/Серафима.app"

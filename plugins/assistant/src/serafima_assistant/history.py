@@ -6,19 +6,10 @@ from serafima_plugin_api import ConfigError, ServiceError
 from serafima_plugin_api.context import JsonObject, json_copy
 from serafima_plugin_sdk import (
     validate_entry_view,
-    validate_entry_view_v3,
-    validate_history_v3_input,
-    validate_history_v3_output,
     validate_history_v2_input,
     validate_history_v2_output,
     validate_sc_turn_id_input,
 )
-from serafima_plugin_sdk.contracts.change_outcome import (
-    validate_entry_view_v4,
-    validate_history_v4_input,
-    validate_history_v4_output,
-)
-from serafima_plugin_api.context import canonical_json
 
 from .store import ConversationStore, SCTurnRow
 from .triggers import reply_target
@@ -69,11 +60,7 @@ def entry_trigger(row: SCTurnRow) -> JsonObject:
     }
 
 
-def entry_view(row: SCTurnRow, version: int = 2) -> JsonObject:
-    if row.source_kind == "change_outcome" and version != 4:
-        raise ServiceError(
-            "unsupported_protocol", "Инженерному исходу требуется история V4", {}
-        )
+def entry_view(row: SCTurnRow) -> JsonObject:
     basis = cast("JsonObject | None", row.body["context_basis"])
     materialization = cast("JsonObject | None", row.body["context_materialization"])
     view: JsonObject = {
@@ -114,27 +101,13 @@ def entry_view(row: SCTurnRow, version: int = 2) -> JsonObject:
         "trigger": entry_trigger(row),
     }
     try:
-        {2: validate_entry_view, 3: validate_entry_view_v3, 4: validate_entry_view_v4}[
-            version
-        ](view, "view")
+        validate_entry_view(view, "view")
     except ConfigError as exc:
         raise ServiceError("assistant_store_error", str(exc), {}) from exc
     return view
 
 
 def get_v2(store: ConversationStore, payload: JsonObject) -> JsonObject:
-    return _get(store, payload, 2)
-
-
-def get_v3(store: ConversationStore, payload: JsonObject) -> JsonObject:
-    return _get(store, payload, 3)
-
-
-def get_v4(store: ConversationStore, payload: JsonObject) -> JsonObject:
-    return _get(store, payload, 4)
-
-
-def _get(store: ConversationStore, payload: JsonObject, version: int) -> JsonObject:
     try:
         validated = validate_sc_turn_id_input(json_copy(payload), "input")
     except ConfigError as exc:
@@ -144,29 +117,12 @@ def _get(store: ConversationStore, payload: JsonObject, version: int) -> JsonObj
     )
     if row is None:
         raise ServiceError("not_found", f"ход {validated['turn_id']} не найден", {})
-    return entry_view(row, version)
+    return entry_view(row)
 
 
 def history_v2(store: ConversationStore, payload: JsonObject) -> JsonObject:
-    return _history(store, payload, 2)
-
-
-def history_v3(store: ConversationStore, payload: JsonObject) -> JsonObject:
-    return _history(store, payload, 3)
-
-
-def history_v4(store: ConversationStore, payload: JsonObject) -> JsonObject:
-    return _history(store, payload, 4)
-
-
-def _history(store: ConversationStore, payload: JsonObject, version: int) -> JsonObject:
     try:
-        validator = {
-            2: validate_history_v2_input,
-            3: validate_history_v3_input,
-            4: validate_history_v4_input,
-        }[version]
-        validated = validator(json_copy(payload), "input")
+        validated = validate_history_v2_input(json_copy(payload), "input")
     except ConfigError as exc:
         raise _bad_request(exc) from exc
     conversation_id = cast(str, validated["conversation_id"])
@@ -178,24 +134,11 @@ def _history(store: ConversationStore, payload: JsonObject, version: int) -> Jso
     next_before = page[0].accepted_seq if has_earlier else None
     result: JsonObject = {
         "conversation_id": conversation_id,
-        "entries": [entry_view(row, version) for row in page],
+        "entries": [entry_view(row) for row in page],
         "next_before_entry_seq": next_before,
     }
-    if version == 4:
-        while len(canonical_json(result).encode()) > 1048576:
-            if len(page) <= 1:
-                raise ServiceError(
-                    "entry_too_large", "Ход не помещается в ограниченную историю", {}
-                )
-            page = page[1:]
-            result["entries"] = [entry_view(row, version) for row in page]
-            result["next_before_entry_seq"] = page[0].accepted_seq
     try:
-        {
-            2: validate_history_v2_output,
-            3: validate_history_v3_output,
-            4: validate_history_v4_output,
-        }[version](result, "output")
+        validate_history_v2_output(result, "output")
     except ConfigError as exc:
         raise ServiceError("assistant_store_error", str(exc), {}) from exc
     return result

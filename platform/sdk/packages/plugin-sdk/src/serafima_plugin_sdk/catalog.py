@@ -21,7 +21,7 @@ from .contracts import (
     SETTINGS_SCHEMA_KIND,
     QueryDefinition,
 )
-from .contracts.cabinet import CabinetViewContribution, parse_view
+from .contracts.ui import CabinetViewContribution, parse_view
 from .contracts.commands import CommandContribution, parse_command
 from .contracts.docs import DocsSection, SelfDocsContribution, parse_docs
 from .contracts.settings import SettingsSchemaContribution, parse_settings

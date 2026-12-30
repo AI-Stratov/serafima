@@ -6,8 +6,12 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::draft_policy::{Binding, Policy, digest, sha256, strict_json};
-use super::draft_transition::{Legacy, RecoveryInput, RecoveryReceipt, State};
+use super::draft_policy::{Binding, Policy, sha256, strict_json};
+#[cfg(test)]
+use super::draft_policy::digest;
+use super::draft_transition::{Legacy, State};
+#[cfg(test)]
+use super::draft_transition::{RecoveryInput, RecoveryReceipt};
 
 pub const FILE_NAME: &str = "drafts.json";
 const MAX_BYTES: u64 = 256 * 1024 * 1024;
@@ -358,6 +362,7 @@ impl Drafts {
         result.map_err(|_| "Не удалось подтвердить сохранение черновиков".into())
     }
 
+    #[cfg(test)]
     pub(crate) fn recovery_list(&self, policy_json: &str, policy: &Policy) -> Result<Value, String> {
         let Format::Current(current) = &self.state else {
             return Err("Нужен актуальный состав приложения".into());
@@ -379,6 +384,7 @@ impl Drafts {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn recovery_show(&self, receipt_id: &str, source_sha256: &str) -> Result<DraftEntry, String> {
         let Format::Current(current) = &self.state else {
             return Err("Нужен актуальный состав приложения".into());
@@ -390,6 +396,7 @@ impl Drafts {
             .selected(receipt_id, source_sha256)
     }
 
+    #[cfg(test)]
     pub(crate) fn recover(
         &mut self,
         input: &RecoveryInput,

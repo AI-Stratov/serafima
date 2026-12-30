@@ -11,61 +11,6 @@ pub fn ui_native_capabilities() -> Value {
 }
 
 #[tauri::command]
-pub fn ui_connection_status(session: State<'_, super::ConnectionSession>) -> Value {
-    if session.controller_active {
-        return serde_json::json!({"state":"ready","issue":null});
-    }
-    session
-        .bootstrap
-        .as_ref()
-        .map(|setup| setup.status())
-        .unwrap_or_else(|| serde_json::json!({"state":"blocked","issue":"setup_unavailable"}))
-}
-
-#[tauri::command]
-pub async fn ui_connection_setup(
-    session: State<'_, super::ConnectionSession>,
-    descriptor: String,
-    token: String,
-) -> Result<Value, UiError> {
-    if session.controller_active {
-        return Err(UiError::new("already_configured", "Подключение уже настроено"));
-    }
-    let setup = session
-        .bootstrap
-        .as_ref()
-        .ok_or_else(|| UiError::new("storage_unavailable", "Настройка подключения недоступна"))?;
-    setup
-        .configure(crate::distribution::onboarding::ConfigureInput { descriptor, token })
-        .await
-}
-
-#[tauri::command]
-pub fn ui_connection_restart(
-    app: ::tauri::AppHandle,
-    session: State<'_, super::ConnectionSession>,
-) -> Result<(), UiError> {
-    if !session.controller_active
-        && session
-            .bootstrap
-            .as_ref()
-            .is_some_and(|setup| setup.status()["state"] == "ready")
-    {
-        app.restart();
-    }
-    Err(UiError::new(
-        "restart_unavailable",
-        "Перезапусти Серафиму после настройки подключения",
-    ))
-}
-
-#[tauri::command]
-pub fn ui_support_report(session: State<'_, super::ConnectionSession>) -> Value {
-    let path = session.bootstrap.as_ref().and_then(|setup| setup.path.to_str());
-    crate::distribution::support_report(path)
-}
-
-#[tauri::command]
 pub async fn ui_catalog_get(controller: State<'_, Controller>) -> Result<Value, UiError> {
     let state = controller.catalog_get().await?;
     Ok(state.value)
@@ -265,14 +210,6 @@ pub async fn ui_text_retry(controller: State<'_, Controller>, local_id: String) 
 #[tauri::command]
 pub async fn ui_text_discard(controller: State<'_, Controller>, local_id: String) -> Result<Value, UiError> {
     controller.text_discard(local_id).await
-}
-
-#[tauri::command]
-pub fn ui_product_info(identity: State<'_, Option<crate::distribution::manifest::Identity>>) -> Result<Value, UiError> {
-    let identity = identity
-        .as_ref()
-        .ok_or_else(|| UiError::new("identity_unavailable", "product identity отсутствует"))?;
-    serde_json::to_value(identity).map_err(|e| UiError::message(format!("identity: {e}")))
 }
 
 #[tauri::command]

@@ -99,9 +99,6 @@ class GatewayPlugin:
             self._dispatch = DispatchService(
                 self._env,
                 self._config,
-                outcomes=self._outcomes,
-                change_outcomes=self._change_outcomes,
-                model_selection=self._model_selection,
             )
             self._server = TransportServer(
                 create_app(
@@ -424,11 +421,8 @@ class UiTextGatewayPlugin(UiGatewayPlugin):
         self._dispatch = DispatchService(
             self._env,
             self._text_config,
-            outcomes=self._outcomes,
             authorize=self._dispatch_authorizer(),
             ensure_conversation=self._ensure_issued_conversations(),
-            change_outcomes=self._change_outcomes,
-            model_selection=self._model_selection,
         )
 
     def _ensure_issued_conversations(self) -> bool:
@@ -500,46 +494,6 @@ class UiTextOutcomesGatewayPlugin(UiTextGatewayPlugin):
     _text_protocol = OUTCOMES_PROTOCOL
     _dispatch_contract = "text.dispatch.v1"
     requires = {**UI_CATALOG_REQUIRES, **_OUTCOMES_REQUIRES}
-
-
-def create_ui_text_cabinet(
-    config: JsonObject, env: PluginEnv
-) -> UiTextOutcomesGatewayPlugin:
-    from .cabinet import create
-
-    return create(config, env)
-
-
-def create_ui_text_workspace(
-    config: JsonObject, env: PluginEnv
-) -> UiTextOutcomesGatewayPlugin:
-    from .workspace_gateway import create
-
-    return create(config, env)
-
-
-def create_ui_text_workspace_cabinet(
-    config: JsonObject, env: PluginEnv
-) -> UiTextOutcomesGatewayPlugin:
-    from .workspace_gateway import create_cabinet
-
-    return create_cabinet(config, env)
-
-
-def create_ui_text_identity(
-    config: JsonObject, env: PluginEnv
-) -> UiTextOutcomesGatewayPlugin:
-    from .directory_gateway import create
-
-    return create(config, env)
-
-
-def create_ui_text_identity_cabinet(
-    config: JsonObject, env: PluginEnv
-) -> UiTextOutcomesGatewayPlugin:
-    from .directory_gateway import create_cabinet
-
-    return create_cabinet(config, env)
 
 
 def create_ui_text_personal_assistant(

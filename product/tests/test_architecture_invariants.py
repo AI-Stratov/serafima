@@ -98,7 +98,6 @@ def test_personal_and_public_scripts_respect_scope_boundaries() -> None:
         PRODUCT_ROOT / "composition" / "personal_assistant.py",
         PRODUCT_ROOT / "serve_personal_assistant.py",
         PRODUCT_ROOT / "ops" / "deploy-personal-pi.sh",
-        PRODUCT_ROOT / "ops" / "build-public-release.sh",
     )
     for path in personal_files:
         text = path.read_text(encoding="utf-8")
@@ -119,29 +118,12 @@ def test_personal_and_public_scripts_respect_scope_boundaries() -> None:
             f"\n  {short_pkg}\n" not in deploy_text
         ), f"deploy-personal-pi.sh ships forbidden {short_pkg}"
 
-    public_text = (PRODUCT_ROOT / "ops" / "build-public-release.sh").read_text(
-        encoding="utf-8"
-    )
-    core_match = re.search(
-        r"CORE_PLUGINS=\(\s*(.*?)\s*\)", public_text, flags=re.DOTALL
-    )
-    assert core_match is not None
-    core_entries = set(core_match.group(1).split())
-    assert not (
-        core_entries
-        & {
-            "integration-gitlab",
-            "integration-jira",
-            "integration-confluence",
-            "integration-sentry",
-            "integration-mail-calendar",
-            "integration-telegram",
-            "client-gateway",
-            "model-glm",
-            "work",
-            "workspace",
-        }
-    )
+    assert not (PRODUCT_ROOT / "ops" / "build-public-release.sh").exists()
+    assert not (DESKTOP_ROOT / "src" / "main.rs").exists()
+    assert not (DESKTOP_ROOT / "src" / "bin" / "serafima-remote.rs").exists()
+    assert not (DESKTOP_ROOT / "src" / "distribution").exists()
+    assert not (DESKTOP_ROOT / "front" / "src" / "cabinet").exists()
+    assert not (DESKTOP_ROOT / "tests" / "ui-shell").exists()
 
 
 def test_product_and_desktop_versions_stay_synchronized() -> None:

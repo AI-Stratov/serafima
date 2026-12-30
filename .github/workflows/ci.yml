@@ -52,7 +52,7 @@ jobs:
           for pkg in memory-ledger memory-engine-fts company-context suggestions procedures bridge-stackchan integration-confluence integration-jira integration-sentry integration-mail-calendar integration-telegram agent-basic tools-router ui-catalog model-glm examples/formatter client-gateway assistant; do
             (cd "plugins/${pkg}" && pytest tests)
           done
-          (cd plugins/integration-gitlab && pytest tests --ignore=tests/test_agent_analysis.py)
+          (cd plugins/integration-gitlab && pytest tests)
           (cd product && pytest \
             tests/test_architecture_invariants.py \
             tests/test_personal_assistant_composition.py \

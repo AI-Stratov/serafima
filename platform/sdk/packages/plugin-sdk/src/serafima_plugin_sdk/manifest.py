@@ -10,14 +10,15 @@ from typing import cast
 from serafima_plugin_api import ConfigError, Contribution, PackageIdentity
 
 from .contracts import CONTRACT_VERSION
-from .contracts.cabinet import CabinetViewContribution, parse_view
 from .contracts.commands import CommandContribution, parse_command
 from .contracts.docs import SelfDocsContribution, parse_docs
 from .contracts.settings import SettingsSchemaContribution, parse_settings
 from .contracts.ui import (
+    CabinetViewContribution,
     UiPlacementContribution,
     UiQueryContribution,
     UiSurfaceContribution,
+    parse_view,
 )
 from .resources import resolve_resource, validate_resource_path
 from serafima_plugin_api.context import JsonObject

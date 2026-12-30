@@ -12,10 +12,7 @@ from serafima_plugin_sdk.skills import (  # noqa: F401
 
 DISTRIBUTION = "serafima-procedures"
 ROOT_PACKAGE = "serafima_procedures"
-ENTRIES = (
-    ("repo-investigation", "resources/skills/repo-investigation/SKILL.md"),
-    ("mr-review", "resources/skills/mr-review/SKILL.md"),
-)
+ENTRIES = (("mr-review", "resources/skills/mr-review/SKILL.md"),)
 ASSISTANT_ENTRIES = (
     ("mr-review", "resources/skills/mr-review/SKILL.md"),
     ("executive-mr-triage", "resources/skills/executive-mr-triage/SKILL.md"),

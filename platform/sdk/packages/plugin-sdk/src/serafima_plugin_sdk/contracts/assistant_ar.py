@@ -26,7 +26,26 @@ from .assistant_sc import (
 )
 from .delivery import validate_intent_sha256, validate_target
 from .tools import _nonempty
-from .work import validate_accepted_result_ref
+
+
+def _validate_work_ref(value: object, where: str) -> JsonObject:
+    if not isinstance(value, dict):
+        raise ConfigError(f"{where} должен быть объектом")
+    _exact_keys(value, {"provider_instance_id", "work_id"}, where)
+    _instance_id(value["provider_instance_id"], f"{where}.provider_instance_id")
+    _id(value["work_id"], f"{where}.work_id")
+    return cast(JsonObject, value)
+
+
+def validate_accepted_result_ref(value: object, where: str) -> JsonObject:
+    if not isinstance(value, dict):
+        raise ConfigError(f"{where} должен быть объектом")
+    _exact_keys(value, {"work_ref", "result_id", "sha256"}, where)
+    _validate_work_ref(value["work_ref"], f"{where}.work_ref")
+    _id(value["result_id"], f"{where}.result_id")
+    validate_intent_sha256(value["sha256"], f"{where}.sha256")
+    return cast(JsonObject, value)
+
 
 EXCERPT_POLICY = "head4000_tail2000.v0"
 EVENT_ID_MAX_CHARS = 194

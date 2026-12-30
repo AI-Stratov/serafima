@@ -18,7 +18,7 @@ use super::transport::{
 };
 use crate::client_state::{self, DirLock};
 
-const PRODUCT_PROFILE: &str = include_str!("../../front/src/shell/product-profile.json");
+const PRODUCT_PROFILE: &str = "{}";
 
 fn draft_error(message: String) -> UiError {
     if message == "draft_recovery_required" {
@@ -85,6 +85,7 @@ impl Controller {
         Self::start_prepared(config, profile_json, lease, None)
     }
 
+    #[cfg(test)]
     pub(crate) fn start_cohort(
         config: UiConfig,
         profile_json: &str,

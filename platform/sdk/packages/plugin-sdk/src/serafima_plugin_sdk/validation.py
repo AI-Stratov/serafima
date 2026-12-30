@@ -7,7 +7,7 @@ from serafima_plugin_api import ConfigError, Contribution
 from serafima_plugin_api.context import JsonObject
 
 from .contracts import QueryDefinition
-from .contracts.cabinet import CabinetViewContribution, ViewField
+from .contracts.ui import CabinetViewContribution, ViewField
 from .contracts.commands import CommandContribution
 from .contracts.docs import SelfDocsContribution
 from .contracts.settings import SettingsSchemaContribution

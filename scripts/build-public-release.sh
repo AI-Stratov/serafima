@@ -1,1 +1,0 @@
-../product/ops/build-public-release.sh

@@ -23,7 +23,6 @@ def test_public_provider_resources_are_owned_and_readable():
     owned = skills()
     assert owned.owner.distribution == "serafima-procedures"
     assert {item.local_id for item in owned.skills} == {
-        "repo-investigation",
         "mr-review",
     }
     for item in owned.skills:
@@ -41,14 +40,12 @@ async def test_default_procedures_expose_skills_without_hooks():
     assert set(instance.provides) == {"procedures.skills.v1"}
     assert all(isinstance(item, SkillContribution) for item in instance.contributions)
     assert {item.local_id for item in instance.contributions} == {
-        "repo-investigation",
         "mr-review",
     }
     listed = await instance.provides["procedures.skills.v1"](
         {}, CallContext("run", "call", None)
     )
     assert {row["id"] for row in listed["skills"]} == {
-        "repo-investigation",
         "mr-review",
     }
     with pytest.raises(ServiceError) as bad:

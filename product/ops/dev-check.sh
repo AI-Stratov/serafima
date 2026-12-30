@@ -106,7 +106,6 @@ PARTIAL_PLUGIN_SRCS=(
   integration-gitlab/src/serafima_gitlab/infrastructure/http.py
   integration-gitlab/src/serafima_gitlab/infrastructure/reader.py
   client-gateway/src/serafima_client_gateway/assistant_gateway.py
-  client-gateway/src/serafima_client_gateway/cabinet.py
   client-gateway/src/serafima_client_gateway/credential_v2.py
   client-gateway/src/serafima_client_gateway/ui_wire.py
   client-gateway/src/serafima_client_gateway/ui_server.py
@@ -150,7 +149,7 @@ echo "=== 1. Тесты SDK и плагинов personal-assistant ==="
 for pkg in "${FULL_PLUGIN_PACKAGES[@]}"; do
   (cd "${ROOT}/plugins/${pkg}" && "${PY}" -m pytest tests)
 done
-(cd "${ROOT}/plugins/integration-gitlab" && "${PY}" -m pytest tests --ignore=tests/test_agent_analysis.py)
+(cd "${ROOT}/plugins/integration-gitlab" && "${PY}" -m pytest tests)
 (cd "${ROOT}/plugins/client-gateway" && "${PY}" -m pytest tests)
 (cd "${ROOT}/plugins/assistant" && "${PY}" -m pytest tests)
 

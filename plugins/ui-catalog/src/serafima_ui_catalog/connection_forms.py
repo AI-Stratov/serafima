@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from serafima_plugin_api import JsonObject, ServiceError
-from serafima_plugin_sdk.contracts.cabinet import CabinetViewContribution
+from serafima_plugin_sdk.contracts.ui import CabinetViewContribution
 
 type Operation = Literal["command", "query"]
 type Fields = dict[str, frozenset[str]]

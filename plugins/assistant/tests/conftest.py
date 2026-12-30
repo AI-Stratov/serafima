@@ -15,7 +15,7 @@ from serafima_plugin_api import (
     ServiceCaller,
     identify_package,
 )
-from serafima_assistant.plugin import AssistantPlugin, create_ar
+from serafima_assistant.plugin import AssistantPlugin, create_chat
 from serafima_assistant.store import ConversationStore
 
 TARGET: JsonObject = {"route": "fixture", "destination": "owner"}
@@ -238,7 +238,7 @@ def make_plugin(
 ) -> AssistantPlugin:
     config = dict(CONFIG)
     config.update(overrides or {})
-    return create_ar(config, EnvStub(state_dir, callers))
+    return create_chat(config, EnvStub(state_dir, callers))
 
 
 async def ensure_submit(

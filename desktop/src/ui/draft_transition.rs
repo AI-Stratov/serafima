@@ -582,6 +582,7 @@ impl State {
         Ok(targets.into_iter().next())
     }
 
+    #[cfg(test)]
     pub fn recover(
         &self,
         input: &RecoveryInput,

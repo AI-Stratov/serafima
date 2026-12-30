@@ -11,7 +11,7 @@ from serafima_plugin_sdk.contracts import (
     COMMAND_KIND,
     CONTRACT_VERSION,
 )
-from serafima_plugin_sdk.contracts.cabinet import parse_view
+from serafima_plugin_sdk.contracts.ui import parse_view
 from serafima_plugin_sdk.contracts.commands import parse_command
 from serafima_ui_catalog.connection_forms import ConnectionForms
 

@@ -14,13 +14,10 @@ from serafima_plugin_api import (
 from serafima_plugin_api.context import json_copy
 from serafima_plugin_sdk import (
     AgentClient,
-    AssistantEnrichmentClient,
     AgentV1Client,
     Caller,
     DeliveryClient,
     ScopedAssistantContextClient,
-    WorkClient,
-    WorkFailureClient,
     validate_sc_cancel_output,
     validate_sc_process_output,
     validate_sc_turn_id_input,
@@ -29,11 +26,8 @@ from serafima_plugin_sdk import (
 from . import replies
 from .conversation import Drain, Scheduler
 from .context import SOURCE_PROMPT, process_turn
-from .history import get_v2, history_v2, get_v3, history_v3
-from .failures import accept_failure
+from .history import get_v2, history_v2
 from .inbox import ensure_v1, store_call, submit_v1
-from .origin import read_origin
-from .results import accept_event, get_result
 from .store import ConversationStore, SCTurnRow, StoreError
 
 PLUGIN_ID = "serafima.assistant"
@@ -95,8 +89,6 @@ class AssistantPlugin:
         self._wake_delivery = asyncio.Event()
         self._delivery_cursor: str | None = None
         self._store_failure: StoreError | ServiceError | None = None
-        self._enrichment_client: AssistantEnrichmentClient | None = None
-        self._enrichment_provider: str | None = None
         self._context_client = ScopedAssistantContextClient(_caller(env, "context"))
         agent = AgentClient(_caller(env, "agent"))
         self._agent_client: AgentClient | AgentV1Client = agent
@@ -217,8 +209,6 @@ class AssistantPlugin:
                     max_context_chars=self._limits.max_context_chars,
                     max_prepared_chars=self._limits.max_prepared_chars,
                     context_client=self._context_client,
-                    enrichment_client=self._enrichment_client,
-                    enrichment_provider=self._enrichment_provider,
                     agent_client=self._agent_client,
                     reaction_agent_client=self._reaction_agent_client,
                     context=context,
@@ -405,54 +395,12 @@ def _process_output(result: object) -> JsonObject:
         raise ServiceError("assistant_store_error", str(exc), {}) from exc
 
 
-class AssistantARPlugin(AssistantPlugin):
-    requires = {
-        **AssistantPlugin.requires,
-        "reaction_agent": "agent.execute.v0",
-        "accepted_result": "work.result.read.v1",
-    }
-
-    def __init__(self, limits: Limits, env: PluginEnv) -> None:
-        super().__init__(limits, env)
-        self._reaction_agent_client = AgentClient(_caller(env, "reaction_agent"))
-        self._work_client = WorkClient(_caller(env, "accepted_result"))
-        self.provides = {
-            **self.provides,
-            "assistant.result.accept.v1": self._accept,
-            "assistant.result.get.v1": self._result_get,
-        }
-
-    async def _accept(self, payload: JsonObject, context: CallContext) -> JsonObject:
-        try:
-            receipt = await accept_event(
-                self._require_store(), self._work_client, payload
-            )
-        except StoreError as exc:
-            raise ServiceError("assistant_store_error", str(exc), {}) from exc
-        self._wake.set()
-        return receipt
-
-    async def _result_get(
-        self, payload: JsonObject, context: CallContext
-    ) -> JsonObject:
-        return store_call(lambda: get_result(self._require_store(), payload))
-
-
-class AssistantOriginPlugin(AssistantARPlugin):
-    requires = {**AssistantARPlugin.requires, "agent": "agent.execute.v1"}
+class AssistantOriginPlugin(AssistantPlugin):
+    requires = {**AssistantPlugin.requires, "agent": "agent.execute.v1"}
 
     def __init__(self, limits: Limits, env: PluginEnv) -> None:
         super().__init__(limits, env)
         self._agent_client = AgentV1Client(_caller(env, "agent"))
-        self.provides = {
-            **self.provides,
-            "assistant.origin.read.v0": self._origin_read,
-        }
-
-    async def _origin_read(
-        self, payload: JsonObject, context: CallContext
-    ) -> JsonObject:
-        return store_call(lambda: read_origin(self._require_store(), payload))
 
 
 def _limits(config: JsonObject) -> Limits:
@@ -484,57 +432,3 @@ def create_chat(config: JsonObject, env: PluginEnv) -> AssistantPlugin:
 
 def create_chat_v1(config: JsonObject, env: PluginEnv) -> AssistantChatV1Plugin:
     return AssistantChatV1Plugin(_limits(config), env)
-
-
-def create_ar(config: JsonObject, env: PluginEnv) -> AssistantARPlugin:
-    return AssistantARPlugin(_limits(config), env)
-
-
-def create_ar_origin(config: JsonObject, env: PluginEnv) -> AssistantOriginPlugin:
-    return AssistantOriginPlugin(_limits(config), env)
-
-
-class AssistantOutcomesPlugin(AssistantOriginPlugin):
-    requires = {
-        **AssistantOriginPlugin.requires,
-        "failure_source": "work.failure.read.v1",
-    }
-
-    def __init__(self, limits: Limits, env: PluginEnv) -> None:
-        super().__init__(limits, env)
-        self._failure_source = WorkFailureClient(_caller(env, "failure_source"))
-        del self.provides["assistant.get.v2"]
-        del self.provides["assistant.history.v2"]
-        self.provides.update(
-            {
-                "assistant.get.v3": self._get_v3,
-                "assistant.history.v3": self._history_v3,
-                "assistant.failure.accept.v1": self._failure_accept,
-            }
-        )
-
-    async def _get_v3(self, payload: JsonObject, context: CallContext) -> JsonObject:
-        return store_call(lambda: get_v3(self._require_store(), payload))
-
-    async def _history_v3(
-        self, payload: JsonObject, context: CallContext
-    ) -> JsonObject:
-        return store_call(lambda: history_v3(self._require_store(), payload))
-
-    async def _failure_accept(
-        self, payload: JsonObject, context: CallContext
-    ) -> JsonObject:
-        try:
-            receipt = await accept_failure(
-                self._require_store(), self._failure_source, payload
-            )
-        except StoreError as exc:
-            raise self._store_signal(exc) from exc
-        self._wake.set()
-        return receipt
-
-
-def create_outcomes_origin(
-    config: JsonObject, env: PluginEnv
-) -> AssistantOutcomesPlugin:
-    return AssistantOutcomesPlugin(_limits(config), env)

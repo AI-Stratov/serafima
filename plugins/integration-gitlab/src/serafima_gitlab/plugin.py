@@ -11,14 +11,12 @@ from serafima_plugin_api import (
     ServiceError,
 )
 from serafima_plugin_sdk import (
-    Caller,
     ModelClient,
     load_contributions,
 )
 from serafima_plugin_sdk.tools_provider import ToolProviderRouter
 
 from .application.review import ReviewService
-from .application.agent_analysis import AgentAnalysisPort
 from .application.snapshot import SnapshotService
 from .config import GitLabConfig, parse_config
 from .domain.ports import SnapshotError
@@ -84,8 +82,6 @@ class GitLabPlugin:
         config: GitLabConfig,
         env: PluginEnv,
         contributions: tuple,
-        *,
-        analysis_agent: Caller | None = None,
     ) -> None:
         self._config = config
         self._reader = GitLabSnapshotReader(config, env.state_dir)
@@ -99,18 +95,9 @@ class GitLabPlugin:
 
             return ModelClient(call)
 
-        if analysis_agent is not None:
-            self.requires = {
-                "analysis_agent": "agent.analyze.v1",
-                "review_model": "model.complete.v0",
-            }
         self._review = ReviewService(
             self._reader,
-            (
-                AgentAnalysisPort(analysis_agent, config.max_output_tokens)
-                if analysis_agent is not None
-                else model("analysis_model")
-            ),
+            model("analysis_model"),
             model("review_model"),
             ReportStore(env.state_dir),
             config,
@@ -187,20 +174,6 @@ def create(config: JsonObject, env: PluginEnv) -> GitLabPlugin:
         load_contributions(
             "serafima_gitlab", "resources/contributions.toml", owner=env.artifact
         ),
-    )
-
-
-def create_with_agent_analysis(config: JsonObject, env: PluginEnv) -> GitLabPlugin:
-    async def invoke(payload: JsonObject, context: CallContext | None) -> JsonObject:
-        return await env.call("analysis_agent", payload, context)
-
-    return GitLabPlugin(
-        parse_config(config),
-        env,
-        load_contributions(
-            "serafima_gitlab", "resources/contributions.toml", owner=env.artifact
-        ),
-        analysis_agent=invoke,
     )
 
 

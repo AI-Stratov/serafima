@@ -4,15 +4,9 @@ version = "0.1.5"
 edition = "2024"
 publish = false
 
-[[bin]]
-name = "serafima-desktop"
-path = "src/main.rs"
-required-features = ["legacy-app"]
-
 [features]
-default = ["ui-transport", "legacy-app"]
+default = ["ui-transport"]
 ui-transport = []
-legacy-app = []
 
 [dependencies]
 futures-util = "0.3.34"
@@ -51,10 +45,6 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
-
-[[bin]]
-name = "serafima-remote"
-path = "src/bin/serafima-remote.rs"
 
 [[bin]]
 name = "serafima-tray"

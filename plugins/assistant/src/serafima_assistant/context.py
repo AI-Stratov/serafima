@@ -8,8 +8,6 @@ from typing import TYPE_CHECKING, cast
 from serafima_plugin_api import ServiceError
 from serafima_plugin_api.context import JsonObject, canonical_json
 from serafima_plugin_sdk import AgentV1Client
-
-from .origin import turn_origin
 from .triggers import (
     canonical_list_bytes,
     canonical_list_text,
@@ -23,7 +21,6 @@ if TYPE_CHECKING:
     from serafima_plugin_api.context import CallContext
     from serafima_plugin_sdk import (
         AgentClient,
-        AssistantEnrichmentClient,
         ScopedAssistantContextClient,
     )
 
@@ -126,8 +123,6 @@ async def materialize_turn(
     *,
     context_client: ScopedAssistantContextClient,
     context: CallContext | None,
-    enrichment_client: AssistantEnrichmentClient | None = None,
-    enrichment_provider: str | None = None,
 ) -> JsonObject:
     existing = row.body["context_materialization"]
     if existing is not None:
@@ -183,28 +178,7 @@ async def materialize_turn(
             context,
         )
         blocks = cast("list[JsonObject]", collected["blocks"])
-    observation: JsonObject | None = None
     source_prompt = cast(str, basis["source_prompt"])
-    if store.directory_authority is not None:
-        from .enrichment import enrich
-
-        blocks, observation, notice = await enrich(
-            blocks,
-            enrichment_client,
-            enrichment_provider,
-            {
-                "conversation_ref": {
-                    "provider_instance_id": store.provider_instance_id,
-                    "conversation_id": conversation_id,
-                },
-                "turn_id": row.turn_id,
-                "query": trigger_text(row),
-                "max_chars": cast(int, limits["max_context_chars"]),
-            },
-            context,
-            skip=row.source_kind in ("work_result", "change_outcome"),
-        )
-        source_prompt += notice
     messages, used = prepare_sc_messages(
         sources,
         trigger_text(row),
@@ -226,7 +200,6 @@ async def materialize_turn(
         conversation_id,
         row.turn_id,
         materialization,
-        enrichment_observation=observation,
     )
     return materialization
 
@@ -247,8 +220,6 @@ async def process_turn(
     reaction_agent_client: AgentClient,
     context: CallContext | None,
     register_cancel_event: Callable[[], None],
-    enrichment_client: AssistantEnrichmentClient | None = None,
-    enrichment_provider: str | None = None,
 ) -> JsonObject:
     def view(state: str) -> JsonObject:
         return {"conversation_id": conversation_id, "turn_id": turn_id, "state": state}
@@ -284,19 +255,6 @@ async def process_turn(
         return row is not None and bool(row.body["cancel_requested"])
 
     current = store.get_turn(conversation_id, turn_id)
-    if current is not None and store._notice_text(current) is not None:
-        state = store.finish_notice(
-            conversation_id,
-            turn_id,
-            execution,
-            max_active_conversations,
-            source_prompt=source_prompt,
-            max_history_turns=max_history_turns,
-            max_context_chars=max_context_chars,
-            max_prepared_chars=max_prepared_chars,
-        )
-        return view(state)
-
     try:
         state = store.claim(
             conversation_id,
@@ -329,8 +287,6 @@ async def process_turn(
                 cast("SCTurnRow", row),
                 context_client=context_client,
                 context=context,
-                enrichment_client=enrichment_client,
-                enrichment_provider=enrichment_provider,
             )
         except ServiceError as exc:
             return fail(exc)
@@ -349,7 +305,18 @@ async def process_turn(
             ):
                 output = await agent_client.execute_v1(
                     cast("list[JsonObject]", materialization["prepared_messages"]),
-                    turn_origin(store, cast("SCTurnRow", row)),
+                    {
+                        "kind": "conversation",
+                        "conversation_ref": {
+                            "provider_instance_id": store.provider_instance_id,
+                            "conversation_id": conversation_id,
+                        },
+                        "turn_id": turn_id,
+                        "reply_to": cast(
+                            JsonObject,
+                            cast("SCTurnRow", row).request["reply_to"],
+                        ),
+                    },
                     context,
                 )
             else:

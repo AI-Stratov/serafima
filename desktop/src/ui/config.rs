@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 pub const ENV_VAR: &str = "SERAFIMA_UI_CONFIG";
-const REGISTRY_TS: &str = include_str!("../../front/src/shell/registry.generated.ts");
+const DEFAULT_PROFILE_ID: &str = "personal-assistant";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -125,21 +125,7 @@ fn check_path(raw: &str, what: &str) -> Result<(), String> {
 }
 
 fn compiled_profile_id() -> Result<String, String> {
-    let marker = "export const PROFILE_ID: string = ";
-    let line = REGISTRY_TS
-        .lines()
-        .find(|l| l.starts_with(marker))
-        .ok_or("registry.generated.ts: нет PROFILE_ID")?;
-    let raw = line
-        .trim_start_matches(marker)
-        .trim_end_matches(';')
-        .trim()
-        .trim_matches('"');
-    if raw.is_empty() {
-        Err("registry.generated.ts: пустой PROFILE_ID".into())
-    } else {
-        Ok(raw.to_string())
-    }
+    Ok(DEFAULT_PROFILE_ID.to_string())
 }
 
 pub fn text_mode_selected() -> bool {

@@ -18,9 +18,6 @@ from serafima_plugin_sdk import (
     validate_event_payload,
     validate_event_receipt,
     validate_sc_submit_input,
-    validate_failure_event_payload,
-    validate_failure_event_receipt,
-    validate_work_failure_read_output,
 )
 
 from .context import (
@@ -30,9 +27,7 @@ from .context import (
     sha256_hex,
 )
 from .triggers import group_sha256
-from .failure_text import failure_text, failure_output
 from .schema import SCHEMA_V4 as SC_SCHEMA_STATEMENTS, check_schema, migrate_v3
-
 
 SC_SCHEMA_VERSION = 4
 TERMINAL_STATES = frozenset({"answered", "failed", "cancelled", "interrupted"})
@@ -421,37 +416,15 @@ class ConversationStore:
         state_dir: Path,
         provider_instance_id: str,
         *,
-        directory_authority: JsonObject | None = None,
         recover: bool = True,
     ) -> None:
         self.provider_instance_id = provider_instance_id
-        self.directory_authority = directory_authority
-        self._directory_lease: int | None = None
         connection: sqlite3.Connection | None = None
         try:
             path = state_dir / "conversation.sqlite3"
-            if directory_authority is not None:
-                from .directory import (
-                    validate_authority,
-                    validate_existing_file,
-                    open_directory_lease,
-                )
-
-                self.directory_authority = validate_authority(
-                    directory_authority, provider_instance_id
-                )
-                validate_existing_file(path)
-                self._directory_lease = open_directory_lease(state_dir, create=False)
-                self._preflight_directory(state_dir)
-            else:
-                state_dir.mkdir(parents=True, exist_ok=True)
+            state_dir.mkdir(parents=True, exist_ok=True)
             connection = sqlite3.connect(
-                (
-                    path.absolute().as_uri() + "?mode=rw"
-                    if directory_authority is not None
-                    else path
-                ),
-                uri=directory_authority is not None,
+                path,
                 timeout=5.0,
                 isolation_level=None,
             )
@@ -467,34 +440,12 @@ class ConversationStore:
         except BaseException as exc:
             if connection is not None:
                 connection.close()
-            if self._directory_lease is not None:
-                import os
-
-                os.close(self._directory_lease)
-                self._directory_lease = None
             if isinstance(exc, (sqlite3.Error, OSError)):
                 raise StoreError(f"store недоступен: {exc}") from exc
             raise
 
-    def _preflight_directory(self, state_dir: Path) -> None:
-        from .directory import _inspect_directory_state
-
-        _inspect_directory_state(
-            state_dir,
-            self.provider_instance_id,
-            cast(JsonObject, self.directory_authority),
-            {"conversation_refs": []},
-        )
-
     def _init_schema(self) -> None:
         version = _query_one(self._conn, "PRAGMA user_version", ())[0]
-        if self.directory_authority is not None:
-            if version != 5:
-                raise StoreError("Требуется подготовить хранилище разговоров")
-            from .directory import check_authority
-
-            check_authority(self._conn, self.directory_authority)
-            return
         if version == 5:
             raise StoreError("Для хранилища требуется подтверждение подключения")
         tables = {
@@ -664,25 +615,6 @@ class ConversationStore:
 
         if set(failure_events) != seen_failures:
             raise StoreError("failure_events содержит события без хода")
-        if version in (5, 6, 7):
-            from .directory import validate_observation
-
-            expected_observations = {
-                row["turn_id"]
-                for row in _query_all(
-                    self._conn, "SELECT turn_id,body_json FROM turns", ()
-                )
-                if json.loads(row["body_json"])["context_materialization"] is not None
-            }
-            observed = set()
-            for row in _query_all(self._conn, "SELECT * FROM context_enrichment", ()):
-                observation = json.loads(row["observation_json"])
-                validate_observation(observation)
-                if canonical_json(observation) != row["observation_json"]:
-                    raise StoreError("Состояние контекста не соответствует формату")
-                observed.add(row["turn_id"])
-            if observed != expected_observations:
-                raise StoreError("Состояние контекста не соответствует ходам")
 
     def _check_event_row(self, row: sqlite3.Row, conversations: set[str]) -> None:
         event_id = row["event_id"]
@@ -1061,253 +993,20 @@ class ConversationStore:
             is not None
         )
 
-    def get_failure_event(self, event_id: str) -> JsonObject | None:
-        row = _query_one(
-            self._conn, "SELECT * FROM failure_events WHERE event_id=?", (event_id,)
-        )
-        if row is None:
-            return None
-        return {
-            "request_sha256": row["request_sha256"],
-            "receipt": json.loads(row["receipt_json"]),
-            "source": json.loads(row["source_json"]),
-            "template_version": row["template_version"],
-            "message_text": row["message_text"],
-        }
-
-    def accept_failure(self, payload: JsonObject, source: JsonObject) -> JsonObject:
-        with _immediate_transaction(self._conn) as conn:
-            event_id = cast(str, payload["event_id"])
-            request_json = canonical_json(payload)
-            request_sha256 = sha256_hex(request_json.encode("utf-8"))
-            existing = conn.execute(
-                "SELECT * FROM failure_events WHERE event_id=?", (event_id,)
-            ).fetchone()
-            if existing is not None:
-                if existing["request_sha256"] != request_sha256:
-                    raise ServiceError(
-                        "failure_event_conflict",
-                        "Событие уже принято с другим содержимым",
-                        {},
-                    )
-                return cast(JsonObject, json.loads(existing["receipt_json"]))
-            conversation_id = cast(str, payload["conversation_ref"]["conversation_id"])
-            conversation = conn.execute(
-                "SELECT last_accepted_seq FROM conversations WHERE conversation_id=?",
-                (conversation_id,),
-            ).fetchone()
-            if conversation is None:
-                raise ServiceError(
-                    "conversation_not_found",
-                    f"разговор {conversation_id} не найден",
-                    {},
-                )
-            turn_id = str(uuid.uuid4())
-            accepted_seq = conversation["last_accepted_seq"] + 1
-            receipt: JsonObject = {
-                "event_id": event_id,
-                "event_sha256": request_sha256,
-                "conversation_ref": payload["conversation_ref"],
-                "failure_ref": payload["failure_ref"],
-                "turn_id": turn_id,
-                "accepted_seq": accepted_seq,
-            }
-            text = failure_text(source)
-            conn.execute(
-                "INSERT INTO failure_events (event_id,request_json,request_sha256,receipt_json,source_json,template_version,message_text,message_sha256) VALUES (?,?,?,?,?,1,?,?)",
-                (
-                    event_id,
-                    request_json,
-                    request_sha256,
-                    canonical_json(receipt),
-                    canonical_json(source),
-                    text,
-                    sha256_hex(text.encode("utf-8")),
-                ),
-            )
-            conn.execute(
-                "INSERT INTO turns (turn_id,conversation_id,source_kind,failure_event_id,accepted_seq,request_json,request_sha256,requested_mode,effective_mode,admission_result,state,handoff,body_json) "
-                "VALUES (?,?,'work_failure',?,?,?,?,'queued','queued','queued','queued','none',?)",
-                (
-                    turn_id,
-                    conversation_id,
-                    event_id,
-                    accepted_seq,
-                    request_json,
-                    request_sha256,
-                    canonical_json(_new_sc_body()),
-                ),
-            )
-            conn.execute(
-                "UPDATE conversations SET last_accepted_seq=? WHERE conversation_id=?",
-                (accepted_seq, conversation_id),
-            )
-            return receipt
-
     def _check_failure_event(self, row: sqlite3.Row, conversations: set[str]) -> None:
-        event_id = row["event_id"]
-        request = _validated_request(
-            f"failure {event_id}",
-            _event_json(event_id, row["request_json"], "request_json"),
-            validate_failure_event_payload,
-        )
-        source = _validated_request(
-            f"failure {event_id}",
-            _event_json(event_id, row["source_json"], "source_json"),
-            validate_work_failure_read_output,
-        )
-        receipt = _validated_request(
-            f"failure {event_id}",
-            _event_json(event_id, row["receipt_json"], "receipt_json"),
-            validate_failure_event_receipt,
-        )
-        target = cast(JsonObject, source["assistant_return"])
-        if (
-            canonical_json(request) != row["request_json"]
-            or canonical_json(source) != row["source_json"]
-            or sha256_hex(row["request_json"].encode("utf-8")) != row["request_sha256"]
-            or receipt["event_id"] != event_id
-            or request["event_id"] != event_id
-            or receipt["event_sha256"] != row["request_sha256"]
-            or receipt["conversation_ref"] != request["conversation_ref"]
-            or receipt["failure_ref"] != request["failure_ref"]
-            or source["failure_ref"] != request["failure_ref"]
-            or target["conversation_ref"] != request["conversation_ref"]
-            or target["reply_to"] != request["reply_to"]
-            or request["conversation_ref"]["provider_instance_id"]
-            != self.provider_instance_id
-            or request["conversation_ref"]["conversation_id"] not in conversations
-            or row["template_version"] != 1
-            or not row["message_text"].strip()
-            or row["message_sha256"] != sha256_hex(row["message_text"].encode("utf-8"))
-        ):
-            raise StoreError(
-                f"failure event {event_id} не соответствует frozen source/receipt"
-            )
+        raise StoreError("Профиль не поддерживает события work_failure")
 
     def _check_failure_turn(
         self, row: sqlite3.Row, event: sqlite3.Row, body: JsonObject
     ) -> None:
-        receipt = json.loads(event["receipt_json"])
-        if (
-            row["request_json"] != event["request_json"]
-            or receipt["turn_id"] != row["turn_id"]
-            or receipt["accepted_seq"] != row["accepted_seq"]
-            or receipt["conversation_ref"]["conversation_id"] != row["conversation_id"]
-            or row["state"] not in ("queued", "cancelled", "answered")
-        ):
-            raise StoreError(f"ход {row['turn_id']} не соответствует failure event")
-        if row["state"] == "answered":
-            if body["output"] != failure_output(event["message_text"]) or body[
-                "reply"
-            ] != {
-                "id": sc_reply_id(
-                    self.provider_instance_id, row["conversation_id"], row["turn_id"]
-                ),
-                "text": event["message_text"],
-            }:
-                raise StoreError(f"ответ failure хода {row['turn_id']} изменён")
+        raise StoreError("Профиль не поддерживает ходы work_failure")
 
     def _check_change_turn(self, row: sqlite3.Row, body: JsonObject) -> None:
         raise StoreError("Профиль не поддерживает инженерные исходы")
 
     @staticmethod
     def _notice_text(row: SCTurnRow) -> str | None:
-        return (
-            str(cast(JsonObject, row.event)["message_text"])
-            if row.source_kind == "work_failure"
-            else None
-        )
-
-    def finish_failure(
-        self,
-        conversation_id: str,
-        turn_id: str,
-        execution: JsonObject | None,
-        max_active_conversations: int,
-        **options,
-    ) -> str:
-        row = self.get_turn(conversation_id, turn_id)
-        if row is None or row.source_kind != "work_failure":
-            raise StoreError(f"ход {turn_id} не является work_failure")
-        return self.finish_notice(
-            conversation_id, turn_id, execution, max_active_conversations, **options
-        )
-
-    def finish_notice(
-        self,
-        conversation_id: str,
-        turn_id: str,
-        execution: JsonObject | None,
-        max_active_conversations: int,
-        *,
-        source_prompt: str,
-        max_history_turns: int,
-        max_context_chars: int,
-        max_prepared_chars: int,
-    ) -> str:
-        limits = {
-            "max_history_turns": max_history_turns,
-            "max_context_chars": max_context_chars,
-            "max_prepared_chars": max_prepared_chars,
-        }
-        with _immediate_transaction(self._conn) as conn:
-            current = conn.execute(
-                f"SELECT {self._turn_fields} {self._turn_from} WHERE t.conversation_id=? AND t.turn_id=?",
-                (conversation_id, turn_id),
-            ).fetchone()
-            if current is None or self._notice_text(self._row(current)) is None:
-                raise StoreError(f"ход {turn_id} не является служебным уведомлением")
-            state = self._claim(
-                conn,
-                conversation_id,
-                turn_id,
-                execution,
-                max_active_conversations,
-                source_prompt,
-                limits,
-            )
-            if state != "running":
-                return state
-            row = conn.execute(
-                f"SELECT {self._turn_fields} {self._turn_from} WHERE t.turn_id=?",
-                (turn_id,),
-            ).fetchone()
-            body = _load_sc_body(turn_id, row["body_json"])
-            output = failure_output(cast(str, self._notice_text(self._row(row))))
-            messages = cast("list[JsonObject]", output["appended_messages"])
-            body["context_materialization"] = {
-                "blocks": [],
-                "used_source_turn_ids": [],
-                "prepared_messages": messages,
-                "prepared_sha256": sha256_hex(canonical_list_bytes(messages)),
-            }
-            conn.execute(
-                "UPDATE turns SET body_json=? WHERE turn_id=?",
-                (canonical_json(body), turn_id),
-            )
-            if self.directory_authority is not None:
-                provider = cast(JsonObject, self.directory_authority["scope"])[
-                    "issuer_instance_id"
-                ]
-                self._save_enrichment_observation(
-                    conn,
-                    turn_id,
-                    {
-                        "provider_instance_id": provider,
-                        "status": "not_applicable",
-                        "error": None,
-                    },
-                )
-            self._finish(
-                conn,
-                conversation_id,
-                turn_id,
-                "answered",
-                output,
-                None,
-            )
-            return "answered"
+        return None
 
     def claim(
         self,
@@ -1496,8 +1195,6 @@ class ConversationStore:
         conversation_id: str,
         turn_id: str,
         materialization: JsonObject,
-        *,
-        enrichment_observation: JsonObject | None = None,
     ) -> None:
         if not isinstance(materialization, dict) or set(materialization) != set(
             MATERIALIZATION_KEYS
@@ -1525,20 +1222,6 @@ class ConversationStore:
                 "UPDATE turns SET body_json = ? WHERE turn_id = ?",
                 (canonical_json(body), turn_id),
             )
-            self._save_enrichment_observation(conn, turn_id, enrichment_observation)
-
-    def _save_enrichment_observation(
-        self, conn: sqlite3.Connection, turn_id: str, observation: JsonObject | None
-    ) -> None:
-        if self.directory_authority is None:
-            return
-        from .directory import validate_observation
-
-        validate_observation(observation)
-        conn.execute(
-            "INSERT INTO context_enrichment(turn_id,observation_json) VALUES(?,?)",
-            (turn_id, canonical_json(cast(JsonObject, observation))),
-        )
 
     def list_turns(
         self,

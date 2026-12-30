@@ -19,7 +19,6 @@ from .wire import (
     MAX_INFLIGHT,
     PROTOCOL,
     OUTCOMES_PROTOCOL,
-    MODELS_PROTOCOL,
     REQUEST_CAP,
 )
 
@@ -136,7 +135,6 @@ def build_ui_hello(
         version = {
             PROTOCOL: "text.v1",
             OUTCOMES_PROTOCOL: "text.v2",
-            MODELS_PROTOCOL: "text.v3",
         }.get(text_hello.get("protocol"))
         if version is None:
             raise ConfigError("text_hello.protocol не поддерживается")

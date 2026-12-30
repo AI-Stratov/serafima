@@ -279,6 +279,7 @@ pub struct Policy {
 }
 
 impl Policy {
+    #[cfg(test)]
     pub fn parse(raw: &str, profile: &str) -> Result<Self, String> {
         let policy: Self = serde_json::from_value(strict_json(raw.as_bytes())?)
             .map_err(|_| "Некорректные правила перехода черновиков")?;

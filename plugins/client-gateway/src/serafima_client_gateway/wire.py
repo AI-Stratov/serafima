@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING, cast
 from serafima_plugin_api import CallContext, ConfigError, ServiceError
 from serafima_plugin_api.context import JsonObject, canonical_json, json_copy
 from serafima_plugin_sdk import validate_text_request, validate_text_response
-from serafima_plugin_sdk.contracts.text_v3 import validate_text_v3_request
 from starlette.websockets import WebSocket
 
 from .config import GatewayConfig
@@ -22,7 +21,6 @@ MAX_INFLIGHT = 8
 
 PROTOCOL = "serafima.text.v1"
 OUTCOMES_PROTOCOL = "serafima.text.v2"
-MODELS_PROTOCOL = "serafima.text.v3"
 TEXT_WS_PATH = "/text/v1/ws"
 
 
@@ -31,7 +29,6 @@ def text_ws_path(protocol: str) -> str:
         return {
             PROTOCOL: TEXT_WS_PATH,
             OUTCOMES_PROTOCOL: "/text/v2/ws",
-            MODELS_PROTOCOL: "/text/v3/ws",
         }[protocol]
     except KeyError as error:
         raise ConfigError("Не поддерживается текстовый протокол") from error
@@ -134,12 +131,7 @@ class TextSession:
             )
             return False
         try:
-            validator = (
-                validate_text_v3_request
-                if self._protocol == MODELS_PROTOCOL
-                else validate_text_request
-            )
-            validator(json_copy(parsed), "input")
+            validate_text_request(json_copy(parsed), "input")
         except (ConfigError, ValueError) as exc:
             await self._respond_error(
                 request_id, ServiceError("bad_request", str(exc), {})
