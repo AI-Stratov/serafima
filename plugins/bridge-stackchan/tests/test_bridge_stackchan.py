@@ -292,14 +292,17 @@ async def test_stackchan_managed_settings_tts_voice_reply_and_upload_ttl(
         }
     )
     env = SimpleNamespace(
-        state_dir=None, instance_id="voice_bridge", call=fake_call, artifact=OWNER
+        state_dir=None,
+        instance_id="voice_bridge",
+        call=fake_call,
+        has_binding=lambda alias: alias == "assistant_get",
+        artifact=OWNER,
     )
     plugin = StackchanBridgePlugin(
         cfg,
         env,
         stt_transport=httpx.MockTransport(stt_handler),
         tts_transport=httpx.MockTransport(tts_handler),
-        with_reply_tts=True,
     )
     await plugin.open()
     try:
@@ -871,14 +874,17 @@ async def test_managed_token_removal_origin_isolation_and_early_upload_read(
         }
     )
     env = SimpleNamespace(
-        state_dir=None, instance_id="voice_bridge", call=fake_call, artifact=OWNER
+        state_dir=None,
+        instance_id="voice_bridge",
+        call=fake_call,
+        has_binding=lambda alias: alias == "assistant_get",
+        artifact=OWNER,
     )
     plugin = StackchanBridgePlugin(
         cfg,
         env,
         stt_transport=httpx.MockTransport(stt_handler),
         tts_transport=httpx.MockTransport(tts_handler),
-        with_reply_tts=True,
     )
     await plugin.open()
     try:
@@ -991,7 +997,11 @@ async def test_reply_poll_deadline_120s_and_cancels_on_disconnect(
         }
     )
     env = SimpleNamespace(
-        state_dir=None, instance_id="voice_bridge", call=fake_call, artifact=OWNER
+        state_dir=None,
+        instance_id="voice_bridge",
+        call=fake_call,
+        has_binding=lambda alias: alias == "assistant_get",
+        artifact=OWNER,
     )
     plugin = StackchanBridgePlugin(
         cfg,
@@ -999,7 +1009,6 @@ async def test_reply_poll_deadline_120s_and_cancels_on_disconnect(
         stt_transport=httpx.MockTransport(
             lambda req: httpx.Response(200, json={"text": "долго думай"})
         ),
-        with_reply_tts=True,
     )
     await plugin.open()
     try:

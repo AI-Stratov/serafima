@@ -1,8 +1,9 @@
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{Read, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+use crate::fs_guard;
 
 pub const LOCK_FILE: &str = "text-client.lock";
 const MODE: u32 = 0o600;
@@ -18,22 +19,14 @@ pub(crate) fn read_state_file(path: &Path, limit: u64) -> Result<Option<StateIma
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err("Не удалось проверить сохранённое состояние".into()),
     };
-    if !metadata.is_file()
-        || metadata.file_type().is_symlink()
-        || metadata.uid() != unsafe { libc::geteuid() }
-        || metadata.len() > limit
-    {
+    if !fs_guard::is_owned_regular(&metadata) || metadata.len() > limit {
         return Err("Сохранённое состояние недоступно для безопасного чтения".into());
     }
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-        .map_err(|_| "Не удалось прочитать сохранённое состояние")?;
+    let file = fs_guard::open_nofollow_read(path).map_err(|_| "Не удалось прочитать сохранённое состояние")?;
     let opened = file
         .metadata()
         .map_err(|_| "Не удалось проверить сохранённое состояние")?;
-    if opened.dev() != metadata.dev() || opened.ino() != metadata.ino() {
+    if !fs_guard::same_file_identity(&opened, &metadata) {
         return Err("Сохранённое состояние изменилось во время чтения".into());
     }
     let mut bytes = Vec::new();
@@ -45,7 +38,7 @@ pub(crate) fn read_state_file(path: &Path, limit: u64) -> Result<Option<StateIma
     }
     Ok(Some(StateImage {
         bytes,
-        mode: metadata.mode() & 0o7777,
+        mode: fs_guard::file_mode(&metadata, MODE),
     }))
 }
 
@@ -53,12 +46,7 @@ pub(crate) fn validate_atomic_temporary(path: &Path) -> Result<(), String> {
     let name = path.file_name().ok_or("Нет имени файла состояния")?;
     let temporary = path.with_file_name(format!(".{}_tmp", name.to_string_lossy()));
     match std::fs::symlink_metadata(temporary) {
-        Ok(metadata)
-            if !metadata.is_file()
-                || metadata.file_type().is_symlink()
-                || metadata.nlink() != 1
-                || metadata.uid() != unsafe { libc::geteuid() } =>
-        {
+        Ok(metadata) if !fs_guard::is_owned_single_link_regular(&metadata) => {
             Err("Временный файл состояния недоступен для безопасной записи".into())
         }
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
@@ -76,11 +64,7 @@ pub struct DirLock {
 impl DirLock {
     pub fn acquire(data_dir: &Path) -> Result<DirLock, String> {
         match std::fs::symlink_metadata(data_dir) {
-            Ok(metadata)
-                if !metadata.is_dir()
-                    || metadata.file_type().is_symlink()
-                    || metadata.uid() != unsafe { libc::geteuid() } =>
-            {
+            Ok(metadata) if !fs_guard::is_owned_dir(&metadata) => {
                 return Err("Каталог состояния недоступен для безопасного открытия".into());
             }
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
@@ -91,37 +75,25 @@ impl DirLock {
         std::fs::create_dir_all(data_dir).map_err(|e| format!("data_dir: {e}"))?;
         let path = data_dir.join(LOCK_FILE);
         let before = match std::fs::symlink_metadata(&path) {
-            Ok(metadata)
-                if !metadata.is_file()
-                    || metadata.file_type().is_symlink()
-                    || metadata.nlink() != 1
-                    || metadata.uid() != unsafe { libc::geteuid() } =>
-            {
+            Ok(metadata) if !fs_guard::is_owned_single_link_regular(&metadata) => {
                 return Err("Writer lease недоступен для безопасного открытия".into());
             }
             Ok(metadata) => Some(metadata),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(_) => return Err("Не удалось проверить writer lease".into()),
         };
-        let file = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .mode(MODE)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(&path)
+        let file = fs_guard::open_nofollow_write(&path, true, false, false, true, MODE)
             .map_err(|e| format!("{}: {e}", path.display()))?;
 
         let opened = file.metadata().map_err(|_| "Не удалось проверить writer lease")?;
-        if !opened.is_file()
-            || opened.uid() != unsafe { libc::geteuid() }
-            || before.is_some_and(|before| before.dev() != opened.dev() || before.ino() != opened.ino())
+        if !fs_guard::is_owned_regular(&opened)
+            || before.is_some_and(|before| !fs_guard::same_file_identity(&before, &opened))
         {
             return Err("Writer lease изменился во время открытия".into());
         }
         match file.try_lock() {
             Ok(()) => {
-                file.set_permissions(std::fs::Permissions::from_mode(MODE))
-                    .map_err(|_| "Не удалось защитить writer lease")?;
+                fs_guard::set_private_mode(&file, MODE).map_err(|_| "Не удалось защитить writer lease")?;
                 Ok(DirLock { _file: file, path })
             }
             Err(std::fs::TryLockError::WouldBlock) => Err(format!("{} занят другим процессом writer", path.display())),
@@ -150,26 +122,20 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "путь без имени"))?;
     let tmp = dir.join(format!(".{}_tmp", name.to_string_lossy()));
     {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(MODE)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(&tmp)?;
+        let mut file = fs_guard::open_nofollow_write(&tmp, true, false, true, true, MODE)?;
         file.write_all(bytes)?;
-        file.set_permissions(std::fs::Permissions::from_mode(MODE))?;
+        fs_guard::set_private_mode(&file, MODE)?;
         file.sync_all()?;
     }
     std::fs::rename(&tmp, path)?;
-    File::open(dir)?.sync_all()?;
+    fs_guard::sync_dir(dir)?;
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::os::unix::fs::symlink;
+    use std::os::unix::fs::{PermissionsExt, symlink};
 
     #[test]
     fn lease_refuses_symlink_lock_without_changing_target_mode_or_bytes() {

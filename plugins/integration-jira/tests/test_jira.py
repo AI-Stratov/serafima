@@ -12,7 +12,7 @@ from serafima_plugin_api import CallContext, ConfigError, PackageIdentity, Servi
 from serafima_jira.connection import ManagedJiraConnectionStore
 from serafima_jira.contracts import JiraConfig, extract_issue_keys, parse_config
 from serafima_jira.http_client import JiraHttpClient
-from serafima_jira.plugin import create, create_assistant
+from serafima_jira.plugin import create
 from serafima_jira.service import JiraService
 from serafima_jira.store import JiraStore
 
@@ -365,19 +365,19 @@ async def test_plugin_lifecycle_without_token_and_tools_surface(
     finally:
         await plugin.close()
 
-    assistant_plugin = create_assistant(
+    assistant_plugin = create(
         {
             "base_url": "https://jira.example.com",
             "token_env": "TEST_MISSING_JIRA_TOKEN",
         },
         SimpleNamespace(state_dir=tmp_path / "assistant-state", artifact=OWNER),
     )
-    assert set(assistant_plugin.requires) == {
+    assert {
         "suggestions_publish",
         "suggestions_task",
         "suggestions_resolve",
         "suggestions_reconcile",
-    }
+    } <= set(assistant_plugin.optional_requires)
 
 
 @pytest.mark.asyncio
@@ -1060,24 +1060,15 @@ async def test_jira_action_gate_auto_escalation_rewrite_and_memory_ledger(
 ) -> None:
     import json
     from serafima_plugin_sdk.clients.memory import MemoryLedgerClient
-    from serafima_jira.plugin import (
-        create_assistant_with_context,
-        create_assistant_with_context_and_memory,
-        create_assistant_with_memory,
-    )
-
     monkeypatch.setenv("TEST_JIRA_AG_TOKEN", "pat-ag-1")
     base_cfg = {
         "base_url": "https://jira.example.com",
         "token_env": "TEST_JIRA_AG_TOKEN",
     }
     env_stub = SimpleNamespace(state_dir=tmp_path / "fac-state", artifact=OWNER)
-    assert "memory_append" in create_assistant_with_memory(base_cfg, env_stub).requires
-    assert {"company_context", "critic_model"} <= set(
-        create_assistant_with_context(base_cfg, env_stub).requires
-    )
+    created = create(base_cfg, env_stub)
     assert {"company_context", "critic_model", "memory_append"} <= set(
-        create_assistant_with_context_and_memory(base_cfg, env_stub).requires
+        created.optional_requires
     )
 
     posted_bodies: list[dict] = []

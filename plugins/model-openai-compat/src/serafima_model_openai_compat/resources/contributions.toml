@@ -9,8 +9,8 @@ contract_version = "v0"
 doc_id = "usage"
 doc_revision = 1
 locale = "ru"
-title = "Модель GLM"
-summary = "Подключение model.complete.v0 к GLM через корпоративный gateway"
+title = "OpenAI-совместимая модель"
+summary = "Подключение model.complete.v0 и model.embed.v1 к OpenAI, OpenRouter, Ollama, vLLM или GLM"
 tags = ["модель", "connection"]
 setting_refs = []
 command_refs = []
@@ -22,6 +22,6 @@ title = "Подключение"
 order = 1
 
 [contributions.payload.sections.resource]
-package = "serafima_model_glm"
+package = "serafima_model_openai_compat"
 path = "resources/docs/usage.md"
 media_type = "text/markdown"

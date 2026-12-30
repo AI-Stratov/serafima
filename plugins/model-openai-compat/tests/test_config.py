@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 from serafima_plugin_api import ConfigError
 
-from serafima_model_glm.config import load_credential, parse_config
+from serafima_model_openai_compat.config import load_credential, parse_config
 
 from conftest import ALIAS
 

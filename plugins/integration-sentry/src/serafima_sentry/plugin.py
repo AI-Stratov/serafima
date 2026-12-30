@@ -6,7 +6,7 @@ import asyncio
 import sqlite3
 
 from serafima_plugin_api import CallContext, JsonObject, PluginEnv, ServiceError
-from serafima_plugin_sdk import load_ui_package
+from serafima_plugin_sdk import has_binding, load_ui_package
 from serafima_plugin_sdk.clients.memory import MemoryLedgerClient
 from serafima_plugin_sdk.tools_provider import ToolProviderRouter
 
@@ -94,15 +94,20 @@ class SentryPlugin:
     api_version = "0.1"
     plugin_id = "serafima.integration.sentry"
     requires: dict[str, str] = {}
+    optional_requires: dict[str, str] = {
+        "suggestions_publish": "suggestions.publish.v1",
+        "suggestions_task": "suggestions.task.v1",
+        "suggestions_resolve": "suggestions.resolve_dedupe.v1",
+        "suggestions_reconcile": "suggestions.reconcile_source.v1",
+        "company_context": "context.resolve.v1",
+        "critic_model": "model.complete.v0",
+        "memory_append": "memory.ledger.append.v1",
+    }
 
     def __init__(
         self,
         config: SentryConfig,
         env: PluginEnv,
-        *,
-        with_suggestions: bool = False,
-        with_memory: bool = False,
-        with_context: bool = False,
     ) -> None:
         self._config = config
         self._env = env
@@ -118,20 +123,19 @@ class SentryPlugin:
         self._stop_event: asyncio.Event | None = None
         self._wake_event: asyncio.Event | None = None
 
-        requires: dict[str, str] = {}
         publish: PluginCaller | None = None
         task_cb: PluginCaller | None = None
         resolve_cb: PluginCaller | None = None
         reconcile_cb: PluginCaller | None = None
-        if with_suggestions:
-            requires.update(
-                {
-                    "suggestions_publish": "suggestions.publish.v1",
-                    "suggestions_task": "suggestions.task.v1",
-                    "suggestions_resolve": "suggestions.resolve_dedupe.v1",
-                    "suggestions_reconcile": "suggestions.reconcile_source.v1",
-                }
+        if all(
+            has_binding(env, alias)
+            for alias in (
+                "suggestions_publish",
+                "suggestions_task",
+                "suggestions_resolve",
+                "suggestions_reconcile",
             )
+        ):
 
             async def call_publish(
                 payload: JsonObject, context: CallContext | None
@@ -160,30 +164,26 @@ class SentryPlugin:
 
         context_cb: PluginCaller | None = None
         critic_model_cb: PluginCaller | None = None
-        if with_context:
-            requires.update(
-                {
-                    "company_context": "context.resolve.v1",
-                    "critic_model": "model.complete.v0",
-                }
-            )
+        if has_binding(env, "company_context"):
 
             async def call_company_context(
                 payload: JsonObject, context: CallContext | None
             ) -> JsonObject:
                 return await env.call("company_context", payload, context)
 
+            context_cb = call_company_context
+
+        if has_binding(env, "critic_model"):
+
             async def call_critic_model(
                 payload: JsonObject, context: CallContext | None
             ) -> JsonObject:
                 return await env.call("critic_model", payload, context)
 
-            context_cb = call_company_context
             critic_model_cb = call_critic_model
 
         memory_ledger: MemoryLedgerClient | None = None
-        if with_memory:
-            requires["memory_append"] = "memory.ledger.append.v1"
+        if has_binding(env, "memory_append"):
 
             async def call_memory_append(
                 payload: JsonObject, context: CallContext | None
@@ -191,8 +191,6 @@ class SentryPlugin:
                 return await env.call("memory_append", payload, context)
 
             memory_ledger = MemoryLedgerClient(append=call_memory_append)
-
-        self.requires = requires
         self._service = SentryService(
             config,
             self._client,
@@ -421,38 +419,4 @@ class SentryPlugin:
 
 
 def create(config: JsonObject, env: PluginEnv) -> SentryPlugin:
-    return SentryPlugin(parse_config(config), env, with_suggestions=False)
-
-
-def create_assistant(config: JsonObject, env: PluginEnv) -> SentryPlugin:
-    return SentryPlugin(parse_config(config), env, with_suggestions=True)
-
-
-def create_assistant_with_memory(config: JsonObject, env: PluginEnv) -> SentryPlugin:
-    return SentryPlugin(
-        parse_config(config),
-        env,
-        with_suggestions=True,
-        with_memory=True,
-    )
-
-
-def create_assistant_with_context(config: JsonObject, env: PluginEnv) -> SentryPlugin:
-    return SentryPlugin(
-        parse_config(config),
-        env,
-        with_suggestions=True,
-        with_context=True,
-    )
-
-
-def create_assistant_with_context_and_memory(
-    config: JsonObject, env: PluginEnv
-) -> SentryPlugin:
-    return SentryPlugin(
-        parse_config(config),
-        env,
-        with_suggestions=True,
-        with_memory=True,
-        with_context=True,
-    )
+    return SentryPlugin(parse_config(config), env)

@@ -66,10 +66,18 @@ class PluginHarness:
         if not isinstance(plugin.plugin_id, str) or not plugin.plugin_id:
             raise ConfigError("plugin_id должен быть непустой строкой")
         requires = dict(plugin.requires)
+        raw_optional = getattr(plugin, "optional_requires", None)
+        optional_requires = dict(raw_optional) if raw_optional is not None else {}
+        overlap = sorted(set(requires) & set(optional_requires))
+        if overlap:
+            raise ConfigError(
+                f"optional_requires пересекается с requires: {', '.join(overlap)}"
+            )
+        allowed = {**requires, **optional_requires}
         missing = sorted(set(requires) - set(self._stubs))
         if missing:
             raise ConfigError(f"для requires нет stub: {', '.join(missing)}")
-        extra = sorted(set(self._stubs) - set(requires))
+        extra = sorted(set(self._stubs) - set(allowed))
         if extra:
             raise ConfigError(f"stub без объявления requires: {', '.join(extra)}")
         for contribution in plugin.contributions:
@@ -188,9 +196,14 @@ class PluginHarness:
         plugin = self._plugin
         if plugin is None:
             raise ConfigError("harness не открыт: используйте async with")
-        contract = plugin.requires.get(alias)
+        optional_requires = dict(getattr(plugin, "optional_requires", None) or {})
+        contract = plugin.requires.get(alias) or optional_requires.get(alias)
         if contract is None:
             raise ConfigError(f"alias не объявлен в requires: {alias}")
+        if alias not in self._stubs:
+            raise ServiceError(
+                "unavailable", f"необязательный alias не привязан: {alias}", {}
+            )
         snapshot = self._require_snapshot()
         ref = ServiceRef(
             instance_id="stub",
@@ -208,6 +221,13 @@ class _HarnessEnv:
         self.instance_id = harness._instance_id
         self.state_dir = harness._state_dir
         self.artifact = harness._artifact
+
+    def has_binding(self, alias: str) -> bool:
+        return alias in self._harness._stubs
+
+    @property
+    def bound_aliases(self) -> frozenset[str]:
+        return frozenset(self._harness._stubs)
 
     async def call(
         self, alias: str, payload: JsonObject, context: CallContext | None = None

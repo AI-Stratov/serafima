@@ -6,8 +6,8 @@ from typing import cast
 
 from serafima_plugin_api.context import JsonObject
 
-from serafima_model_glm.response import AssemblyResult, ResponseAssembler
-from serafima_model_glm.sse import SseEvent, SseFramer
+from serafima_model_openai_compat.response import AssemblyResult, ResponseAssembler
+from serafima_model_openai_compat.sse import SseEvent, SseFramer
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
 

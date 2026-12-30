@@ -221,3 +221,58 @@ async def test_spawn_rejected(tmp_path):
             _spawn_factory, {}, "s", tmp_path / "state", _STRIP_ARTIFACT
         ) as harness:
             await harness.invoke("example.spawn.v0", {})
+
+
+async def test_optional_requires_and_has_binding(tmp_path):
+    from serafima_plugin_api import ServiceError
+
+    seen_in_init = {}
+
+    def _opt_factory(config, env):
+        seen_in_init["bound"] = env.has_binding("extra")
+
+        class OptPlugin:
+            api_version = "0.1"
+            plugin_id = "example.opt"
+            requires = {}
+            optional_requires = {"extra": "example.extra.v0"}
+            contributions = ()
+
+            def __init__(self) -> None:
+                self.provides = {"example.opt.v0": self._handle}
+
+            async def open(self) -> None:
+                pass
+
+            async def close(self) -> None:
+                pass
+
+            async def _handle(self, payload, context):
+                if payload.get("force"):
+                    return await env.call("extra", {}, context)
+                return {"bound": env.has_binding("extra")}
+
+        return OptPlugin()
+
+    async with PluginHarness(
+        _opt_factory, {}, "opt", tmp_path / "state-unbound", _STRIP_ARTIFACT
+    ) as harness:
+        assert seen_in_init["bound"] is False
+        assert await harness.invoke("example.opt.v0", {}) == {"bound": False}
+        with pytest.raises(ServiceError) as exc:
+            await harness.invoke("example.opt.v0", {"force": True})
+        assert exc.value.code == "unavailable"
+
+    async def _stub(ref, payload, context):
+        return {"ok": True}
+
+    async with PluginHarness(
+        _opt_factory,
+        {},
+        "opt",
+        tmp_path / "state-bound",
+        _STRIP_ARTIFACT,
+        stubs={"extra": _stub},
+    ) as harness:
+        assert seen_in_init["bound"] is True
+        assert await harness.invoke("example.opt.v0", {"force": True}) == {"ok": True}

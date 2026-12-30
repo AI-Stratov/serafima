@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from serafima_plugin_api import Contribution, Handler, PackageIdentity, Plugin
 
@@ -16,3 +16,4 @@ class LoadedInstance:
     requires: dict[str, str]
     bindings: dict[str, str]
     contributions: tuple[Contribution, ...]
+    optional_requires: dict[str, str] = field(default_factory=dict)

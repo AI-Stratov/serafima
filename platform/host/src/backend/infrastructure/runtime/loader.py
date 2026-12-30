@@ -90,7 +90,7 @@ def load_instances(
         identity = identify_package(spec.distribution, module_name)
         identity = _apply_manifest(identity, spec.distribution, manifest)
         plugin = _create_plugin(spec, identity, env_factory)
-        plugin_id, provides, requires = _validate_plugin(plugin)
+        plugin_id, provides, requires, optional_requires = _validate_plugin(plugin)
         previous = identities.get(plugin_id)
         if previous is not None and previous != identity:
             raise ConfigError(
@@ -99,7 +99,9 @@ def load_instances(
             )
         identities[plugin_id] = identity
         _validate_contributions(plugin)
-        loaded.append(_to_instance(spec, identity, plugin, provides, requires))
+        loaded.append(
+            _to_instance(spec, identity, plugin, provides, requires, optional_requires)
+        )
     _validate_bindings(loaded)
     return loaded
 
@@ -145,7 +147,9 @@ def _create_plugin(spec: PluginSpec, identity: PackageIdentity, env_factory) -> 
         raise ConfigError(f"factory {spec.factory} завершился ошибкой: {exc}") from exc
 
 
-def _validate_plugin(plugin: Plugin) -> tuple[str, dict[str, Handler], dict[str, str]]:
+def _validate_plugin(
+    plugin: Plugin,
+) -> tuple[str, dict[str, Handler], dict[str, str], dict[str, str]]:
     if getattr(plugin, "api_version", None) != API_VERSION:
         raise ConfigError(
             f"api_version не совпал: ожидался {API_VERSION},"
@@ -168,7 +172,26 @@ def _validate_plugin(plugin: Plugin) -> tuple[str, dict[str, Handler], dict[str,
     for alias, contract in requires.items():
         if not isinstance(alias, str) or not isinstance(contract, str):
             raise ConfigError("requires должен быть Mapping[str, str]")
-    return plugin_id, cast(dict[str, Handler], dict(provides)), dict(requires)
+    raw_optional = getattr(plugin, "optional_requires", None)
+    optional_requires: dict[str, str] = {}
+    if raw_optional is not None:
+        if not isinstance(raw_optional, Mapping):
+            raise ConfigError("optional_requires должен быть Mapping")
+        for alias, contract in raw_optional.items():
+            if not isinstance(alias, str) or not isinstance(contract, str):
+                raise ConfigError("optional_requires должен быть Mapping[str, str]")
+        overlap = sorted(set(requires) & set(raw_optional))
+        if overlap:
+            raise ConfigError(
+                f"optional_requires пересекается с requires: {', '.join(overlap)}"
+            )
+        optional_requires = dict(raw_optional)
+    return (
+        plugin_id,
+        cast(dict[str, Handler], dict(provides)),
+        dict(requires),
+        optional_requires,
+    )
 
 
 def _is_async_handler(handler: object) -> bool:
@@ -181,13 +204,14 @@ def _is_async_handler(handler: object) -> bool:
 def _validate_bindings(instances: list[LoadedInstance]) -> None:
     by_id = {instance.instance_id: instance for instance in instances}
     for instance in instances:
+        allowed = {**instance.requires, **instance.optional_requires}
         for alias in instance.requires:
             if alias not in instance.bindings:
                 raise ConfigError(
                     f"{instance.instance_id}: для requires alias {alias!r} нет binding"
                 )
         for alias, target in instance.bindings.items():
-            if alias not in instance.requires:
+            if alias not in allowed:
                 raise ConfigError(f"{instance.instance_id}: лишний binding {alias!r}")
             provider = by_id.get(target)
             if provider is None:
@@ -195,7 +219,7 @@ def _validate_bindings(instances: list[LoadedInstance]) -> None:
                     f"{instance.instance_id}: binding {alias!r} указывает на"
                     f" неизвестный экземпляр {target!r}"
                 )
-            contract = instance.requires[alias]
+            contract = allowed[alias]
             if contract not in provider.provides:
                 raise ConfigError(
                     f"{instance.instance_id}: binding {alias!r} указывает на"
@@ -258,6 +282,7 @@ def _to_instance(
     plugin: Plugin,
     provides: dict[str, Handler],
     requires: dict[str, str],
+    optional_requires: dict[str, str],
 ) -> LoadedInstance:
     return LoadedInstance(
         instance_id=spec.id,
@@ -267,6 +292,7 @@ def _to_instance(
         plugin=plugin,
         provides=provides,
         requires=requires,
+        optional_requires=optional_requires,
         bindings=dict(spec.bindings),
         contributions=tuple(plugin.contributions),
     )

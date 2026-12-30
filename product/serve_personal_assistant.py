@@ -7,7 +7,6 @@ import asyncio
 import importlib
 import os
 import shutil
-import signal
 import sys
 from collections.abc import Mapping, MutableMapping, Sequence
 from pathlib import Path
@@ -24,6 +23,11 @@ for candidate in (ROOT, *BACKEND_CANDIDATES):
         sys.path.insert(0, text)
 
 from serafima_plugin_api import ConfigError  # noqa: E402
+from serafima_plugin_sdk.fs_security import (  # noqa: E402
+    default_data_dir,
+    default_knowledge_dir,
+    install_shutdown_handlers,
+)
 
 from composition._types import (  # noqa: E402
     Provider,
@@ -146,6 +150,7 @@ def _model_provider() -> Provider:
     endpoint = (
         os.environ.get("SERAFIMA_MODEL_ENDPOINT_URL", "").strip()
         or os.environ.get("SERAFIMA_MODEL_BASE_URL", "").strip()
+        or os.environ.get("OPENAI_BASE_URL", "").strip()
     )
     if not endpoint:
         raise ConfigError(
@@ -153,21 +158,39 @@ def _model_provider() -> Provider:
             "(или подключите overlay-модуль через SERAFIMA_OVERLAY_MODULE)"
         )
     alias = (
-        os.environ.get("SERAFIMA_MODEL_ALIAS", "").strip()
-        or os.environ.get("SERAFIMA_MODEL_NAME", "").strip()
-        or "glm-max"
+        os.environ.get("SERAFIMA_MODEL_NAME", "").strip()
+        or os.environ.get("SERAFIMA_MODEL_ALIAS", "").strip()
+        or os.environ.get("OPENAI_MODEL", "").strip()
+        or "local-model"
     )
-    credential_env = os.environ.get(
-        "SERAFIMA_MODEL_CREDENTIAL_ENV", "SERAFIMA_MODEL_GLM_CREDENTIAL"
-    )
+    explicit_cred_env = os.environ.get("SERAFIMA_MODEL_CREDENTIAL_ENV", "").strip()
+    if explicit_cred_env:
+        credential_env: str | None = explicit_cred_env
+    else:
+        credential_env = next(
+            (
+                name
+                for name in (
+                    "SERAFIMA_MODEL_API_KEY",
+                    "OPENAI_API_KEY",
+                    "SERAFIMA_MODEL_GLM_CREDENTIAL",
+                )
+                if os.environ.get(name, "").strip()
+            ),
+            None,
+        )
+    embeddings_url = os.environ.get("SERAFIMA_EMBEDDING_ENDPOINT_URL", "").strip() or None
+    embedding_model = os.environ.get("SERAFIMA_EMBEDDING_MODEL", "").strip() or None
     ca_file = os.environ.get("SERAFIMA_MODEL_CA_FILE") or None
     return Provider(
-        "serafima-model-glm",
-        "serafima_model_glm.plugin:create",
+        "serafima-model-openai-compat",
+        "serafima_model_openai_compat.plugin:create",
         {
             "endpoint_url": endpoint,
             "model_alias": alias,
             "credential_env": credential_env,
+            "embeddings_url": embeddings_url,
+            "embedding_model": embedding_model,
             "ca_file": ca_file,
             "connect_timeout_seconds": 15.0,
             "read_idle_timeout_seconds": 120.0,
@@ -184,6 +207,7 @@ async def _serve() -> int:
     apply_overlay_defaults(overlay_module)
 
     os.environ.setdefault("SERAFIMA_HOST_TRACE_PAYLOADS", "0")
+    _read_secret_file_into_env("SERAFIMA_MODEL_KEY_FILE", "SERAFIMA_MODEL_API_KEY")
     _read_secret_file_into_env(
         "SERAFIMA_MODEL_KEY_FILE", "SERAFIMA_MODEL_GLM_CREDENTIAL"
     )
@@ -193,11 +217,11 @@ async def _serve() -> int:
     )
     _read_secret_file_into_env("SERAFIMA_STT_KEY_FILE", "SERAFIMA_STT_TOKEN")
 
-    data_dir = Path(
-        os.environ.get("SERAFIMA_DATA_DIR", "/var/lib/serafima-personal/host-data")
-    ).resolve()
-    knowledge_dir = Path(
-        os.environ.get("SERAFIMA_KNOWLEDGE_DIR", "/var/lib/serafima-personal/knowledge")
+    data_dir_raw = os.environ.get("SERAFIMA_DATA_DIR", "").strip()
+    knowledge_dir_raw = os.environ.get("SERAFIMA_KNOWLEDGE_DIR", "").strip()
+    data_dir = (Path(data_dir_raw) if data_dir_raw else default_data_dir()).resolve()
+    knowledge_dir = (
+        Path(knowledge_dir_raw) if knowledge_dir_raw else default_knowledge_dir()
     ).resolve()
     data_dir.mkdir(parents=True, exist_ok=True)
     knowledge_dir.mkdir(parents=True, exist_ok=True)
@@ -329,9 +353,7 @@ async def _serve() -> int:
     await runtime.start()
 
     stop_event = asyncio.Event()
-    loop = asyncio.get_running_loop()
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        loop.add_signal_handler(sig, stop_event.set)
+    install_shutdown_handlers(asyncio.get_running_loop(), stop_event.set)
 
     try:
         _, _, status, err = await runtime.invoke_root(

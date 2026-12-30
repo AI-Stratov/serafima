@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import base64
 import copy
-import fcntl
 import json
 import os
 import re
@@ -16,6 +15,8 @@ from typing import cast
 
 from serafima_plugin_api import JsonObject, ServiceError
 from serafima_plugin_api.context import canonical_json
+from serafima_plugin_sdk.file_lock import acquire_nonblocking_lock
+from serafima_plugin_sdk.fs_security import ensure_private_dir, is_posix
 
 from .infrastructure.state_files import StateFiles
 from .watch_baseline import apply_scan, baseline_key
@@ -54,7 +55,7 @@ class WatchStore:
     def __init__(self, root: Path, instance: str) -> None:
         self.root = Path(root)
         self.instance = instance
-        self._directory: int | None = None
+        self._directory: int | Path | None = None
         self._lock: int | None = None
         self._state: dict | None = None
 
@@ -66,41 +67,59 @@ class WatchStore:
                 path.is_symlink() for path in (self.root, *self.root.parents)
             ):
                 raise WatchStorageError("Watch state path is not owned")
-            self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
-            parent = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-            try:
+            if is_posix():
+                self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+                parent = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
                 try:
-                    os.mkdir("watch", mode=0o700, dir_fd=parent)
-                except FileExistsError:
-                    pass
-                self._directory = os.open(
-                    "watch", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent
+                    try:
+                        os.mkdir("watch", mode=0o700, dir_fd=parent)
+                    except FileExistsError:
+                        pass
+                    self._directory = os.open(
+                        "watch",
+                        os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                        dir_fd=parent,
+                    )
+                finally:
+                    os.close(parent)
+                info = os.fstat(self._directory)
+                if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+                    raise ValueError("watch directory ownership")
+                files = StateFiles(self._directory)
+                raw = files.read("ledger.json", 8 * 1024 * 1024)
+                if raw is None and os.listdir(self._directory):
+                    raise ValueError("foreign nonempty watch directory")
+                if raw is not None:
+                    self._decode(raw)
+                self._lock = os.open(
+                    "watch.lock",
+                    os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW,
+                    0o600,
+                    dir_fd=self._directory,
                 )
-            finally:
-                os.close(parent)
-            info = os.fstat(self._directory)
-            if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
-                raise ValueError("watch directory ownership")
-            files = StateFiles(self._directory)
-            raw = files.read("ledger.json", 8 * 1024 * 1024)
-            if raw is None and os.listdir(self._directory):
-                raise ValueError("foreign nonempty watch directory")
-            if raw is not None:
-                self._decode(raw)
-            self._lock = os.open(
-                "watch.lock",
-                os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW,
-                0o600,
-                dir_fd=self._directory,
-            )
-            info = os.fstat(self._lock)
-            if (
-                not stat.S_ISREG(info.st_mode)
-                or info.st_uid != os.getuid()
-                or stat.S_IMODE(info.st_mode) != 0o600
-            ):
-                raise ValueError("watch lock ownership")
-            fcntl.flock(self._lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                info = os.fstat(self._lock)
+                if (
+                    not stat.S_ISREG(info.st_mode)
+                    or info.st_uid != os.getuid()
+                    or stat.S_IMODE(info.st_mode) != 0o600
+                ):
+                    raise ValueError("watch lock ownership")
+                acquire_nonblocking_lock(self._lock)
+            else:
+                ensure_private_dir(self.root)
+                watch_dir = ensure_private_dir(self.root / "watch")
+                self._directory = watch_dir
+                files = StateFiles(watch_dir)
+                raw = files.read("ledger.json", 8 * 1024 * 1024)
+                if raw is None and any(watch_dir.iterdir()):
+                    raise ValueError("foreign nonempty watch directory")
+                if raw is not None:
+                    self._decode(raw)
+                lock_path = watch_dir / "watch.lock"
+                if lock_path.is_symlink():
+                    raise ValueError("watch lock ownership")
+                self._lock = os.open(str(lock_path), os.O_RDWR | os.O_CREAT, 0o600)
+                acquire_nonblocking_lock(self._lock)
             raw = files.read("ledger.json", 8 * 1024 * 1024)
             self._state = self._initial() if raw is None else self._decode(raw)
             interrupted = False
@@ -130,7 +149,8 @@ class WatchStore:
             os.close(self._lock)
             self._lock = None
         if self._directory is not None:
-            os.close(self._directory)
+            if isinstance(self._directory, int):
+                os.close(self._directory)
             self._directory = None
 
     @contextmanager
@@ -138,6 +158,17 @@ class WatchStore:
         self._current()
         if self._directory is None or self._lock is None:
             raise WatchStorageError("Watch store closed")
+        if isinstance(self._directory, Path):
+            child_path = self._directory / "rechecks"
+            if create:
+                child_path = ensure_private_dir(child_path)
+            elif not child_path.exists():
+                yield None
+                return
+            elif child_path.is_symlink() or not child_path.is_dir():
+                raise ValueError("recheck_directory_ownership")
+            yield StateFiles(child_path)
+            return
         if create:
             os.mkdir("rechecks", mode=0o700, dir_fd=self._directory)
             os.fsync(self._directory)

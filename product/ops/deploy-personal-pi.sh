@@ -81,7 +81,7 @@ PERSONAL_PLUGINS=(
   tools-router
   ui-catalog
   agent-basic
-  model-glm
+  model-openai-compat
   assistant
   client-gateway
   integration-gitlab

@@ -1,7 +1,7 @@
 [project]
-name = "serafima-model-glm"
+name = "serafima-model-openai-compat"
 version = "0.1.0"
-description = "Плагин Серафимы model-glm: GLM за model.complete.v0, wire/SSE кодеки"
+description = "Плагин Серафимы model-openai-compat: любой OpenAI-совместимый endpoint за model.complete.v0 и model.embed.v1"
 authors = [{ name = "Serafima maintainers", email = "maintainers@example.org" }]
 requires-python = ">=3.13,<3.14"
 dependencies = [
@@ -12,8 +12,8 @@ dependencies = [
 
 [tool.poetry]
 include = [
-    { path = "src/serafima_model_glm/resources/*.toml", format = ["sdist", "wheel"] },
-    { path = "src/serafima_model_glm/resources/docs/*.md", format = ["sdist", "wheel"] },
+    { path = "src/serafima_model_openai_compat/resources/*.toml", format = ["sdist", "wheel"] },
+    { path = "src/serafima_model_openai_compat/resources/docs/*.md", format = ["sdist", "wheel"] },
 ]
 
 [tool.poetry.dependencies]

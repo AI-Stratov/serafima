@@ -29,7 +29,7 @@ serafima-procedures = { path = "../plugins/procedures", develop = true }
 serafima-bridge-stackchan = { path = "../plugins/bridge-stackchan", develop = true }
 serafima-agent-basic = { path = "../plugins/agent-basic", develop = true }
 serafima-assistant = { path = "../plugins/assistant", develop = true }
-serafima-model-glm = { path = "../plugins/model-glm", develop = true }
+serafima-model-openai-compat = { path = "../plugins/model-openai-compat", develop = true }
 serafima-client-gateway = { path = "../plugins/client-gateway", develop = true }
 serafima-ui-catalog = { path = "../plugins/ui-catalog", develop = true }
 serafima-tools-router = { path = "../plugins/tools-router", develop = true }

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import cast
 
 from serafima_plugin_api import CallContext, JsonObject, PluginEnv, ServiceError
-from serafima_plugin_sdk import load_ui_package
+from serafima_plugin_sdk import has_binding, load_ui_package
 
 from serafima_bridge_stackchan.connection import (
     ManagedVoiceConnectionStore,
@@ -53,6 +53,9 @@ class StackchanBridgePlugin:
         "assistant_ensure": "assistant.conversation.ensure.v1",
         "assistant_submit": "assistant.submit.v1",
     }
+    optional_requires: dict[str, str] = {
+        "assistant_get": "assistant.get.v2",
+    }
 
     def __init__(
         self,
@@ -61,15 +64,10 @@ class StackchanBridgePlugin:
         *,
         stt_transport=None,
         tts_transport=None,
-        with_reply_tts: bool = False,
     ) -> None:
         self._config = config
         self._env = env
-        if with_reply_tts:
-            self.requires = {
-                **self.requires,
-                "assistant_get": "assistant.get.v2",
-            }
+        with_reply_tts = has_binding(env, "assistant_get")
         self._connection_store = (
             ManagedVoiceConnectionStore(connection_directory(config.connection_dir_env))
             if config.connection_dir_env is not None
@@ -530,7 +528,3 @@ class StackchanBridgePlugin:
 
 def create(config: JsonObject, env: PluginEnv) -> StackchanBridgePlugin:
     return StackchanBridgePlugin(parse_config(config), env)
-
-
-def create_with_tts(config: JsonObject, env: PluginEnv) -> StackchanBridgePlugin:
-    return StackchanBridgePlugin(parse_config(config), env, with_reply_tts=True)

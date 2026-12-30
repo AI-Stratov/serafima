@@ -19,7 +19,7 @@ from serafima_plugin_api import (
     PluginEnv,
     ServiceError,
 )
-from serafima_plugin_sdk import ModelClient, load_ui_package
+from serafima_plugin_sdk import ModelClient, has_binding, load_ui_package
 from serafima_plugin_sdk.action_gate import (
     ActionGateEngine,
     ActionGateStore,
@@ -475,6 +475,10 @@ class AssistantGitLabPlugin(ManagedGitLabPlugin):
         "suggestions_task": "suggestions.task.v1",
         "suggestions_reconcile": "suggestions.reconcile_source.v1",
     }
+    optional_requires = {
+        "issue_context": "jira.issue.context.v1",
+        "memory_append": "memory.ledger.append.v1",
+    }
 
     def __init__(
         self, config: GitLabConfig, store: ManagedConnectionStore, env: PluginEnv
@@ -513,10 +517,15 @@ class AssistantGitLabPlugin(ManagedGitLabPlugin):
     def _context_resolver(self) -> _PluginContextResolver:
         return _PluginContextResolver(self._env)
 
+    def _issue_context(self) -> _PluginIssueContext | None:
+        if not has_binding(self._env, "issue_context"):
+            return None
+        return _PluginIssueContext(self._env)
+
     def _memory_ledger(self) -> MemoryLedgerClient | None:
         if self._memory_ledger_override is not None:
             return self._memory_ledger_override
-        if "memory_append" not in self.requires:
+        if not has_binding(self._env, "memory_append"):
             return None
         if not callable(getattr(self._env, "call", None)):
             return None
@@ -1079,30 +1088,6 @@ class AssistantGitLabPlugin(ManagedGitLabPlugin):
         return {"found": True, "receipt": receipt}
 
 
-class AssistantGitLabWithMemoryPlugin(AssistantGitLabPlugin):
-    requires = {
-        **AssistantGitLabPlugin.requires,
-        "memory_append": "memory.ledger.append.v1",
-    }
-
-
-class AssistantGitLabWithJiraPlugin(AssistantGitLabPlugin):
-    requires = {
-        **AssistantGitLabPlugin.requires,
-        "issue_context": "jira.issue.context.v1",
-    }
-
-    def _issue_context(self) -> _PluginIssueContext:
-        return _PluginIssueContext(self._env)
-
-
-class AssistantGitLabWithJiraAndMemoryPlugin(AssistantGitLabWithJiraPlugin):
-    requires = {
-        **AssistantGitLabWithJiraPlugin.requires,
-        "memory_append": "memory.ledger.append.v1",
-    }
-
-
 def create_managed(config: JsonObject, env: PluginEnv) -> ManagedGitLabPlugin:
     parsed, store = _parse_managed_config(config)
     return ManagedGitLabPlugin(parsed, store, env)
@@ -1111,24 +1096,3 @@ def create_managed(config: JsonObject, env: PluginEnv) -> ManagedGitLabPlugin:
 def create_assistant(config: JsonObject, env: PluginEnv) -> AssistantGitLabPlugin:
     parsed, store = _parse_managed_config(config)
     return AssistantGitLabPlugin(parsed, store, env)
-
-
-def create_assistant_with_memory(
-    config: JsonObject, env: PluginEnv
-) -> AssistantGitLabWithMemoryPlugin:
-    parsed, store = _parse_managed_config(config)
-    return AssistantGitLabWithMemoryPlugin(parsed, store, env)
-
-
-def create_assistant_with_jira(
-    config: JsonObject, env: PluginEnv
-) -> AssistantGitLabWithJiraPlugin:
-    parsed, store = _parse_managed_config(config)
-    return AssistantGitLabWithJiraPlugin(parsed, store, env)
-
-
-def create_assistant_with_jira_and_memory(
-    config: JsonObject, env: PluginEnv
-) -> AssistantGitLabWithJiraAndMemoryPlugin:
-    parsed, store = _parse_managed_config(config)
-    return AssistantGitLabWithJiraAndMemoryPlugin(parsed, store, env)

@@ -1,4 +1,5 @@
 from .adapters import CatalogAdapter
+from .bindings import has_binding
 from .catalog import Catalog, compile_catalog
 from .clients import (
     ARAssistantClient,
@@ -146,6 +147,18 @@ from .contracts.ui import (
     parse_ui_query,
     parse_ui_surface,
 )
+from .file_lock import acquire_nonblocking_lock, release_lock
+from .fs_security import (
+    default_data_dir,
+    default_knowledge_dir,
+    ensure_private_dir,
+    ensure_private_file,
+    install_shutdown_handlers,
+    is_posix,
+    prepare_private_sqlite,
+    safe_copy_sqlite_file,
+    write_private_file,
+)
 from .manifest import load_contributions
 from .resources import resolve_resource
 from .sqlite_recovery import sqlite_recovery_copy
@@ -212,21 +225,33 @@ __all__ = [
     "ViewAction",
     "ViewField",
     "__version__",
+    "acquire_nonblocking_lock",
     "assert_error",
     "assert_result",
     "build_model_payload",
     "compile_catalog",
     "compile_ui_catalog",
+    "default_data_dir",
+    "default_knowledge_dir",
+    "ensure_private_dir",
+    "ensure_private_file",
     "event_id_from_ref",
     "event_sha256",
+    "has_binding",
+    "install_shutdown_handlers",
+    "is_posix",
     "load_contributions",
     "load_manifest",
     "load_ui_package",
     "parse_ui_placement",
     "parse_ui_query",
     "parse_ui_surface",
+    "prepare_private_sqlite",
+    "release_lock",
     "resolve_resource",
+    "safe_copy_sqlite_file",
     "sqlite_recovery_copy",
+    "write_private_file",
     "validate_admission_receipt",
     "validate_assistant",
     "validate_call_input",

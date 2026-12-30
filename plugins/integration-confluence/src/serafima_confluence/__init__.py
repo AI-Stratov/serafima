@@ -1,10 +1,10 @@
 """Read-only Confluence integration plugin for Serafima."""
 
-__all__ = ["create", "create_assistant"]
+__all__ = ["create"]
 
 
 def __getattr__(name: str):
-    if name in ("create", "create_assistant"):
+    if name == "create":
         from serafima_confluence import plugin
 
         return getattr(plugin, name)

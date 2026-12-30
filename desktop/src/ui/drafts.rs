@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 use std::io::Write;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+
+use crate::fs_guard;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -323,12 +324,7 @@ impl Drafts {
             .map_err(|_| "Не удалось подготовить сохранение черновика")?;
         let nonce = random.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
         let temporary = parent.join(format!(".drafts.json.{}.{nonce}.{sequence}.tmp", std::process::id()));
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(&temporary)
+        let mut file = fs_guard::open_nofollow_write(&temporary, false, true, false, false, 0o600)
             .map_err(|_| "Не удалось сохранить черновики")?;
         let metadata = file
             .metadata()
@@ -337,13 +333,12 @@ impl Drafts {
             std::fs::symlink_metadata(&temporary).is_ok_and(|current| {
                 current.is_file()
                     && !current.file_type().is_symlink()
-                    && current.dev() == metadata.dev()
-                    && current.ino() == metadata.ino()
+                    && fs_guard::same_file_identity(&current, &metadata)
             })
         };
         let result = (|| -> std::io::Result<()> {
             file.write_all(bytes)?;
-            file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+            fs_guard::set_private_mode(&file, 0o600)?;
             file.sync_all()?;
             if image_hash(&read_image(&self.path).map_err(std::io::Error::other)?) != self.fingerprint
                 || !owns_temporary()
@@ -629,6 +624,7 @@ mod tests {
         )
     }
 
+    #[cfg(unix)]
     fn crash_publication_child() {
         let root = std::env::var_os("R6_SYNTHETIC_CRASH_ROOT").expect("synthetic root");
         let dir = PathBuf::from(root);
@@ -660,6 +656,7 @@ mod tests {
         panic!("child did not crash");
     }
 
+    #[cfg(unix)]
     #[test]
     fn abrupt_process_loss_before_and_after_rename_reopens_one_complete_transition() {
         if std::env::var_os("R6_SYNTHETIC_CRASH_ROOT").is_some() {

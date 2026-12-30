@@ -55,8 +55,11 @@ SDK_SRCS=(
   platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/contracts/memory.py
   platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/clients/memory.py
   platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/action_gate.py
+  platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/bindings.py
   platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/connection_store.py
   platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/credential_v2.py
+  platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/file_lock.py
+  platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/fs_security.py
   platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/sqlite_store.py
   platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/http_pool.py
   platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/tools_provider.py
@@ -66,6 +69,8 @@ SDK_SRCS=(
 SDK_TESTS=(
   platform/sdk/packages/plugin-sdk/tests/test_action_gate.py
   platform/sdk/packages/plugin-sdk/tests/test_connection_store.py
+  platform/sdk/packages/plugin-sdk/tests/test_cross_platform_fs.py
+  platform/sdk/packages/plugin-sdk/tests/test_harness.py
   platform/sdk/packages/plugin-sdk/tests/test_memory_contracts.py
   platform/sdk/packages/plugin-sdk/tests/test_round3_sdk.py
 )
@@ -85,7 +90,7 @@ FULL_PLUGIN_PACKAGES=(
   agent-basic
   tools-router
   ui-catalog
-  model-glm
+  model-openai-compat
   examples/formatter
 )
 
@@ -144,6 +149,8 @@ echo "=== 1. Тесты SDK и плагинов personal-assistant ==="
 "${PY}" -m pytest \
   "${ROOT}/platform/sdk/packages/plugin-sdk/tests/test_action_gate.py" \
   "${ROOT}/platform/sdk/packages/plugin-sdk/tests/test_connection_store.py" \
+  "${ROOT}/platform/sdk/packages/plugin-sdk/tests/test_cross_platform_fs.py" \
+  "${ROOT}/platform/sdk/packages/plugin-sdk/tests/test_harness.py" \
   "${ROOT}/platform/sdk/packages/plugin-sdk/tests/test_memory_contracts.py" \
   "${ROOT}/platform/sdk/packages/plugin-sdk/tests/test_round3_sdk.py"
 for pkg in "${FULL_PLUGIN_PACKAGES[@]}"; do

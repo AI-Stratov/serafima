@@ -145,18 +145,7 @@ def build_personal_assistant_profile(
     resolved_assistant_limits = dict(assistant_limits or DEFAULT_ASSISTANT_LIMITS)
     resolved_agent_limits = dict(agent_limits or DEFAULT_AGENT_LIMITS)
 
-    if include_procedures and include_memory:
-        company_context_factory = (
-            "serafima_company_context.plugin:create_with_procedures_and_memory"
-        )
-    elif include_procedures:
-        company_context_factory = (
-            "serafima_company_context.plugin:create_with_procedures"
-        )
-    elif include_memory:
-        company_context_factory = "serafima_company_context.plugin:create_with_memory"
-    else:
-        company_context_factory = "serafima_company_context.plugin:create"
+    company_context_factory = "serafima_company_context.plugin:create"
     company_context_wiring: dict[str, str] = {}
     if include_procedures:
         company_context_wiring["procedures_skills"] = "procedures"
@@ -251,20 +240,7 @@ def build_personal_assistant_profile(
             "use_personal_gateway=False несовместим с managed connection_dir_env"
         )
 
-    if use_personal_gateway and include_memory:
-        suggestions_factory = (
-            "serafima_suggestions.plugin:create_with_context_rules_push_and_memory"
-        )
-    elif use_personal_gateway:
-        suggestions_factory = (
-            "serafima_suggestions.plugin:create_with_context_rules_and_push"
-        )
-    elif include_memory:
-        suggestions_factory = (
-            "serafima_suggestions.plugin:create_with_context_rules_and_memory"
-        )
-    else:
-        suggestions_factory = "serafima_suggestions.plugin:create_with_context_rules"
+    suggestions_factory = "serafima_suggestions.plugin:create"
     suggestions_wiring: dict[str, str] = {"company_context_upsert": "company_context"}
     if use_personal_gateway:
         suggestions_wiring["feed_push"] = "gateway"
@@ -320,16 +296,7 @@ def build_personal_assistant_profile(
 
     if gitlab_config is not None:
         if isinstance(gitlab_conn_env, str):
-            if jira_config is not None and include_memory:
-                gitlab_factory = (
-                    "serafima_gitlab.managed:create_assistant_with_jira_and_memory"
-                )
-            elif jira_config is not None:
-                gitlab_factory = "serafima_gitlab.managed:create_assistant_with_jira"
-            elif include_memory:
-                gitlab_factory = "serafima_gitlab.managed:create_assistant_with_memory"
-            else:
-                gitlab_factory = "serafima_gitlab.managed:create_assistant"
+            gitlab_factory = "serafima_gitlab.managed:create_assistant"
             gitlab_wiring: dict[str, str] = {
                 "analysis_model": "model",
                 "review_model": "model",
@@ -371,11 +338,7 @@ def build_personal_assistant_profile(
         router_wiring.update({"gitlab_list": "gitlab", "gitlab_call": "gitlab"})
 
     if jira_config is not None:
-        jira_factory = (
-            "serafima_jira.plugin:create_assistant_with_context_and_memory"
-            if include_memory
-            else "serafima_jira.plugin:create_assistant_with_context"
-        )
+        jira_factory = "serafima_jira.plugin:create"
         jira_wiring: dict[str, str] = {
             "suggestions_publish": "suggestions",
             "suggestions_task": "suggestions",
@@ -408,11 +371,7 @@ def build_personal_assistant_profile(
         full_ui_instances.append("jira")
 
     if confluence_config is not None:
-        confluence_factory = (
-            "serafima_confluence.plugin:create_assistant_with_memory"
-            if include_memory
-            else "serafima_confluence.plugin:create_assistant"
-        )
+        confluence_factory = "serafima_confluence.plugin:create"
         confluence_wiring: dict[str, str] = (
             {"memory_append": "memory_ledger"} if include_memory else {}
         )
@@ -445,7 +404,7 @@ def build_personal_assistant_profile(
                 "voice_bridge",
                 Provider(
                     "serafima-bridge-stackchan",
-                    "serafima_bridge_stackchan.plugin:create_with_tts",
+                    "serafima_bridge_stackchan.plugin:create",
                     dict(voice_bridge_config),
                 ),
                 {
@@ -459,11 +418,7 @@ def build_personal_assistant_profile(
         full_ui_instances.append("voice_bridge")
 
     if sentry_config is not None:
-        sentry_factory = (
-            "serafima_sentry.plugin:create_assistant_with_context_and_memory"
-            if include_memory
-            else "serafima_sentry.plugin:create_assistant_with_context"
-        )
+        sentry_factory = "serafima_sentry.plugin:create"
         sentry_wiring: dict[str, str] = {
             "suggestions_publish": "suggestions",
             "suggestions_task": "suggestions",
@@ -500,11 +455,7 @@ def build_personal_assistant_profile(
         full_ui_instances.append("sentry")
 
     if mail_calendar_config is not None:
-        mail_calendar_factory = (
-            "serafima_mail_calendar.plugin:create_assistant_with_context_and_memory"
-            if include_memory
-            else "serafima_mail_calendar.plugin:create_assistant_with_context"
-        )
+        mail_calendar_factory = "serafima_mail_calendar.plugin:create"
         mail_calendar_wiring: dict[str, str] = {
             "suggestions_publish": "suggestions",
             "suggestions_task": "suggestions",
@@ -545,11 +496,7 @@ def build_personal_assistant_profile(
         full_ui_instances.append("mail_calendar")
 
     if telegram_config is not None:
-        telegram_factory = (
-            "serafima_telegram.plugin:create_assistant_with_memory"
-            if include_memory
-            else "serafima_telegram.plugin:create_assistant"
-        )
+        telegram_factory = "serafima_telegram.plugin:create"
         telegram_wiring: dict[str, str] = {
             "suggestions_publish": "suggestions",
             "suggestions_task": "suggestions",

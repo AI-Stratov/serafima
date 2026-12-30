@@ -6,7 +6,7 @@ from collections.abc import Awaitable, Callable
 from typing import cast
 
 from serafima_plugin_api import CallContext, JsonObject, PluginEnv
-from serafima_plugin_sdk import load_ui_package
+from serafima_plugin_sdk import has_binding, load_ui_package
 from serafima_plugin_sdk.tools_provider import ToolProviderRouter
 
 from serafima_suggestions.contracts import parse_config
@@ -41,6 +41,11 @@ class SuggestionsPlugin:
     api_version = "0.1"
     plugin_id = "serafima.suggestions"
     requires: dict[str, str] = {}
+    optional_requires: dict[str, str] = {
+        "company_context_upsert": "context.rules.upsert.v1",
+        "feed_push": "gateway.ui.push.v1",
+        "memory_append": "memory.ledger.append.v1",
+    }
 
     def __init__(
         self,
@@ -48,14 +53,11 @@ class SuggestionsPlugin:
         store: SuggestionsStore,
         env: PluginEnv,
         *,
-        requires: dict[str, str] | None = None,
         feed_push: FeedPushCaller | None = None,
     ) -> None:
         self._service = service
         self._store = store
         self._feed_push = feed_push
-        if requires is not None:
-            self.requires = dict(requires)
         self._tools = ToolProviderRouter(
             _TOOL_SPECS,
             {"suggestions_feed_read": lambda args, _ctx: self._service.feed(args)},
@@ -172,23 +174,14 @@ class SuggestionsPlugin:
         return self._service.lookup_request(payload)
 
 
-def _build_plugin(
-    config: JsonObject,
-    env: PluginEnv,
-    *,
-    with_rules: bool,
-    with_push: bool,
-    with_memory: bool = False,
-) -> SuggestionsPlugin:
+def create(config: JsonObject, env: PluginEnv) -> SuggestionsPlugin:
     parsed = parse_config(config)
     store = SuggestionsStore(env.state_dir)
-    requires: dict[str, str] = {}
     rule_upsert: RuleUpsertCaller | None = None
     feed_push: FeedPushCaller | None = None
     memory_append: MemoryAppendCaller | None = None
 
-    if with_rules:
-        requires["company_context_upsert"] = "context.rules.upsert.v1"
+    if has_binding(env, "company_context_upsert"):
 
         async def upsert(
             payload: JsonObject, context: CallContext | None
@@ -197,16 +190,14 @@ def _build_plugin(
 
         rule_upsert = upsert
 
-    if with_push:
-        requires["feed_push"] = "gateway.ui.push.v1"
+    if has_binding(env, "feed_push"):
 
         async def push(payload: JsonObject, context: CallContext | None) -> JsonObject:
             return await env.call("feed_push", payload, context)
 
         feed_push = push
 
-    if with_memory:
-        requires["memory_append"] = "memory.ledger.append.v1"
+    if has_binding(env, "memory_append"):
 
         async def append_memory(
             payload: JsonObject, context: CallContext | None
@@ -225,34 +216,5 @@ def _build_plugin(
         service,
         store,
         env,
-        requires=requires or None,
         feed_push=feed_push,
     )
-
-
-def create(config: JsonObject, env: PluginEnv) -> SuggestionsPlugin:
-    return _build_plugin(config, env, with_rules=False, with_push=False)
-
-
-def create_with_context_rules(config: JsonObject, env: PluginEnv) -> SuggestionsPlugin:
-    return _build_plugin(config, env, with_rules=True, with_push=False)
-
-
-def create_with_context_rules_and_push(
-    config: JsonObject, env: PluginEnv
-) -> SuggestionsPlugin:
-    return _build_plugin(config, env, with_rules=True, with_push=True)
-
-
-def create_with_context_rules_and_memory(
-    config: JsonObject, env: PluginEnv
-) -> SuggestionsPlugin:
-    return _build_plugin(
-        config, env, with_rules=True, with_push=False, with_memory=True
-    )
-
-
-def create_with_context_rules_push_and_memory(
-    config: JsonObject, env: PluginEnv
-) -> SuggestionsPlugin:
-    return _build_plugin(config, env, with_rules=True, with_push=True, with_memory=True)

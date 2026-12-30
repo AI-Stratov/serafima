@@ -22,14 +22,14 @@ from serafima_plugin_api import (
 )
 from serafima_plugin_sdk import PluginHarness
 
-from serafima_model_glm import plugin as plugin_module
-from serafima_model_glm.client import GlmClient
-from serafima_model_glm.plugin import GlmModelPlugin, create
+from serafima_model_openai_compat import plugin as plugin_module
+from serafima_model_openai_compat.client import OpenAICompatClient
+from serafima_model_openai_compat.plugin import OpenAICompatModelPlugin, create
 
 from conftest import ALIAS, SYSTEM, USER, assemble_sse, data_bytes, text_input
 
-DISTRIBUTION = "serafima-model-glm"
-ROOT_PACKAGE = "serafima_model_glm"
+DISTRIBUTION = "serafima-model-openai-compat"
+ROOT_PACKAGE = "serafima_model_openai_compat"
 TOKEN_ENV = "SERAFIMA_MODEL_GLM_TEST_TOKEN"
 TOKEN = "canary-secret-token-123"
 
@@ -74,7 +74,7 @@ def artifact() -> PackageIdentity:
 
 def make_plugin(
     artifact: PackageIdentity, tmp_path: Path
-) -> tuple[GlmModelPlugin, FakeEnv]:
+) -> tuple[OpenAICompatModelPlugin, FakeEnv]:
     env = FakeEnv(artifact, tmp_path)
     return create(dict(PLUGIN_CONFIG), env), env
 
@@ -85,8 +85,8 @@ def mount_transport(monkeypatch: pytest.MonkeyPatch, body: Any) -> None:
 
     monkeypatch.setattr(
         plugin_module,
-        "GlmClient",
-        partial(GlmClient, transport=httpx.MockTransport(handler)),
+        "OpenAICompatClient",
+        partial(OpenAICompatClient, transport=httpx.MockTransport(handler)),
     )
 
 
@@ -109,10 +109,10 @@ def test_create_declares_plugin_metadata(
 ) -> None:
     plugin, _ = make_plugin(artifact, tmp_path)
 
-    assert plugin.plugin_id == "model-glm"
+    assert plugin.plugin_id == "model-openai-compat"
     assert plugin.api_version == "0.1"
     assert plugin.requires == {}
-    assert set(plugin.provides) == {"model.complete.v0"}
+    assert set(plugin.provides) == {"model.complete.v0", "model.embed.v1"}
     assert len(plugin.contributions) == 1
     contribution = plugin.contributions[0]
     assert contribution.kind == "self.docs"
@@ -253,8 +253,8 @@ async def test_cancel_mid_stream_propagates(
 
     monkeypatch.setattr(
         plugin_module,
-        "GlmClient",
-        partial(GlmClient, transport=httpx.MockTransport(handler)),
+        "OpenAICompatClient",
+        partial(OpenAICompatClient, transport=httpx.MockTransport(handler)),
     )
     plugin, env = make_plugin(artifact, tmp_path)
     await plugin.open()

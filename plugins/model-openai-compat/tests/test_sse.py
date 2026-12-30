@@ -6,7 +6,7 @@ import json
 import pytest
 from serafima_plugin_api import ServiceError
 
-from serafima_model_glm.sse import SseFramer
+from serafima_model_openai_compat.sse import SseFramer
 
 from conftest import (
     CR_DONE_PREFIX_BYTES,

@@ -1,4 +1,4 @@
-name: Serafima CI
+name: CI
 
 on:
   push:
@@ -6,85 +6,110 @@ on:
   pull_request:
 
 jobs:
-  hygiene-and-python:
+  hygiene:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - name: Public hygiene check
-        run: python3 product/ops/check-public-hygiene.py
-      - name: Install Python dependencies
+      - name: Check public hygiene
+        run: python product/ops/check-public-hygiene.py
+
+  python-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install dependencies
+        shell: bash
         run: |
-          python -m pip install --upgrade pip
-          pip install poetry-core pytest==8.3.5 pytest-asyncio==0.26.0 hypothesis==6.131.9 packaging==26.3 \
-            fastapi==0.115.12 uvicorn==0.34.2 wsproto==1.2.0 httpx==0.28.1 \
-            pydantic==2.12.5 pydantic-settings==2.9.1 dependency-injector==4.46.0 pyyaml \
-            prometheus-fastapi-instrumentator==7.1.0 "prometheus-client>=0.21,<0.22" sentry-sdk==2.27.0
-          pip install --no-deps --no-build-isolation \
+          python -m pip install --upgrade pip poetry-core==2.2.1 pytest==8.3.5 pytest-asyncio==0.26.0 httpx==0.28.1 wsproto==1.2.0 websockets==15.0.1 "cryptography>=44,<47" "pydantic==2.12.5" "pydantic-settings==2.9.1" "dependency-injector==4.46.0" "prometheus-fastapi-instrumentator==7.1.0" "prometheus-client>=0.21,<0.22" "sentry-sdk==2.27.0" "fastapi==0.115.12" "uvicorn==0.34.2" "tomli-w>=1.0,<2"
+          python -m pip install --no-deps --no-build-isolation \
             --editable ./platform/sdk/packages/plugin-api \
             --editable ./platform/sdk/packages/plugin-sdk \
-            --editable ./plugins/agent-basic \
-            --editable ./plugins/assistant \
-            --editable ./plugins/bridge-stackchan \
-            --editable ./plugins/client-gateway \
+            --editable ./plugins/memory-ledger \
+            --editable ./plugins/memory-engine-fts \
             --editable ./plugins/company-context \
-            --editable ./plugins/examples/formatter \
+            --editable ./plugins/suggestions \
+            --editable ./plugins/procedures \
+            --editable ./plugins/bridge-stackchan \
             --editable ./plugins/integration-confluence \
-            --editable ./plugins/integration-gitlab \
             --editable ./plugins/integration-jira \
             --editable ./plugins/integration-sentry \
             --editable ./plugins/integration-mail-calendar \
             --editable ./plugins/integration-telegram \
-            --editable ./plugins/memory-engine-fts \
-            --editable ./plugins/memory-ledger \
-            --editable ./plugins/model-glm \
-            --editable ./plugins/procedures \
-            --editable ./plugins/suggestions \
+            --editable ./plugins/integration-gitlab \
+            --editable ./plugins/agent-basic \
             --editable ./plugins/tools-router \
-            --editable ./plugins/ui-catalog
-      - name: Run SDK, plugin, and Host integration tests
+            --editable ./plugins/ui-catalog \
+            --editable ./plugins/model-openai-compat \
+            --editable ./plugins/examples/formatter \
+            --editable ./plugins/client-gateway \
+            --editable ./plugins/assistant
+      - name: Run SDK, host, plugin, and product tests
+        shell: bash
         run: |
-          pytest platform/sdk/packages/plugin-api/tests platform/sdk/packages/plugin-sdk/tests
-          for pkg in memory-ledger memory-engine-fts company-context suggestions procedures bridge-stackchan integration-confluence integration-jira integration-sentry integration-mail-calendar integration-telegram agent-basic tools-router ui-catalog model-glm examples/formatter client-gateway assistant; do
-            (cd "plugins/${pkg}" && pytest tests)
+          python -m pytest platform/sdk/packages/plugin-sdk/tests
+          python -m pytest platform/host/tests
+          for pkg in memory-ledger memory-engine-fts company-context suggestions procedures bridge-stackchan integration-confluence integration-jira integration-sentry integration-mail-calendar integration-telegram integration-gitlab agent-basic tools-router ui-catalog model-openai-compat examples/formatter client-gateway assistant; do
+            (cd "plugins/${pkg}" && python -m pytest tests)
           done
-          (cd plugins/integration-gitlab && pytest tests)
-          (cd product && pytest \
-            tests/test_architecture_invariants.py \
-            tests/test_personal_assistant_composition.py \
-            tests/test_personal_assistant_wss.py \
-            tests/test_personal_assistant_jira_wss.py \
-            tests/test_personal_assistant_e2e_v2.py \
-            tests/test_personal_assistant_memory.py \
-            tests/test_personal_assistant_work_sources_wss.py \
-            tests/test_personal_connector_discovery.py \
-            tests/test_upgrade_connections.py \
-            --require-host-backend)
+          (cd product && python -m pytest tests/test_architecture_invariants.py tests/test_personal_assistant_composition.py tests/test_personal_assistant_wss.py tests/test_personal_assistant_jira_wss.py tests/test_personal_assistant_e2e_v2.py tests/test_personal_assistant_memory.py tests/test_personal_assistant_work_sources_wss.py tests/test_personal_connector_discovery.py tests/test_upgrade_connections.py --require-host-backend)
+          SERAFIMA_MODEL_ENDPOINT_URL= SERAFIMA_MODEL_BASE_URL= python product/ops/run-personal-assistant-demo.py --smoke
 
-      - name: Run public demo
-        run: python scripts/run-personal-assistant-demo.py --smoke
-
-  desktop-tray:
-    runs-on: macos-latest
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Install frontend dependencies and test tray UI
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Install Linux system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libasound2-dev \
+            libssl-dev \
+            pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Check tray frontend
         working-directory: desktop
         run: |
           npm ci
           npm run tray:typecheck
           npm run tray:test
           npm run tray:build
-      - name: Test Rust tray crate
+      - name: Check tray Rust binary
         working-directory: desktop
         run: |
           cargo clippy --bin serafima-tray --lib --tests -- -D warnings
           cargo test --lib ui::tray
           cargo test --bin serafima-tray
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and smoke test image
+        run: |
+          docker build -t serafima-ci:smoke .
+          docker run --rm serafima-ci:smoke python /app/product/ops/run-personal-assistant-demo.py --smoke

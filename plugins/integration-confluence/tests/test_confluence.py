@@ -13,7 +13,7 @@ from serafima_confluence.contracts import (
     parse_config,
 )
 from serafima_confluence.http_client import ConfluenceHttpClient
-from serafima_confluence.plugin import create_assistant
+from serafima_confluence.plugin import create
 from serafima_confluence.service import ConfluenceService
 
 OWNER = PackageIdentity(
@@ -151,7 +151,7 @@ async def test_confluence_managed_plugin_tools_and_settings(
         instance_id="confluence",
         artifact=OWNER,
     )
-    plugin = create_assistant({"connection_dir_env": "TEST_CONF_CONN_DIR"}, env)
+    plugin = create({"connection_dir_env": "TEST_CONF_CONN_DIR"}, env)
     await plugin.open()
     try:
         st0 = await plugin.provides["confluence.connection.status.v1"]({}, CTX)

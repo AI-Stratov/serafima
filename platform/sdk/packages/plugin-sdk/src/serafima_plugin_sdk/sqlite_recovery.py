@@ -1,13 +1,12 @@
 """Inspect recoverable SQLite state without recovering its source files."""
 
-import os
-import shutil
 import sqlite3
-import stat
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
+
+from .fs_security import safe_copy_sqlite_file
 
 
 @contextmanager
@@ -19,27 +18,13 @@ def sqlite_recovery_copy(path: Path) -> Iterator[sqlite3.Connection]:
         target = Path(temporary) / path.name
         for suffix in ("", "-journal", "-wal", "-shm"):
             source = path.with_name(path.name + suffix)
+            dest = target.with_name(target.name + suffix)
             try:
-                descriptor = os.open(
-                    source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
-                )
+                safe_copy_sqlite_file(source, dest)
             except FileNotFoundError:
                 if not suffix:
                     raise
                 continue
-            try:
-                information = os.fstat(descriptor)
-                if (
-                    not stat.S_ISREG(information.st_mode)
-                    or information.st_uid != os.geteuid()
-                    or information.st_nlink != 1
-                ):
-                    raise ValueError("SQLite inspection requires an owned regular file")
-                with os.fdopen(descriptor, "rb", closefd=False) as original:
-                    with target.with_name(target.name + suffix).open("xb") as output:
-                        shutil.copyfileobj(original, output)
-            finally:
-                os.close(descriptor)
         connection = sqlite3.connect(
             target.as_uri() + "?mode=rw", uri=True, timeout=0, isolation_level=None
         )

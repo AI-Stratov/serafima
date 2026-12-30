@@ -4,7 +4,7 @@ import tomllib
 from importlib.resources import files
 from pathlib import Path
 
-_PACKAGE = files("serafima_model_glm")
+_PACKAGE = files("serafima_model_openai_compat")
 
 
 def test_contributions_declare_self_docs() -> None:
@@ -24,7 +24,7 @@ def test_contributions_declare_self_docs() -> None:
     assert payload["ui_targets"] == []
     section = payload["sections"][0]
     assert section["section_id"] == "connection"
-    assert section["resource"]["package"] == "serafima_model_glm"
+    assert section["resource"]["package"] == "serafima_model_openai_compat"
     assert section["resource"]["path"] == "resources/docs/usage.md"
 
 

@@ -6,7 +6,7 @@ import pytest
 from serafima_plugin_api import ServiceError
 from serafima_plugin_sdk import validate_complete_output
 
-from serafima_model_glm.response import ResponseAssembler
+from serafima_model_openai_compat.response import ResponseAssembler
 
 from conftest import ALIAS, assemble_events, assemble_sse, chunk, data_path
 

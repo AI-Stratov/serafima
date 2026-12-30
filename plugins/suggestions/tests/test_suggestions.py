@@ -8,23 +8,23 @@ from types import SimpleNamespace
 import pytest
 from serafima_plugin_api import CallContext, PackageIdentity
 
-from serafima_suggestions.plugin import (
-    create,
-    create_with_context_rules,
-    create_with_context_rules_and_push,
-)
+from serafima_suggestions.plugin import create
 
 CTX = CallContext("run-sug", "call-sug", None)
 
 
-def _env(state_dir: Path, call_fn=None) -> SimpleNamespace:
+def _env(
+    state_dir: Path, call_fn=None, bindings: set[str] | None = None
+) -> SimpleNamespace:
     async def unexpected(*args):
         raise AssertionError("Unrequested call")
 
+    bound = bindings if bindings is not None else set()
     return SimpleNamespace(
         state_dir=state_dir,
         instance_id="suggestions",
         call=call_fn or unexpected,
+        has_binding=lambda alias: alias in bound,
         artifact=PackageIdentity(
             "serafima-suggestions",
             "0.1.0",
@@ -209,7 +209,7 @@ async def test_feedback_creates_disabled_rule_candidate_and_persists(
         return {"status": "ok", "rule": {"rule_id": "rule-cand-1", **payload}}
 
     state_dir = tmp_path / "state"
-    plugin = create_with_context_rules({}, _env(state_dir, fake_call))
+    plugin = create({}, _env(state_dir, fake_call, {"company_context_upsert"}))
     await plugin.open()
     try:
         published = await plugin.provides["suggestions.publish.v1"](
@@ -346,8 +346,9 @@ async def test_feedback_creates_disabled_rule_candidate_and_persists(
             slash_calls.append(payload)
             return {"status": "ok", "rule": {"rule_id": "rule-slash", **payload}}
 
-        slash_plugin = create_with_context_rules(
-            {}, _env(tmp_path / "slash-state", slash_upsert)
+        slash_plugin = create(
+            {},
+            _env(tmp_path / "slash-state", slash_upsert, {"company_context_upsert"}),
         )
         await slash_plugin.open()
         try:
@@ -419,9 +420,13 @@ async def test_active_task_ttl_reconcile_source_and_feed_push(tmp_path: Path) ->
             return {"delivered": 1}
         raise AssertionError(f"unexpected alias {alias}")
 
-    plugin = create_with_context_rules_and_push(
+    plugin = create(
         {"active_task_ttl_seconds": 10},
-        _env(tmp_path / "push-state", call),
+        _env(
+            tmp_path / "push-state",
+            call,
+            {"company_context_upsert", "feed_push"},
+        ),
     )
     await plugin.open()
     try:
@@ -631,8 +636,6 @@ async def test_active_task_ttl_reconcile_source_and_feed_push(tmp_path: Path) ->
 async def test_suggestions_best_effort_memory_append_on_publish_and_feedback(
     tmp_path: Path,
 ) -> None:
-    from serafima_suggestions.plugin import create_with_context_rules_and_memory
-
     appended: list[dict] = []
     fail_memory = False
 
@@ -648,9 +651,12 @@ async def test_suggestions_best_effort_memory_append_on_publish_and_feedback(
             "deduplicated": False,
         }
 
-    env = _env(tmp_path / "mem-state")
-    env.call = call_stub  # type: ignore[attr-defined]
-    plugin = create_with_context_rules_and_memory({}, env)
+    env = _env(
+        tmp_path / "mem-state",
+        call_stub,
+        {"company_context_upsert", "memory_append"},
+    )
+    plugin = create({}, env)
     await plugin.open()
     try:
         pub = await plugin.provides["suggestions.publish.v1"](

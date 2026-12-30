@@ -278,7 +278,9 @@ async def _run_demo(*, port: int, smoke: bool, runtime_dir: Path | None) -> dict
 
     raw_profile = build_personal_assistant_profile(
         model=Provider(
-            "serafima-model-glm", "serafima_model_glm.plugin:create", model_config
+            "serafima-model-openai-compat",
+            "serafima_model_openai_compat.plugin:create",
+            model_config,
         ),
         gitlab_config={"connection_dir_env": "SERAFIMA_DEMO_GITLAB_CONN"},
         gateway_config=_demo_gateway_config(port),
@@ -339,9 +341,9 @@ async def _run_demo(*, port: int, smoke: bool, runtime_dir: Path | None) -> dict
             )
             print("Press Ctrl+C to stop.")
             stop_event = asyncio.Event()
-            loop = asyncio.get_running_loop()
-            for sig in (signal.SIGINT, signal.SIGTERM):
-                loop.add_signal_handler(sig, stop_event.set)
+            from serafima_plugin_sdk.fs_security import install_shutdown_handlers
+
+            install_shutdown_handlers(asyncio.get_running_loop(), stop_event.set)
             await stop_event.wait()
             return {"mode": "interactive", "port": listen_port}
 

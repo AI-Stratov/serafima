@@ -11,7 +11,7 @@ from serafima_plugin_api import (
     PluginEnv,
     ServiceError,
 )
-from serafima_plugin_sdk import load_ui_package
+from serafima_plugin_sdk import has_binding, load_ui_package
 from serafima_plugin_sdk.clients.memory import MemoryLedgerClient
 from serafima_plugin_sdk.tools_provider import ToolProviderRouter
 
@@ -75,14 +75,17 @@ class TelegramPlugin:
     api_version = "0.1"
     plugin_id = "serafima.integration.telegram"
     requires: dict[str, str] = {}
+    optional_requires: dict[str, str] = {
+        "suggestions_publish": "suggestions.publish.v1",
+        "suggestions_task": "suggestions.task.v1",
+        "memory_append": "memory.ledger.append.v1",
+    }
 
     def __init__(
         self,
         config: TelegramConfig,
         env: PluginEnv,
         *,
-        with_suggestions: bool = False,
-        with_memory: bool = False,
         client: TelegramReadOnlyReader | None = None,
     ) -> None:
         self._config = config
@@ -101,16 +104,11 @@ class TelegramPlugin:
         self._stop_event: asyncio.Event | None = None
         self._wake_event: asyncio.Event | None = None
 
-        requires: dict[str, str] = {}
         publish: PluginCaller | None = None
         task_cb: PluginCaller | None = None
-        if with_suggestions:
-            requires.update(
-                {
-                    "suggestions_publish": "suggestions.publish.v1",
-                    "suggestions_task": "suggestions.task.v1",
-                }
-            )
+        if has_binding(env, "suggestions_publish") and has_binding(
+            env, "suggestions_task"
+        ):
 
             async def call_publish(
                 payload: JsonObject, context: CallContext | None
@@ -126,8 +124,7 @@ class TelegramPlugin:
             task_cb = call_task
 
         memory_ledger: MemoryLedgerClient | None = None
-        if with_memory:
-            requires["memory_append"] = "memory.ledger.append.v1"
+        if has_binding(env, "memory_append"):
 
             async def call_memory_append(
                 payload: JsonObject, context: CallContext | None
@@ -135,8 +132,6 @@ class TelegramPlugin:
                 return await env.call("memory_append", payload, context)
 
             memory_ledger = MemoryLedgerClient(append=call_memory_append)
-
-        self.requires = requires
         self._service = TelegramService(
             config,
             self._client,
@@ -367,17 +362,4 @@ class TelegramPlugin:
 
 
 def create(config: JsonObject, env: PluginEnv) -> TelegramPlugin:
-    return TelegramPlugin(parse_config(config), env, with_suggestions=False)
-
-
-def create_assistant(config: JsonObject, env: PluginEnv) -> TelegramPlugin:
-    return TelegramPlugin(parse_config(config), env, with_suggestions=True)
-
-
-def create_assistant_with_memory(config: JsonObject, env: PluginEnv) -> TelegramPlugin:
-    return TelegramPlugin(
-        parse_config(config),
-        env,
-        with_suggestions=True,
-        with_memory=True,
-    )
+    return TelegramPlugin(parse_config(config), env)

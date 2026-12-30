@@ -1,11 +1,11 @@
-use std::fs::{File, symlink_metadata};
+use std::fs::symlink_metadata;
 use std::io::Read;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::client_state::atomic_write;
+use crate::fs_guard;
 
 use super::config::TextConfig;
 use super::wire::{Hello, MODELS_PROTOCOL, OUTCOMES_PROTOCOL};
@@ -76,19 +76,15 @@ impl DirectoryCache {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(_) => return Err("metadata_unavailable"),
         };
-        if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.uid() != unsafe { libc::geteuid() } {
+        if !fs_guard::is_owned_regular(&metadata) {
             return Err("not_regular_file");
         }
         if metadata.len() > MAX_BYTES {
             return Err("file_too_large");
         }
-        let file = File::options()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(&self.path)
-            .map_err(|_| "read_unavailable")?;
+        let file = fs_guard::open_nofollow_read(&self.path).map_err(|_| "read_unavailable")?;
         let opened = file.metadata().map_err(|_| "metadata_unavailable")?;
-        if opened.dev() != metadata.dev() || opened.ino() != metadata.ino() {
+        if !fs_guard::same_file_identity(&opened, &metadata) {
             return Err("file_changed");
         }
         let mut raw = Vec::new();
@@ -187,13 +183,14 @@ pub(crate) fn validate_readonly(config: &TextConfig) -> Result<(), String> {
         None => Ok(()),
     }
 }
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::super::store::{OUTBOX_FILE, Store};
     use super::super::wire::{Conversation, Mode, Mutation, TextProtocol};
     use super::*;
     use serde_json::json;
-    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::fs::File;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static NEXT: AtomicU64 = AtomicU64::new(1);

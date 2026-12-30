@@ -12,8 +12,8 @@ import pytest
 from serafima_plugin_api import ServiceError
 from serafima_plugin_api.context import JsonObject
 
-from serafima_model_glm.client import CallResult, GlmClient
-from serafima_model_glm.config import ModelConfig
+from serafima_model_openai_compat.client import CallResult, OpenAICompatClient
+from serafima_model_openai_compat.config import ModelConfig
 
 from conftest import (
     ALIAS,
@@ -51,9 +51,9 @@ Handler = (
 StreamBody = bytes | AsyncIterable[bytes]
 
 
-def make_client(handler: Handler, **overrides: Any) -> GlmClient:
+def make_client(handler: Handler, **overrides: Any) -> OpenAICompatClient:
     config = replace(CONFIG, **overrides) if overrides else CONFIG
-    return GlmClient(config, TOKEN, transport=httpx.MockTransport(handler))
+    return OpenAICompatClient(config, TOKEN, transport=httpx.MockTransport(handler))
 
 
 def sse_response(
@@ -94,7 +94,7 @@ async def test_end_to_end_text_stop() -> None:
     request = seen[0]
     assert request.headers["Authorization"] == f"Bearer {TOKEN}"
     assert request.headers["Content-Type"] == "application/json"
-    assert request.headers["Accept"] == "text/event-stream"
+    assert request.headers["Accept"] == "text/event-stream, application/json"
     assert (
         hashlib.sha256(request.content).hexdigest() == result.diagnostics.request_sha256
     )
@@ -467,7 +467,7 @@ async def test_multichunk_done_with_junk_still_within_prefix_limit() -> None:
 
 @pytest.mark.asyncio
 async def test_default_transport_pool_limits_and_no_env_ca() -> None:
-    client = GlmClient(CONFIG, TOKEN)
+    client = OpenAICompatClient(CONFIG, TOKEN)
     try:
         pool = cast(Any, cast(Any, client._client._transport)._pool)
         assert pool._max_connections == CONFIG.max_concurrent_requests
@@ -486,7 +486,7 @@ async def test_default_transport_pool_limits_and_no_env_ca() -> None:
 @pytest.mark.asyncio
 async def test_default_transport_ignores_ssl_cert_env(monkeypatch: Any) -> None:
     monkeypatch.setenv("SSL_CERT_FILE", "/nonexistent/ca.pem")
-    client = GlmClient(CONFIG, TOKEN)
+    client = OpenAICompatClient(CONFIG, TOKEN)
     try:
         assert client._client._transport is not None
     finally:

@@ -9,11 +9,7 @@ import pytest
 from serafima_plugin_api import CallContext, PackageIdentity, ServiceError
 from serafima_plugin_sdk import validate_sc_collect_output
 
-from serafima_company_context.plugin import (
-    create,
-    create_with_memory,
-    create_with_procedures,
-)
+from serafima_company_context.plugin import create
 
 CTX = CallContext("run-ctx", "call-ctx", None)
 
@@ -214,12 +210,13 @@ async def test_collect_injects_matched_procedures_and_degrades_on_failure(
         state_dir=tmp_path / "proc-state",
         instance_id="company_context",
         call=fake_call,
+        has_binding=lambda alias: alias == "procedures_skills",
         artifact=_env(tmp_path / "proc-state").artifact,
     )
-    plugin = create_with_procedures({}, env)
+    plugin = create({}, env)
     await plugin.open()
     try:
-        assert plugin.requires == {"procedures_skills": "procedures.skills.v1"}
+        assert plugin.optional_requires["procedures_skills"] == "procedures.skills.v1"
         await plugin.provides["context.rules.upsert.v1"](
             {
                 "request_id": "r-p1",
@@ -390,7 +387,8 @@ async def test_collect_merges_memory_pack_and_degrades_gracefully(
 
     env = _env(tmp_path / "state")
     env.call = call_stub  # type: ignore[attr-defined]
-    plugin = create_with_memory({"default_max_chars": 4000}, env)
+    env.has_binding = lambda alias: alias in {"memory_query", "memory_append"}  # type: ignore[attr-defined]
+    plugin = create({"default_max_chars": 4000}, env)
     await plugin.open()
     try:
         await plugin.provides["context.rules.upsert.v1"](

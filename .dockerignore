@@ -1,0 +1,15 @@
+.git
+.github
+.private
+**/.venv
+**/.pytest_cache
+**/.mypy_cache
+**/__pycache__
+**/*.pyc
+desktop/target
+desktop/node_modules
+desktop/dist
+firmware
+docs
+*.md
+!plugins/**/resources/docs/*.md

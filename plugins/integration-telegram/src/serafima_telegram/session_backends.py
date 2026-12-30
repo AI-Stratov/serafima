@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import importlib
-import os
-import stat
 from dataclasses import dataclass
 from pathlib import Path
 
 from serafima_plugin_api import ServiceError
+from serafima_plugin_sdk.fs_security import (
+    ensure_private_dir as _ensure_private_dir,
+    ensure_private_file as _ensure_private_file,
+    write_private_file as _write_private_file,
+)
 
 from serafima_telegram.contracts import (
     DEFAULT_SESSION_NAME,
@@ -29,57 +32,36 @@ class SessionBackendResult:
 
 
 def ensure_private_dir(directory: Path) -> Path:
-    resolved = Path(directory)
-    resolved.mkdir(parents=True, exist_ok=True, mode=0o700)
-    os.chmod(resolved, 0o700)
-    return resolved
+    try:
+        return _ensure_private_dir(directory)
+    except OSError as exc:
+        raise ServiceError(
+            "unavailable",
+            "Небезопасный каталог сессии Telegram",
+            {},
+        ) from exc
 
 
 def ensure_private_file(path: Path) -> Path:
-    parent = ensure_private_dir(path.parent)
-    descriptor = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        opened = os.open(
-            path.name,
-            os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW,
-            0o600,
-            dir_fd=descriptor,
-        )
-        try:
-            meta = os.fstat(opened)
-            if not stat.S_ISREG(meta.st_mode) or meta.st_nlink != 1:
-                raise ServiceError(
-                    "unavailable",
-                    "Небезопасный файл сессии Telegram (симлинк или жесткая ссылка)",
-                    {},
-                )
-            os.fchmod(opened, 0o600)
-        finally:
-            os.close(opened)
-    finally:
-        os.close(descriptor)
-    return path
+        return _ensure_private_file(path)
+    except OSError as exc:
+        raise ServiceError(
+            "unavailable",
+            "Небезопасный файл сессии Telegram (симлинк или жесткая ссылка)",
+            {},
+        ) from exc
 
 
 def write_private_file(path: Path, content: str) -> Path:
-    target = ensure_private_file(path)
-    parent = target.parent
-    descriptor = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        opened = os.open(
-            target.name,
-            os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW,
-            0o600,
-            dir_fd=descriptor,
-        )
-        try:
-            os.fchmod(opened, 0o600)
-            os.write(opened, content.encode("utf-8"))
-        finally:
-            os.close(opened)
-    finally:
-        os.close(descriptor)
-    return target
+        return _write_private_file(path, content)
+    except OSError as exc:
+        raise ServiceError(
+            "unavailable",
+            "Небезопасный файл сессии Telegram (симлинк или жесткая ссылка)",
+            {},
+        ) from exc
 
 
 def _import_telethon_sessions() -> object:

@@ -15,13 +15,7 @@ from serafima_plugin_sdk.clients.memory import MemoryLedgerClient
 from serafima_sentry.connection import ManagedSentryConnectionStore
 from serafima_sentry.contracts import SentryConfig, parse_config
 from serafima_sentry.http_client import SentryHttpClient
-from serafima_sentry.plugin import (
-    create,
-    create_assistant,
-    create_assistant_with_context,
-    create_assistant_with_context_and_memory,
-    create_assistant_with_memory,
-)
+from serafima_sentry.plugin import create
 from serafima_sentry.service import SentryService
 from serafima_sentry.store import SentryStore
 
@@ -638,19 +632,16 @@ async def test_readonly_tools_surface_and_write_exclusion(
         "token_env": "TEST_SENTRY_TOKEN",
     }
     env_stub = SimpleNamespace(state_dir=tmp_path / "fac-state", artifact=OWNER)
-    assert set(create_assistant(base_cfg, env_stub).requires) == {
+    created = create(base_cfg, env_stub)
+    assert {
         "suggestions_publish",
         "suggestions_task",
         "suggestions_resolve",
         "suggestions_reconcile",
-    }
-    assert "memory_append" in create_assistant_with_memory(base_cfg, env_stub).requires
-    assert {"company_context", "critic_model"} <= set(
-        create_assistant_with_context(base_cfg, env_stub).requires
-    )
-    assert {"company_context", "critic_model", "memory_append"} <= set(
-        create_assistant_with_context_and_memory(base_cfg, env_stub).requires
-    )
+        "company_context",
+        "critic_model",
+        "memory_append",
+    } <= set(created.optional_requires)
 
 
 @pytest.mark.asyncio

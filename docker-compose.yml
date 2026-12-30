@@ -1,0 +1,32 @@
+services:
+  serafima:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8787:8787"
+    environment:
+      SERAFIMA_DATA_DIR: /data
+      SERAFIMA_KNOWLEDGE_DIR: /knowledge
+      SERAFIMA_GATEWAY_BIND_HOST: 0.0.0.0
+      SERAFIMA_GATEWAY_PORT: "8787"
+      SERAFIMA_AGENT_ENGINE: ${SERAFIMA_AGENT_ENGINE:-basic}
+      # Any OpenAI-compatible endpoint: OpenAI, OpenRouter, Ollama, vLLM, GLM
+      SERAFIMA_MODEL_ENDPOINT_URL: ${SERAFIMA_MODEL_ENDPOINT_URL:-http://host.docker.internal:11434/v1}
+      SERAFIMA_MODEL_NAME: ${SERAFIMA_MODEL_NAME:-qwen2.5:7b}
+      # Leave empty for keyless local endpoints (Ollama/vLLM)
+      SERAFIMA_MODEL_API_KEY: ${SERAFIMA_MODEL_API_KEY:-}
+      SERAFIMA_EMBEDDING_ENDPOINT_URL: ${SERAFIMA_EMBEDDING_ENDPOINT_URL:-}
+      SERAFIMA_EMBEDDING_MODEL: ${SERAFIMA_EMBEDDING_MODEL:-}
+      SERAFIMA_NEXT_SERVER_ID: ${SERAFIMA_NEXT_SERVER_ID:-serafima-local}
+      SERAFIMA_NEXT_BEARER: ${SERAFIMA_NEXT_BEARER:-}
+      SERAFIMA_NEXT_TLS_CERT: ${SERAFIMA_NEXT_TLS_CERT:-}
+      SERAFIMA_NEXT_TLS_KEY: ${SERAFIMA_NEXT_TLS_KEY:-}
+    volumes:
+      - serafima_data:/data
+      - serafima_knowledge:/knowledge
+    restart: unless-stopped
+
+volumes:
+  serafima_data:
+  serafima_knowledge:

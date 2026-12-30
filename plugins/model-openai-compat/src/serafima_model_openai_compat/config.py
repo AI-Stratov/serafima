@@ -5,17 +5,18 @@ import os
 import re
 from dataclasses import dataclass
 from typing import cast
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 from serafima_plugin_api import ConfigError
 from serafima_plugin_api.context import JsonObject
 
 _ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}\Z")
+_CHAT_SUFFIX = "/chat/completions"
+_EMBEDDINGS_SUFFIX = "/embeddings"
 
-_CONFIG_KEYS = {
+_REQUIRED_KEYS = {
     "endpoint_url",
     "model_alias",
-    "credential_env",
     "ca_file",
     "connect_timeout_seconds",
     "read_idle_timeout_seconds",
@@ -24,13 +25,15 @@ _CONFIG_KEYS = {
     "max_request_bytes",
     "max_response_bytes",
 }
+_OPTIONAL_KEYS = {"credential_env", "embeddings_url", "embedding_model"}
+_CONFIG_KEYS = _REQUIRED_KEYS | _OPTIONAL_KEYS
 
 
 @dataclass(frozen=True)
 class ModelConfig:
     endpoint_url: str
     model_alias: str
-    credential_env: str
+    credential_env: str | None
     ca_file: str | None
     connect_timeout_seconds: float
     read_idle_timeout_seconds: float
@@ -38,6 +41,49 @@ class ModelConfig:
     max_concurrent_requests: int
     max_request_bytes: int
     max_response_bytes: int
+    embeddings_url: str | None = None
+    embedding_model: str | None = None
+
+    @property
+    def chat_endpoint_url(self) -> str:
+        return resolve_chat_url(self.endpoint_url)
+
+    @property
+    def embeddings_endpoint_url(self) -> str:
+        if self.embeddings_url is not None:
+            return self.embeddings_url
+        return resolve_embeddings_url(self.endpoint_url)
+
+    @property
+    def resolved_embedding_model(self) -> str:
+        return self.embedding_model or self.model_alias
+
+
+def resolve_chat_url(raw_url: str) -> str:
+    parts = urlsplit(raw_url)
+    path = parts.path.rstrip("/")
+    if path.endswith(_CHAT_SUFFIX):
+        return urlunsplit((parts.scheme, parts.netloc, path, "", ""))
+    if not path:
+        path = "/v1"
+    return urlunsplit((parts.scheme, parts.netloc, f"{path}{_CHAT_SUFFIX}", "", ""))
+
+
+def resolve_embeddings_url(raw_url: str) -> str:
+    parts = urlsplit(raw_url)
+    path = parts.path.rstrip("/")
+    if path.endswith(_CHAT_SUFFIX):
+        base = path[: -len(_CHAT_SUFFIX)] or "/v1"
+        return urlunsplit(
+            (parts.scheme, parts.netloc, f"{base}{_EMBEDDINGS_SUFFIX}", "", "")
+        )
+    if path.endswith(_EMBEDDINGS_SUFFIX):
+        return urlunsplit((parts.scheme, parts.netloc, path, "", ""))
+    if not path:
+        path = "/v1"
+    return urlunsplit(
+        (parts.scheme, parts.netloc, f"{path}{_EMBEDDINGS_SUFFIX}", "", "")
+    )
 
 
 def parse_config(config: JsonObject) -> ModelConfig:
@@ -46,13 +92,26 @@ def parse_config(config: JsonObject) -> ModelConfig:
     unknown = set(map(str, config)) - _CONFIG_KEYS
     if unknown:
         raise ConfigError(f"config: неизвестные поля: {', '.join(sorted(unknown))}")
-    missing = _CONFIG_KEYS - set(map(str, config))
+    missing = _REQUIRED_KEYS - set(map(str, config))
     if missing:
         raise ConfigError(f"config: отсутствуют поля: {', '.join(sorted(missing))}")
+    endpoint = _endpoint_url(config["endpoint_url"], "endpoint_url")
+    embeddings_raw = config.get("embeddings_url")
+    embeddings_url = (
+        None
+        if embeddings_raw is None
+        else _endpoint_url(embeddings_raw, "embeddings_url")
+    )
+    embedding_model_raw = config.get("embedding_model")
+    embedding_model = (
+        None
+        if embedding_model_raw is None
+        else _model_alias(embedding_model_raw, "embedding_model")
+    )
     return ModelConfig(
-        endpoint_url=_endpoint_url(config["endpoint_url"]),
-        model_alias=_model_alias(config["model_alias"]),
-        credential_env=_credential_env(config["credential_env"]),
+        endpoint_url=endpoint,
+        model_alias=_model_alias(config["model_alias"], "model_alias"),
+        credential_env=_credential_env(config.get("credential_env")),
         ca_file=_ca_file(config["ca_file"]),
         connect_timeout_seconds=_positive_number(
             config["connect_timeout_seconds"], "connect_timeout_seconds"
@@ -72,10 +131,14 @@ def parse_config(config: JsonObject) -> ModelConfig:
         max_response_bytes=_positive_int(
             config["max_response_bytes"], "max_response_bytes"
         ),
+        embeddings_url=embeddings_url,
+        embedding_model=embedding_model,
     )
 
 
-def load_credential(env_name: str) -> str:
+def load_credential(env_name: str | None) -> str | None:
+    if env_name is None:
+        return None
     value = os.environ.get(env_name)
     if value is None:
         raise ConfigError(f"переменная окружения {env_name} не задана")
@@ -86,33 +149,37 @@ def load_credential(env_name: str) -> str:
     return value
 
 
-def _endpoint_url(value: object) -> str:
+def _endpoint_url(value: object, field_name: str) -> str:
     if not isinstance(value, str) or not value:
-        raise ConfigError("config.endpoint_url должен быть непустой строкой")
+        raise ConfigError(f"config.{field_name} должен быть непустой строкой")
     parts = urlsplit(value)
     if parts.scheme not in ("http", "https"):
-        raise ConfigError("config.endpoint_url должен быть http(s) URL")
+        raise ConfigError(f"config.{field_name} должен быть http(s) URL")
     if not parts.netloc or parts.username is not None or parts.password is not None:
-        raise ConfigError("config.endpoint_url должен быть URL без userinfo")
+        raise ConfigError(f"config.{field_name} должен быть URL без userinfo")
     if parts.query or parts.fragment:
-        raise ConfigError("config.endpoint_url не должен содержать query и fragment")
+        raise ConfigError(
+            f"config.{field_name} не должен содержать query и fragment"
+        )
     if not parts.path:
-        raise ConfigError("config.endpoint_url должен содержать путь endpoint'а")
+        raise ConfigError(f"config.{field_name} должен содержать путь endpoint'а")
     return value
 
 
-def _model_alias(value: object) -> str:
+def _model_alias(value: object, field_name: str) -> str:
     if not isinstance(value, str) or not value.strip():
-        raise ConfigError("config.model_alias должен быть непустой строкой")
+        raise ConfigError(f"config.{field_name} должен быть непустой строкой")
     if len(value) > 128:
-        raise ConfigError("config.model_alias должен быть строкой до 128 символов")
+        raise ConfigError(f"config.{field_name} должен быть строкой до 128 символов")
     return value
 
 
-def _credential_env(value: object) -> str:
+def _credential_env(value: object) -> str | None:
+    if value is None:
+        return None
     if not isinstance(value, str) or _ENV_NAME_RE.fullmatch(value) is None:
         raise ConfigError(
-            "config.credential_env должен быть именем переменной окружения"
+            "config.credential_env должен быть именем переменной окружения или null"
         )
     return value
 

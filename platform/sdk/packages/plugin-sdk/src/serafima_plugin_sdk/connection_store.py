@@ -7,7 +7,6 @@ import json
 import os
 import re
 import sqlite3
-import stat
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
@@ -15,6 +14,8 @@ from typing import cast
 from urllib.parse import urlsplit
 
 from serafima_plugin_api import ConfigError, JsonObject, ServiceError, canonical_json
+
+from .fs_security import prepare_private_sqlite
 
 ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}\Z")
 LOOPBACK_HTTP_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
@@ -32,7 +33,7 @@ def resolve_connection_directory(
     if not isinstance(name, str) or ENV_NAME_RE.fullmatch(name) is None:
         raise ConfigError("connection_dir_env должен быть именем переменной окружения")
     value = (os.environ if environ is None else environ).get(name)
-    if not isinstance(value, str) or not value.startswith("/") or "\x00" in value:
+    if not isinstance(value, str) or not value or "\x00" in value or not Path(value).is_absolute():
         raise ConfigError(f"Каталог {label} не задан абсолютным путём")
     return Path(value)
 
@@ -128,50 +129,11 @@ class ProtectedConnectionStore:
         return ServiceError("bad_request", message or self._bad_request_message, {})
 
     def _prepare_file(self) -> None:
-        self._directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        descriptor = os.open(
-            self._directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        prepare_private_sqlite(
+            self._directory,
+            self._filename,
+            unavailable_message=self._unavailable_message,
         )
-        try:
-            uid = os.getuid()
-            dir_meta = os.fstat(descriptor)
-            if dir_meta.st_uid != uid or stat.S_IMODE(dir_meta.st_mode) != 0o700:
-                raise OSError(self._unavailable_message)
-            opened = os.open(
-                self._filename,
-                os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW,
-                0o600,
-                dir_fd=descriptor,
-            )
-            try:
-                file_meta = os.fstat(opened)
-                if (
-                    not stat.S_ISREG(file_meta.st_mode)
-                    or file_meta.st_uid != uid
-                    or stat.S_IMODE(file_meta.st_mode) != 0o600
-                    or file_meta.st_nlink != 1
-                ):
-                    raise OSError(self._unavailable_message)
-            finally:
-                os.close(opened)
-            for suffix in _SIDECAR_SUFFIXES:
-                try:
-                    side_meta = os.stat(
-                        f"{self._filename}{suffix}",
-                        dir_fd=descriptor,
-                        follow_symlinks=False,
-                    )
-                except FileNotFoundError:
-                    continue
-                if (
-                    not stat.S_ISREG(side_meta.st_mode)
-                    or side_meta.st_uid != uid
-                    or stat.S_IMODE(side_meta.st_mode) != 0o600
-                    or side_meta.st_nlink != 1
-                ):
-                    raise OSError(self._unavailable_message)
-        finally:
-            os.close(descriptor)
 
     def _create(self, connection: sqlite3.Connection) -> None:
         raise NotImplementedError

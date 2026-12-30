@@ -4,7 +4,7 @@ import asyncio
 import importlib.metadata
 import platform
 import uuid
-from collections.abc import Coroutine, Iterable
+from collections.abc import Coroutine, Iterable, Mapping
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -52,11 +52,30 @@ class RuntimeEnv:
         instance_id: str,
         state_dir: Path,
         artifact: PackageIdentity,
+        bindings: Mapping[str, str] | None = None,
     ) -> None:
         self._runtime = runtime
         self.instance_id = instance_id
         self.state_dir = state_dir
         self.artifact = artifact
+        self._bindings = frozenset(bindings) if bindings is not None else None
+
+    def has_binding(self, alias: str) -> bool:
+        if self._bindings is not None:
+            return alias in self._bindings
+        instance = self._runtime._registry.get(self.instance_id)
+        if instance is None:
+            return False
+        return alias in instance.bindings
+
+    @property
+    def bound_aliases(self) -> frozenset[str]:
+        if self._bindings is not None:
+            return self._bindings
+        instance = self._runtime._registry.get(self.instance_id)
+        if instance is None:
+            return frozenset()
+        return frozenset(instance.bindings)
 
     async def call(
         self, alias: str, payload: JsonObject, context: CallContext | None = None
@@ -66,10 +85,14 @@ class RuntimeEnv:
             raise ServiceError(
                 "unavailable", f"экземпляр не найден: {self.instance_id}", {}
             )
-        contract = instance.requires.get(alias)
+        contract = instance.requires.get(alias) or instance.optional_requires.get(alias)
         if contract is None:
             raise ServiceError(
                 "unsupported", f"alias не объявлен в requires: {alias}", {}
+            )
+        if alias not in instance.bindings:
+            raise ServiceError(
+                "unavailable", f"необязательный alias не привязан: {alias}", {}
             )
         return await self._runtime._dispatch(
             caller_instance=self.instance_id,
@@ -981,7 +1004,7 @@ class RuntimeEngine:
     def _create_env(self, spec: PluginSpec, identity: PackageIdentity) -> RuntimeEnv:
         state_dir = self._data_dir / "state" / spec.id
         state_dir.mkdir(parents=True, exist_ok=True)
-        return RuntimeEnv(self, spec.id, state_dir, identity)
+        return RuntimeEnv(self, spec.id, state_dir, identity, bindings=spec.bindings)
 
 
 def _api_version() -> str | None:

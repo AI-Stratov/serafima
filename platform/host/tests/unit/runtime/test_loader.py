@@ -397,3 +397,103 @@ def test_manifest_parse_rejects_unknown_fields():
                 ],
             }
         )
+
+
+def test_optional_requires_validation_and_has_binding():
+    from pathlib import Path
+    from types import SimpleNamespace
+    from domain.runtime.instance import LoadedInstance
+    from infrastructure.runtime.loader import _validate_bindings, _validate_plugin
+    from serafima_plugin_api import PackageIdentity
+
+    async def noop(payload, context):
+        return {"ok": True}
+
+    artifact = PackageIdentity("pkg", "0.1.0", "pkg", "editable", "a" * 64, None)
+    consumer = SimpleNamespace(
+        api_version="0.1",
+        plugin_id="test.consumer",
+        provides={"consumer.v0": noop},
+        requires={},
+        optional_requires={"opt": "provider.v0"},
+        contributions=(),
+    )
+    provider = LoadedInstance(
+        instance_id="prov",
+        plugin_id="test.provider",
+        factory="m:f",
+        artifact=artifact,
+        plugin=consumer,
+        provides={"provider.v0": noop},
+        requires={},
+        bindings={},
+        contributions=(),
+    )
+    _, provides, requires, optional_requires = _validate_plugin(consumer)
+    assert optional_requires == {"opt": "provider.v0"}
+
+    # Unbound optional alias passes validation.
+    inst_unbound = LoadedInstance(
+        instance_id="cons",
+        plugin_id="test.consumer",
+        factory="m:f",
+        artifact=artifact,
+        plugin=consumer,
+        provides=provides,
+        requires=requires,
+        optional_requires=optional_requires,
+        bindings={},
+        contributions=(),
+    )
+    _validate_bindings([provider, inst_unbound])
+
+    # Bound optional alias checks provider contract.
+    inst_bound = LoadedInstance(
+        instance_id="cons",
+        plugin_id="test.consumer",
+        factory="m:f",
+        artifact=artifact,
+        plugin=consumer,
+        provides=provides,
+        requires=requires,
+        optional_requires=optional_requires,
+        bindings={"opt": "prov"},
+        contributions=(),
+    )
+    _validate_bindings([provider, inst_bound])
+
+    # Overlapping requires and optional_requires rejected.
+    bad_overlap = SimpleNamespace(
+        api_version="0.1",
+        plugin_id="test.overlap",
+        provides={"consumer.v0": noop},
+        requires={"dup": "provider.v0"},
+        optional_requires={"dup": "provider.v0"},
+        contributions=(),
+    )
+    with pytest.raises(ConfigError, match="пересекается"):
+        _validate_plugin(bad_overlap)
+
+    # Wrong contract on bound optional alias rejected.
+    inst_bad = LoadedInstance(
+        instance_id="cons",
+        plugin_id="test.consumer",
+        factory="m:f",
+        artifact=artifact,
+        plugin=consumer,
+        provides=provides,
+        requires=requires,
+        optional_requires={"opt": "missing.v9"},
+        bindings={"opt": "prov"},
+        contributions=(),
+    )
+    with pytest.raises(ConfigError, match="missing.v9"):
+        _validate_bindings([provider, inst_bad])
+
+    # RuntimeEnv.has_binding works before registry installation.
+    from application.runtime.invoke import RuntimeEnv
+
+    env = RuntimeEnv(SimpleNamespace(_registry={}), "cons", Path("."), artifact, bindings={"opt": "prov"})
+    assert env.has_binding("opt") is True
+    assert env.has_binding("other") is False
+    assert env.bound_aliases == frozenset({"opt"})

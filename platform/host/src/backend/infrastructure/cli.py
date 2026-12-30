@@ -154,9 +154,20 @@ def _install_signal_handlers(
         stop.set()
 
     installed: list[signal.Signals] = []
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        loop.add_signal_handler(sig, _on_signal, sig.name)
-        installed.append(sig)
+    candidates: list[signal.Signals] = [signal.SIGINT]
+    if hasattr(signal, "SIGTERM"):
+        candidates.append(signal.SIGTERM)
+    for sig in candidates:
+        try:
+            loop.add_signal_handler(sig, _on_signal, sig.name)
+            installed.append(sig)
+        except NotImplementedError:
+            if sig == signal.SIGINT:
+
+                def _fallback(_signum: int, _frame: object, _name: str = sig.name) -> None:
+                    loop.call_soon_threadsafe(_on_signal, _name)
+
+                signal.signal(sig, _fallback)
     return installed
 
 

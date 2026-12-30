@@ -57,13 +57,7 @@ from serafima_mail_calendar.imap_client import (
     _assert_readonly_fetch_spec,
 )
 from serafima_mail_calendar import plugin as plugin_mod
-from serafima_mail_calendar.plugin import (
-    create,
-    create_assistant,
-    create_assistant_with_context,
-    create_assistant_with_context_and_memory,
-    create_assistant_with_memory,
-)
+from serafima_mail_calendar.plugin import create
 from serafima_mail_calendar.service import MailCalendarService
 from serafima_mail_calendar.store import MailCalendarStore
 
@@ -928,28 +922,10 @@ async def test_plugin_factories_contracts_ui_manifest_and_readonly_tool_inventor
     cfg: JsonObject = {"connection_dir_env": "MAIL_CAL_CONN_DIR"}
 
     p_base = create(cfg, cast(Any, _make_env(tmp_path / "base")))
+    p_full = p_base
     assert p_base.plugin_id == "serafima.integration.mail_calendar"
     assert p_base.requires == {}
-
-    p_asst = create_assistant(cfg, cast(Any, _make_env(tmp_path / "asst")))
-    assert set(p_asst.requires) == {
-        "suggestions_publish",
-        "suggestions_task",
-        "suggestions_reconcile",
-    }
-
-    p_mem = create_assistant_with_memory(cfg, cast(Any, _make_env(tmp_path / "mem")))
-    assert p_mem.requires["memory_append"] == "memory.ledger.append.v1"
-    assert p_mem.requires["memory_query"] == "memory.engine.query.v1"
-
-    p_ctx = create_assistant_with_context(cfg, cast(Any, _make_env(tmp_path / "ctx")))
-    assert p_ctx.requires["company_context"] == "context.resolve.v1"
-    assert "memory_append" not in p_ctx.requires
-
-    p_full = create_assistant_with_context_and_memory(
-        cfg, cast(Any, _make_env(tmp_path / "full"))
-    )
-    assert p_full.requires == {
+    assert p_base.optional_requires == {
         "suggestions_publish": "suggestions.publish.v1",
         "suggestions_task": "suggestions.task.v1",
         "suggestions_reconcile": "suggestions.reconcile_source.v1",

@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 
 from serafima_plugin_api import JsonObject
+from serafima_plugin_sdk.fs_security import ensure_private_dir
 
 DEFAULT_CONVERSATION_ID = "default"
 DEFAULT_CONVERSATIONS: tuple[dict[str, str], ...] = (
@@ -60,7 +60,4 @@ def ensure_protected_dir(raw_path: str) -> Path | None:
     cleaned = raw_path.strip()
     if not cleaned:
         return None
-    target = Path(cleaned)
-    target.mkdir(parents=True, exist_ok=True, mode=0o700)
-    os.chmod(target, 0o700)
-    return target
+    return ensure_private_dir(Path(cleaned))

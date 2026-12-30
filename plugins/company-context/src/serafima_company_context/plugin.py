@@ -12,7 +12,7 @@ from serafima_plugin_api import (
     PluginEnv,
     ServiceError,
 )
-from serafima_plugin_sdk import load_ui_package
+from serafima_plugin_sdk import has_binding, load_ui_package
 
 from serafima_company_context.contracts import parse_config
 from serafima_company_context.service import CompanyContextService
@@ -30,6 +30,11 @@ class CompanyContextPlugin:
     api_version = "0.1"
     plugin_id = "serafima.company-context"
     requires: dict[str, str] = {}
+    optional_requires: dict[str, str] = {
+        "procedures_skills": "procedures.skills.v1",
+        "memory_query": "memory.engine.query.v1",
+        "memory_append": "memory.ledger.append.v1",
+    }
 
     def __init__(
         self,
@@ -37,15 +42,12 @@ class CompanyContextPlugin:
         store: RuleStore,
         env: PluginEnv,
         *,
-        requires: dict[str, str] | None = None,
         procedures_loader: ProceduresLoader | None = None,
         memory_query: MemoryQueryCaller | None = None,
         memory_append: MemoryAppendCaller | None = None,
     ) -> None:
         self._service = service
         self._store = store
-        if requires is not None:
-            self.requires = dict(requires)
         self._procedures_loader = procedures_loader
         self._memory_query = memory_query
         self._memory_append = memory_append
@@ -192,23 +194,15 @@ class CompanyContextPlugin:
         return self._service.lookup_request(payload)
 
 
-def _build_plugin(
-    config: JsonObject,
-    env: PluginEnv,
-    *,
-    with_procedures: bool,
-    with_memory: bool = False,
-) -> CompanyContextPlugin:
+def create(config: JsonObject, env: PluginEnv) -> CompanyContextPlugin:
     parsed = parse_config(config)
     store = RuleStore(env.state_dir)
     service = CompanyContextService(parsed, store)
-    requires: dict[str, str] = {}
     procedures_loader: ProceduresLoader | None = None
     memory_query: MemoryQueryCaller | None = None
     memory_append: MemoryAppendCaller | None = None
 
-    if with_procedures:
-        requires["procedures_skills"] = "procedures.skills.v1"
+    if has_binding(env, "procedures_skills"):
 
         async def load_procedures(context: CallContext | None) -> list[JsonObject]:
             out = await env.call("procedures_skills", {}, context)
@@ -219,47 +213,29 @@ def _build_plugin(
 
         procedures_loader = load_procedures
 
-    if with_memory:
-        requires["memory_query"] = "memory.engine.query.v1"
-        requires["memory_append"] = "memory.ledger.append.v1"
+    if has_binding(env, "memory_query"):
 
         async def query_memory(
             payload: JsonObject, context: CallContext | None
         ) -> JsonObject:
             return await env.call("memory_query", payload, context)
 
+        memory_query = query_memory
+
+    if has_binding(env, "memory_append"):
+
         async def append_memory(
             payload: JsonObject, context: CallContext | None
         ) -> JsonObject:
             return await env.call("memory_append", payload, context)
 
-        memory_query = query_memory
         memory_append = append_memory
 
     return CompanyContextPlugin(
         service,
         store,
         env,
-        requires=requires or None,
         procedures_loader=procedures_loader,
         memory_query=memory_query,
         memory_append=memory_append,
     )
-
-
-def create(config: JsonObject, env: PluginEnv) -> CompanyContextPlugin:
-    return _build_plugin(config, env, with_procedures=False, with_memory=False)
-
-
-def create_with_procedures(config: JsonObject, env: PluginEnv) -> CompanyContextPlugin:
-    return _build_plugin(config, env, with_procedures=True, with_memory=False)
-
-
-def create_with_memory(config: JsonObject, env: PluginEnv) -> CompanyContextPlugin:
-    return _build_plugin(config, env, with_procedures=False, with_memory=True)
-
-
-def create_with_procedures_and_memory(
-    config: JsonObject, env: PluginEnv
-) -> CompanyContextPlugin:
-    return _build_plugin(config, env, with_procedures=True, with_memory=True)

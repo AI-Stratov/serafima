@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from serafima_plugin_api import CallContext, JsonObject, PluginEnv, ServiceError
-from serafima_plugin_sdk import load_ui_package
+from serafima_plugin_sdk import has_binding, load_ui_package
 from serafima_plugin_sdk.clients.memory import MemoryLedgerClient
 from serafima_plugin_sdk.tools_provider import ToolProviderRouter
 
@@ -52,19 +52,19 @@ class ConfluencePlugin:
     api_version = "0.1"
     plugin_id = "serafima.integration.confluence"
     requires: dict[str, str] = {}
+    optional_requires: dict[str, str] = {
+        "memory_append": "memory.ledger.append.v1",
+    }
 
     def __init__(
         self,
         config: ConfluenceConfig,
         env: PluginEnv,
         *,
-        requires: dict[str, str] | None = None,
         memory_ledger: MemoryLedgerClient | None = None,
     ) -> None:
         self._config = config
         self._env = env
-        if requires is not None:
-            self.requires = dict(requires)
         self._connection_store = (
             ManagedConfluenceConnectionStore(
                 connection_directory(config.connection_dir_env)
@@ -147,25 +147,13 @@ class ConfluencePlugin:
 
 
 def create(config: JsonObject, env: PluginEnv) -> ConfluencePlugin:
-    return ConfluencePlugin(parse_config(config), env)
+    memory_ledger: MemoryLedgerClient | None = None
+    if has_binding(env, "memory_append"):
 
+        async def append_memory(
+            payload: JsonObject, context: CallContext | None
+        ) -> JsonObject:
+            return await env.call("memory_append", payload, context)
 
-create_assistant = create
-
-
-def create_with_memory(config: JsonObject, env: PluginEnv) -> ConfluencePlugin:
-    async def append_memory(
-        payload: JsonObject, context: CallContext | None
-    ) -> JsonObject:
-        return await env.call("memory_append", payload, context)
-
-    ledger = MemoryLedgerClient(append=append_memory)
-    return ConfluencePlugin(
-        parse_config(config),
-        env,
-        requires={"memory_append": "memory.ledger.append.v1"},
-        memory_ledger=ledger,
-    )
-
-
-create_assistant_with_memory = create_with_memory
+        memory_ledger = MemoryLedgerClient(append=append_memory)
+    return ConfluencePlugin(parse_config(config), env, memory_ledger=memory_ledger)

@@ -49,12 +49,7 @@ from serafima_telegram.contracts import (
     parse_config,
     parse_session_secret,
 )
-from serafima_telegram.plugin import (
-    TelegramPlugin,
-    create,
-    create_assistant,
-    create_assistant_with_memory,
-)
+from serafima_telegram.plugin import TelegramPlugin, create
 from serafima_telegram.service import TelegramService, detect_urgent_reason
 from serafima_telegram.session_backends import create_session_backend
 from serafima_telegram.store import TelegramStore
@@ -283,9 +278,7 @@ async def test_strict_readonly_invariants_and_ui_manifest(
     conn_dir = tmp_path / "conn"
     monkeypatch.setenv("SERAFIMA_TG_CONN_DIR", str(conn_dir))
     env = _make_env(tmp_path)
-    plugin = create_assistant_with_memory(
-        {"connection_dir_env": "SERAFIMA_TG_CONN_DIR"}, env
-    )
+    plugin = create({"connection_dir_env": "SERAFIMA_TG_CONN_DIR"}, env)
 
     for obj in (
         TelethonReadOnlyClient,
@@ -864,15 +857,7 @@ async def test_plugin_factories_tools_and_background_poll_loop(
 
     p_basic = create({"connection_dir_env": "TG_LOOP_CONN"}, env)
     assert p_basic.requires == {}
-
-    p_asst = create_assistant({"connection_dir_env": "TG_LOOP_CONN"}, env)
-    assert p_asst.requires == {
-        "suggestions_publish": "suggestions.publish.v1",
-        "suggestions_task": "suggestions.task.v1",
-    }
-
-    p_mem = create_assistant_with_memory({"connection_dir_env": "TG_LOOP_CONN"}, env)
-    assert p_mem.requires == {
+    assert p_basic.optional_requires == {
         "suggestions_publish": "suggestions.publish.v1",
         "suggestions_task": "suggestions.task.v1",
         "memory_append": "memory.ledger.append.v1",
@@ -894,10 +879,13 @@ async def test_plugin_factories_tools_and_background_poll_loop(
     )
     calls: dict[str, list[JsonObject]] = {}
     env_loop = _make_env(tmp_path / "loop_env", calls=calls)
+    env_loop.has_binding = lambda alias: alias in {
+        "suggestions_publish",
+        "suggestions_task",
+    }
     plugin = TelegramPlugin(
         parse_config({"connection_dir_env": "TG_LOOP_CONN"}),
         env_loop,
-        with_suggestions=True,
         client=reader,
     )
     await plugin.open()

@@ -10,7 +10,7 @@ from serafima_plugin_api import PackageIdentity, ServiceError
 
 from serafima_gitlab.application.review import ReviewService
 from serafima_gitlab.infrastructure.reports import ReportStore
-from serafima_gitlab.managed import create_assistant, create_assistant_with_jira
+from serafima_gitlab.managed import create_assistant
 from serafima_gitlab.watch_contracts import canonical_sha256
 
 from test_review_service import CTX, Reader, author, config, reviewer
@@ -303,10 +303,11 @@ async def test_review_service_forwards_linked_jira_issues_and_handles_errors(
             None,
         ),
     )
-    plugin = create_assistant_with_jira(
+    env.has_binding = lambda alias: alias == "issue_context"
+    plugin = create_assistant(
         {"connection_dir_env": "TEST_GITLAB_JIRA_CONN_DIR"}, env
     )
-    assert plugin.requires["issue_context"] == "jira.issue.context.v1"
+    assert plugin.optional_requires["issue_context"] == "jira.issue.context.v1"
 
     published: list[dict] = []
 
@@ -654,10 +655,6 @@ async def test_assistant_gitlab_action_gate_rewrite_auto_escalation_and_memory_l
     import httpx
     from serafima_gitlab.infrastructure.http import GitLabHttp
     from serafima_gitlab.infrastructure.reader import GitLabSnapshotReader
-    from serafima_gitlab.managed import (
-        create_assistant_with_jira_and_memory,
-        create_assistant_with_memory,
-    )
 
     conn_dir = tmp_path / "conn-ag"
     conn_dir.mkdir(mode=0o700)
@@ -752,6 +749,7 @@ async def test_assistant_gitlab_action_gate_rewrite_auto_escalation_and_memory_l
         state_dir=tmp_path / "state-ag",
         instance_id="gitlab",
         call=fake_call,
+        has_binding=lambda alias: alias == "memory_append",
         artifact=PackageIdentity(
             "serafima-integration-gitlab",
             "0.1.0",
@@ -761,7 +759,7 @@ async def test_assistant_gitlab_action_gate_rewrite_auto_escalation_and_memory_l
             None,
         ),
     )
-    plugin = create_assistant_with_memory(
+    plugin = create_assistant(
         {
             "connection_dir_env": "TEST_GITLAB_AG_DIR",
             "action_gate": {
@@ -777,11 +775,7 @@ async def test_assistant_gitlab_action_gate_rewrite_auto_escalation_and_memory_l
         },
         env,
     )
-    assert "memory_append" in plugin.requires
-    with_jira_mem = create_assistant_with_jira_and_memory(
-        {"connection_dir_env": "TEST_GITLAB_AG_DIR"}, env
-    )
-    assert {"issue_context", "memory_append"} <= set(with_jira_mem.requires)
+    assert {"issue_context", "memory_append"} <= set(plugin.optional_requires)
 
     def handler(request: httpx.Request) -> httpx.Response:
         posted.append((request.method, request.url.path, json.loads(request.read())))

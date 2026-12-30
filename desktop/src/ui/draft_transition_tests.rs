@@ -218,6 +218,7 @@ fn ambiguous_sources_block_only_affected_scope_and_owner_selects_exact_source() 
     assert_eq!(store.read_checked(&current).unwrap().unwrap(), &chosen);
 }
 
+#[cfg(unix)]
 #[test]
 fn foreign_binding_corruption_duplicates_and_symlink_never_write() {
     use std::os::unix::fs::symlink;
@@ -265,6 +266,7 @@ fn foreign_binding_corruption_duplicates_and_symlink_never_write() {
     assert_eq!(std::fs::read(&protected).unwrap(), before);
 }
 
+#[cfg(unix)]
 #[test]
 fn startup_preflight_rejects_foreign_or_corrupt_text_before_any_migration_write() {
     use crate::ui::{config::UiConfig, controller::Controller};

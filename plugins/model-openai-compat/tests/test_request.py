@@ -7,7 +7,7 @@ from copy import deepcopy
 import pytest
 from serafima_plugin_api import ServiceError
 
-from serafima_model_glm.request import build_request
+from serafima_model_openai_compat.request import build_request
 
 from conftest import (
     ALIAS,
