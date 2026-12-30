@@ -1,5 +1,6 @@
 from .adapters import CatalogAdapter
 from .bindings import has_binding
+from .citations import GroundednessReport, extract_references, verify_groundedness
 from .catalog import Catalog, compile_catalog
 from .clients import (
     ARAssistantClient,
@@ -185,6 +186,7 @@ __all__ = [
     "DocsSection",
     "DocsSectionRef",
     "EXCERPT_POLICY",
+    "GroundednessReport",
     "INVOCATION_CONTEXT_MAX_BYTES",
     "ModelClient",
     "PluginHarness",
@@ -237,6 +239,7 @@ __all__ = [
     "ensure_private_file",
     "event_id_from_ref",
     "event_sha256",
+    "extract_references",
     "has_binding",
     "install_shutdown_handlers",
     "is_posix",
@@ -251,7 +254,6 @@ __all__ = [
     "resolve_resource",
     "safe_copy_sqlite_file",
     "sqlite_recovery_copy",
-    "write_private_file",
     "validate_admission_receipt",
     "validate_assistant",
     "validate_call_input",
@@ -325,4 +327,6 @@ __all__ = [
     "validate_turn_id_input",
     "validate_turn_state",
     "validate_turn_view",
+    "verify_groundedness",
+    "write_private_file",
 ]

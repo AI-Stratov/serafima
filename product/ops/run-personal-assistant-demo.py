@@ -276,12 +276,19 @@ async def _run_demo(*, port: int, smoke: bool, runtime_dir: Path | None) -> dict
         "max_response_bytes": 512000,
     }
 
+    agent_engine = (
+        os.environ.get("SERAFIMA_AGENT_ENGINE", "basic").strip().lower() or "basic"
+    )
+    if agent_engine not in ("basic", "langgraph"):
+        raise RuntimeError("SERAFIMA_AGENT_ENGINE must be basic or langgraph")
+
     raw_profile = build_personal_assistant_profile(
         model=Provider(
             "serafima-model-openai-compat",
             "serafima_model_openai_compat.plugin:create",
             model_config,
         ),
+        agent_engine=agent_engine,  # type: ignore[arg-type]
         gitlab_config={"connection_dir_env": "SERAFIMA_DEMO_GITLAB_CONN"},
         gateway_config=_demo_gateway_config(port),
         company_context_config={"knowledge_dir": str(KNOWLEDGE_DIR)},

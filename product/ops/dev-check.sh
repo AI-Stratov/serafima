@@ -56,6 +56,7 @@ SDK_SRCS=(
   platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/clients/memory.py
   platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/action_gate.py
   platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/bindings.py
+  platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/citations.py
   platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/connection_store.py
   platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/credential_v2.py
   platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/file_lock.py
@@ -68,6 +69,7 @@ SDK_SRCS=(
 
 SDK_TESTS=(
   platform/sdk/packages/plugin-sdk/tests/test_action_gate.py
+  platform/sdk/packages/plugin-sdk/tests/test_citations.py
   platform/sdk/packages/plugin-sdk/tests/test_connection_store.py
   platform/sdk/packages/plugin-sdk/tests/test_cross_platform_fs.py
   platform/sdk/packages/plugin-sdk/tests/test_harness.py
@@ -88,6 +90,7 @@ FULL_PLUGIN_PACKAGES=(
   integration-mail-calendar
   integration-telegram
   agent-basic
+  agent-langgraph
   tools-router
   ui-catalog
   model-openai-compat
@@ -148,6 +151,7 @@ echo "=== 0. Проверка публичной гигиены монорепо
 echo "=== 1. Тесты SDK и плагинов personal-assistant ==="
 "${PY}" -m pytest \
   "${ROOT}/platform/sdk/packages/plugin-sdk/tests/test_action_gate.py" \
+  "${ROOT}/platform/sdk/packages/plugin-sdk/tests/test_citations.py" \
   "${ROOT}/platform/sdk/packages/plugin-sdk/tests/test_connection_store.py" \
   "${ROOT}/platform/sdk/packages/plugin-sdk/tests/test_cross_platform_fs.py" \
   "${ROOT}/platform/sdk/packages/plugin-sdk/tests/test_harness.py" \
@@ -178,7 +182,8 @@ echo "=== 2. Архитектурные инварианты, композици
 
 PLUGIN_LINT_TARGETS=("${FULL_PLUGIN_PACKAGES[@]/%//src}" "${PARTIAL_PLUGIN_SRCS[@]}")
 
-SERAFIMA_MODEL_ENDPOINT_URL= SERAFIMA_MODEL_BASE_URL= "${PY}" "${ROOT}/product/ops/run-personal-assistant-demo.py" --smoke
+SERAFIMA_MODEL_ENDPOINT_URL= SERAFIMA_MODEL_BASE_URL= SERAFIMA_AGENT_ENGINE=basic "${PY}" "${ROOT}/product/ops/run-personal-assistant-demo.py" --smoke
+SERAFIMA_MODEL_ENDPOINT_URL= SERAFIMA_MODEL_BASE_URL= SERAFIMA_AGENT_ENGINE=langgraph "${PY}" "${ROOT}/product/ops/run-personal-assistant-demo.py" --smoke
 
 echo "=== 3. Проверка типов и стиля Python ==="
 if MYPY="$(find_tool mypy)"; then

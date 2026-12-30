@@ -326,8 +326,16 @@ async def _serve() -> int:
     )
     extra_plugins = collect_overlay_plugins(overlay_module)
 
+    agent_engine_raw = (
+        os.environ.get("SERAFIMA_AGENT_ENGINE", "basic").strip().lower() or "basic"
+    )
+    if agent_engine_raw not in ("basic", "langgraph"):
+        raise ConfigError("SERAFIMA_AGENT_ENGINE должен быть basic или langgraph")
+    agent_engine = agent_engine_raw
+
     raw_profile = build_personal_assistant_profile(
         model=_model_provider(),
+        agent_engine=agent_engine,  # type: ignore[arg-type]
         gitlab_config=gitlab_config,
         jira_config=jira_config,
         confluence_config=confluence_config,

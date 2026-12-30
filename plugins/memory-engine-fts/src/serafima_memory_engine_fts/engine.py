@@ -33,18 +33,24 @@ from serafima_plugin_sdk.sqlite_store import (
     open_memory_sqlite,
 )
 
+from serafima_memory_engine_fts.embeddings import (
+    EmbeddingMode,
+    LocalSemanticEmbedder,
+    cosine_similarity,
+)
 from serafima_memory_engine_fts.query_parser import (
     extract_query_entities,
     sanitize_fts5_query,
 )
 
 ENGINE_ID = "engine_a_fts5_v1"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 REDACTED_MARKER = "[REDACTED]"
 RRF_K = 60.0
 TOP_CANDIDATES_PER_CHANNEL = 40
 MIN_CLIPPED_TOKENS = 24
 MS_PER_DAY = 86_400_000.0
+MIN_VECTOR_SIMILARITY = 0.25
 
 
 @dataclass(frozen=True)
@@ -59,13 +65,14 @@ class _ScoredCandidate:
     score: float
 
 
-def compute_config_hash() -> str:
+def compute_config_hash(embedding_mode: EmbeddingMode = "local") -> str:
     cfg = {
         "engine_id": ENGINE_ID,
         "schema_version": SCHEMA_VERSION,
         "tokenizer": "unicode61 remove_diacritics 2",
         "rrf_k": RRF_K,
         "decay": "power_law_30d_-0.25",
+        "embedding_mode": embedding_mode,
     }
     return hashlib.sha256(json.dumps(cfg, sort_keys=True).encode("utf-8")).hexdigest()[
         :16
@@ -106,11 +113,22 @@ class FtsMemoryEngine:
     engine_id: str = ENGINE_ID
     schema_version: int = SCHEMA_VERSION
 
-    def __init__(self, state_dir: Path) -> None:
+    def __init__(
+        self,
+        state_dir: Path,
+        *,
+        embedding_mode: EmbeddingMode = "local",
+    ) -> None:
         self._db_path = Path(state_dir) / "engine_a_fts5.sqlite3"
         self._conn: sqlite3.Connection | None = None
-        self._config_hash = compute_config_hash()
+        self._embedding_mode: EmbeddingMode = embedding_mode
+        self._embedder = LocalSemanticEmbedder()
+        self._config_hash = compute_config_hash(embedding_mode)
         self._receipts = CommandReceiptStore(table="engine_command_receipts")
+
+    @property
+    def embedding_mode(self) -> EmbeddingMode:
+        return self._embedding_mode
 
     @property
     def db_path(self) -> Path:
@@ -245,6 +263,15 @@ class FtsMemoryEngine:
         )
         conn.execute(
             """
+            CREATE TABLE IF NOT EXISTS unit_embeddings (
+                unit_seq    INTEGER PRIMARY KEY,
+                vector_json TEXT    NOT NULL,
+                norm        REAL    NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
             CREATE INDEX IF NOT EXISTS idx_entity_mentions_lookup
             ON entity_mentions(canonical_entity, occurred_at DESC)
             """
@@ -267,6 +294,7 @@ class FtsMemoryEngine:
         conn = self.require_conn()
         with immediate_transaction(conn):
             conn.execute("DROP TABLE IF EXISTS fts_units")
+            conn.execute("DROP TABLE IF EXISTS unit_embeddings")
             conn.execute("DROP TABLE IF EXISTS entity_mentions")
             conn.execute("DROP TABLE IF EXISTS active_rules")
             conn.execute("DROP TABLE IF EXISTS superseded_units")
@@ -293,6 +321,7 @@ class FtsMemoryEngine:
             """,
             (seq, row["body_raw"], row["entities_text"]),
         )
+        conn.execute("DELETE FROM unit_embeddings WHERE unit_seq = ?", (seq,))
         conn.execute("DELETE FROM indexed_units WHERE seq = ?", (seq,))
         conn.execute("DELETE FROM entity_mentions WHERE unit_seq = ?", (seq,))
 
@@ -357,6 +386,16 @@ class FtsMemoryEngine:
             """,
             (unit.seq, unit.body_raw, entities_text),
         )
+        if self._embedding_mode != "off":
+            embed_text = f"{unit.body_raw} {entities_text}".strip()
+            vec = self._embedder.embed_one(embed_text)
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO unit_embeddings (unit_seq, vector_json, norm)
+                VALUES (?, ?, ?)
+                """,
+                (unit.seq, json.dumps(vec, separators=(",", ":")), 1.0),
+            )
         for key in entity_keys:
             conn.execute(
                 """
@@ -646,6 +685,7 @@ class FtsMemoryEngine:
         fts_expr = sanitize_fts5_query(req.query_text)
         bm25_ranks: dict[int, int] = {}
         entity_ranks: dict[int, int] = {}
+        vector_ranks: dict[int, int] = {}
         rows_by_seq: dict[int, sqlite3.Row] = {}
 
         if fts_expr is not None:
@@ -707,6 +747,35 @@ class FtsMemoryEngine:
                 entity_ranks[seq] = rank_idx
                 rows_by_seq.setdefault(seq, row)
 
+        if self._embedding_mode != "off":
+            query_vec = self._embedder.embed_one(req.query_text)
+            vec_rows = conn.execute(
+                """
+                SELECT u.*, ue.vector_json
+                FROM unit_embeddings AS ue
+                JOIN indexed_units AS u ON u.seq = ue.unit_seq
+                LEFT JOIN revoked_units AS r ON r.unit_id = u.unit_id
+                LEFT JOIN superseded_units AS s ON s.target_unit_id = u.unit_id
+                WHERE r.unit_id IS NULL
+                  AND u.occurred_at <= ?
+                  AND (u.valid_until IS NULL OR u.valid_until > ?)
+                  AND (s.superseded_at IS NULL OR s.superseded_at > ?)
+                """,
+                (effective_ts, effective_ts, effective_ts),
+            ).fetchall()
+            vec_scored: list[tuple[float, int, sqlite3.Row]] = []
+            for row in vec_rows:
+                raw_vec = cast(list[float], json.loads(cast(str, row["vector_json"])))
+                sim = cosine_similarity(query_vec, raw_vec)
+                if sim >= MIN_VECTOR_SIMILARITY:
+                    vec_scored.append((sim, int(row["seq"]), row))
+            vec_scored.sort(key=lambda item: (-item[0], -item[1]))
+            for rank_idx, (_sim, seq, row) in enumerate(
+                vec_scored[:TOP_CANDIDATES_PER_CHANNEL], start=1
+            ):
+                vector_ranks[seq] = rank_idx
+                rows_by_seq.setdefault(seq, row)
+
         scored: list[_ScoredCandidate] = []
         for seq, row in rows_by_seq.items():
             tier = cast(TrustTier, row["trust_tier"])
@@ -717,6 +786,8 @@ class FtsMemoryEngine:
                 rrf_score += 1.0 / (RRF_K + bm25_ranks[seq])
             if seq in entity_ranks:
                 rrf_score += 1.2 / (RRF_K + entity_ranks[seq])
+            if seq in vector_ranks:
+                rrf_score += 0.9 / (RRF_K + vector_ranks[seq])
             age_ms = max(0, effective_ts - int(row["occurred_at"]))
             final_score = (
                 rrf_score

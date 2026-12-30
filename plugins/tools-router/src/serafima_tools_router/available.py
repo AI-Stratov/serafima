@@ -1,4 +1,4 @@
-"""Configured tool ownership with bounded optional catalog reads."""
+"""Configured tool ownership with bounded optional catalog reads and MCP bridges."""
 
 from __future__ import annotations
 
@@ -13,14 +13,15 @@ from serafima_plugin_api import (
     PluginEnv,
     ServiceError,
 )
-from serafima_plugin_sdk import validate_tools_list_v2_output
 from serafima_plugin_api.context import json_copy
 from serafima_plugin_sdk import (
     validate_call_v1_input,
     validate_list_v1_input,
     validate_tool_spec,
+    validate_tools_list_v2_output,
 )
 
+from .mcp_adapter import McpClient, McpServerSpec, parse_mcp_servers
 from .plugin import ToolsRouterPlugin, _ALIAS
 from .services import RouterServices
 
@@ -35,8 +36,10 @@ class Provider:
 
 
 def _providers(config: JsonObject) -> tuple[Provider, ...]:
+    allowed_keys = {"providers", "mcp_servers"}
     if (
-        set(config) != {"providers"}
+        not set(config).issubset(allowed_keys)
+        or "providers" not in config
         or not isinstance(config["providers"], list)
         or not 1 <= len(config["providers"]) <= 64
     ):
@@ -77,9 +80,22 @@ def _providers(config: JsonObject) -> tuple[Provider, ...]:
 
 
 class AvailableRouter(RouterServices):
-    def __init__(self, providers: tuple[Provider, ...], env: PluginEnv) -> None:
+    def __init__(
+        self,
+        providers: tuple[Provider, ...],
+        env: PluginEnv,
+        mcp_servers: tuple[McpServerSpec, ...] = (),
+    ) -> None:
         super().__init__(tuple(row.alias for row in providers), env)
         self.providers = providers
+        self._mcp_clients: tuple[McpClient, ...] = tuple(
+            McpClient(spec) for spec in mcp_servers
+        )
+        self._mcp_routes: dict[str, McpClient] = {}
+
+    async def close(self) -> None:
+        for client in self._mcp_clients:
+            await client.close()
 
     def _owners(self) -> dict[str, str]:
         self._bindings()
@@ -162,6 +178,7 @@ class AvailableRouter(RouterServices):
 
         tools: list[JsonObject] = []
         providers: list[JsonObject] = []
+        claimed_names: set[str] = set()
         for row, (response, reason) in zip(self.providers, results, strict=True):
             if response is not None:
                 specs = cast(list[JsonObject], response["tools"])
@@ -172,6 +189,7 @@ class AvailableRouter(RouterServices):
                         {},
                     )
                 tools.extend(specs)
+            claimed_names.update(row.names)
             providers.append(
                 {
                     "provider_instance_id": owners[row.alias],
@@ -180,6 +198,57 @@ class AvailableRouter(RouterServices):
                     "reason": reason,
                 }
             )
+
+        new_mcp_routes: dict[str, McpClient] = {}
+        for mcp_client in self._mcp_clients:
+            mcp_specs, mcp_reason = await mcp_client.list_tools()
+            provider_id = f"mcp_{mcp_client.spec.alias}"
+            if mcp_specs is None:
+                providers.append(
+                    {
+                        "provider_instance_id": provider_id,
+                        "tool_names": [f"{provider_id}_tools"],
+                        "status": "unavailable",
+                        "reason": mcp_reason
+                        or {
+                            "code": "instance_unavailable",
+                            "area_id": provider_id,
+                        },
+                    }
+                )
+                continue
+            accepted_names: list[str] = []
+            for spec in mcp_specs:
+                name = cast(str, spec["name"])
+                if name in claimed_names or name in new_mcp_routes:
+                    continue
+                claimed_names.add(name)
+                new_mcp_routes[name] = mcp_client
+                accepted_names.append(name)
+                tools.append(spec)
+            if not accepted_names:
+                providers.append(
+                    {
+                        "provider_instance_id": provider_id,
+                        "tool_names": [f"{provider_id}_tools"],
+                        "status": "unavailable",
+                        "reason": {
+                            "code": "instance_unavailable",
+                            "area_id": provider_id,
+                        },
+                    }
+                )
+                continue
+            providers.append(
+                {
+                    "provider_instance_id": provider_id,
+                    "tool_names": accepted_names,
+                    "status": "available",
+                    "reason": None,
+                }
+            )
+        self._mcp_routes = new_mcp_routes
+
         output: JsonObject = {
             "tools": cast(list, tools),
             "providers": cast(list, providers),
@@ -195,30 +264,37 @@ class AvailableRouter(RouterServices):
         owners = self._owners()
         name = cast(str, request["name"])
         row = next((row for row in self.providers if name in row.names), None)
-        if row is None:
-            return {
-                "status": "error",
-                "code": "unknown_tool",
-                "message": "Неизвестный инструмент",
-            }
-        if row.optional and self._reason(owners[row.alias]) is not None:
-            return {
-                "status": "error",
-                "code": "unavailable",
-                "message": "Возможность временно недоступна",
-            }
-        return await self._clients[row.alias].call_v1(
-            name,
-            cast(JsonObject, request["arguments"]),
-            cast(str, request["tool_call_id"]),
-            cast(JsonObject | None, request["invocation_context"]),
-            context,
-        )
+        if row is not None:
+            if row.optional and self._reason(owners[row.alias]) is not None:
+                return {
+                    "status": "error",
+                    "code": "unavailable",
+                    "message": "Возможность временно недоступна",
+                }
+            return await self._clients[row.alias].call_v1(
+                name,
+                cast(JsonObject, request["arguments"]),
+                cast(str, request["tool_call_id"]),
+                cast(JsonObject | None, request["invocation_context"]),
+                context,
+            )
+        mcp_client = self._mcp_routes.get(name)
+        if mcp_client is not None:
+            return await mcp_client.call_tool(
+                name, cast(JsonObject, request["arguments"])
+            )
+        return {
+            "status": "error",
+            "code": "unknown_tool",
+            "message": "Неизвестный инструмент",
+        }
 
 
 def create(config: JsonObject, env: PluginEnv) -> ToolsRouterPlugin:
-    services = AvailableRouter(_providers(config), env)
+    mcp_specs = parse_mcp_servers(config.get("mcp_servers"))
+    services = AvailableRouter(_providers(config), env, mcp_servers=mcp_specs)
     plugin = ToolsRouterPlugin(services, ())
+    plugin._close_hook = services.close  # type: ignore[attr-defined]
     del plugin.provides["tools.list.v1"]
     plugin.provides["tools.list.v2"] = services.list
     return plugin

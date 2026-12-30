@@ -27,7 +27,9 @@ class ToolsRouterPlugin:
         return None
 
     async def close(self) -> None:
-        return None
+        closer = getattr(self, "_close_hook", None)
+        if callable(closer):
+            await closer()
 
 
 def create(config: JsonObject, env: PluginEnv) -> ToolsRouterPlugin:

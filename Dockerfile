@@ -25,6 +25,8 @@ RUN pip install --no-cache-dir --upgrade pip poetry-core==2.2.1 && \
       "fastapi==0.115.12" \
       "uvicorn==0.34.2" \
       "tomli-w>=1.0,<2" \
+      "langgraph>=1.0,<2" \
+      "langgraph-checkpoint-sqlite>=3.0,<4" \
       "pytest==8.3.5" \
       "pytest-asyncio==0.26.0"
 
@@ -37,6 +39,7 @@ RUN pip install --no-cache-dir --no-deps --no-build-isolation \
       -e /app/platform/sdk/packages/plugin-sdk \
       -e /app/plugins/model-openai-compat \
       -e /app/plugins/agent-basic \
+      -e /app/plugins/agent-langgraph \
       -e /app/plugins/tools-router \
       -e /app/plugins/ui-catalog \
       -e /app/plugins/client-gateway \

@@ -13,6 +13,7 @@ explicit_package_bases = true
 ignore_missing_imports = true
 files = [
   "agent-basic/src",
+  "agent-langgraph/src",
   "assistant/src",
   "bridge-stackchan/src",
   "client-gateway/src",
@@ -34,6 +35,7 @@ files = [
 ]
 mypy_path = [
   "$MYPY_CONFIG_FILE_DIR/agent-basic/src",
+  "$MYPY_CONFIG_FILE_DIR/agent-langgraph/src",
   "$MYPY_CONFIG_FILE_DIR/assistant/src",
   "$MYPY_CONFIG_FILE_DIR/bridge-stackchan/src",
   "$MYPY_CONFIG_FILE_DIR/client-gateway/src",

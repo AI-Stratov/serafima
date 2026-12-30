@@ -341,6 +341,24 @@ async def process_turn(
         if cancelled():
             store.finish(conversation_id, turn_id, state="cancelled")
             return view("cancelled")
+        from serafima_plugin_sdk.citations import verify_groundedness
+
+        allowed_sources: list[str] = [
+            str(msg.get("content") or "")
+            for msg in cast("list[JsonObject]", materialization["prepared_messages"])
+            if isinstance(msg, dict)
+        ]
+        for msg in cast("list[JsonObject]", output.get("appended_messages", [])):
+            if isinstance(msg, dict) and msg.get("role") == "tool":
+                allowed_sources.append(str(msg.get("content") or ""))
+        if allowed_sources and isinstance(output.get("text"), str):
+            report = verify_groundedness(
+                cast(str, output["text"]),
+                allowed_sources,
+                strip_ungrounded_urls=True,
+            )
+            if not report.passed and report.sanitized_text != output["text"]:
+                output = {**output, "text": report.sanitized_text}
         store.finish(conversation_id, turn_id, state="answered", output=output)
         return view("answered")
     except asyncio.CancelledError:

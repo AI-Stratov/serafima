@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
 
+from typing import Literal
+
 from serafima_plugin_api import ConfigError, JsonObject
 
 from composition._types import Provider, entry
@@ -138,9 +140,12 @@ def build_personal_assistant_profile(
     include_procedures: bool = True,
     include_memory: bool = True,
     use_personal_gateway: bool = True,
+    agent_engine: Literal["basic", "langgraph"] = "basic",
 ) -> JsonObject:
     if model.distribution in FORBIDDEN_PERSONAL_DISTRIBUTIONS:
         raise ConfigError("Модель не может принадлежать замороженному кодинг-контуру")
+    if agent_engine not in ("basic", "langgraph"):
+        raise ConfigError("agent_engine должен быть basic или langgraph")
 
     resolved_assistant_limits = dict(assistant_limits or DEFAULT_ASSISTANT_LIMITS)
     resolved_agent_limits = dict(agent_limits or DEFAULT_AGENT_LIMITS)
@@ -571,6 +576,12 @@ def build_personal_assistant_profile(
             entry(
                 "agent",
                 Provider(
+                    "serafima-agent-langgraph",
+                    "serafima_agent_langgraph.plugin:create",
+                    resolved_agent_limits,
+                )
+                if agent_engine == "langgraph"
+                else Provider(
                     "serafima-agent-basic",
                     "serafima_agent_basic.plugin:create_available",
                     resolved_agent_limits,

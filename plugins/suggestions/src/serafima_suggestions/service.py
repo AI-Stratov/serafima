@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from typing import cast
 
 from serafima_plugin_api import CallContext, JsonObject
+from serafima_plugin_sdk.citations import verify_groundedness
 from serafima_plugin_sdk.sqlite_store import command_fingerprint
 
 from serafima_suggestions.contracts import (
@@ -72,6 +73,25 @@ class SuggestionsService:
         for task_id in expired:
             self._task_deadlines.pop(task_id, None)
             self._active_tasks.pop(task_id, None)
+
+    def verify_card_groundedness(self, card: JsonObject) -> dict[str, object]:
+        links = cast("list[JsonObject]", card.get("evidence_links") or [])
+        allowed: list[str] = [
+            str(card.get("dedupe_key") or ""),
+            str(card.get("project_key") or ""),
+            str(card.get("title") or ""),
+        ]
+        for link in links:
+            if isinstance(link, dict) and link.get("url"):
+                allowed.append(str(link["url"]))
+        text = f"{card.get('summary', '')}\n{card.get('why_now', '')}".strip()
+        report = verify_groundedness(text, allowed)
+        return {
+            "passed": report.passed,
+            "grounded_ratio": report.grounded_ratio,
+            "verified": list(report.verified),
+            "ungrounded": list(report.ungrounded),
+        }
 
     def publish(self, payload: JsonObject) -> JsonObject:
         request = validate_publish_input(payload)

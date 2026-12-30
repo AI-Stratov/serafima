@@ -34,6 +34,7 @@ from serafima_plugin_sdk.contracts.memory import (
 from serafima_plugin_sdk.sqlite_store import immediate_transaction
 from serafima_plugin_sdk.tools_provider import ToolProviderRouter
 
+from serafima_memory_engine_fts.embeddings import EmbeddingMode
 from serafima_memory_engine_fts.engine import FtsMemoryEngine
 
 _PACKAGE = "serafima_memory_engine_fts"
@@ -95,12 +96,13 @@ _TOOL_SPECS: tuple[JsonObject, ...] = (
 class EngineConfig:
     batch_limit: int = DEFAULT_BATCH_LIMIT
     auto_sync_on_read: bool = True
+    embedding_mode: EmbeddingMode = "local"
 
 
 def _parse_config(raw: object) -> EngineConfig:
     if not isinstance(raw, dict):
         raise ConfigError("config memory-engine-fts должен быть объектом")
-    unknown = set(raw) - {"batch_limit", "auto_sync_on_read"}
+    unknown = set(raw) - {"batch_limit", "auto_sync_on_read", "embedding_mode"}
     if unknown:
         raise ConfigError(f"неизвестные поля config: {', '.join(sorted(unknown))}")
     batch_limit = raw.get("batch_limit", DEFAULT_BATCH_LIMIT)
@@ -113,7 +115,14 @@ def _parse_config(raw: object) -> EngineConfig:
     auto_sync = raw.get("auto_sync_on_read", True)
     if not isinstance(auto_sync, bool):
         raise ConfigError("config.auto_sync_on_read должен быть bool")
-    return EngineConfig(batch_limit=batch_limit, auto_sync_on_read=auto_sync)
+    embedding_mode = raw.get("embedding_mode", "local")
+    if embedding_mode not in ("off", "local", "remote"):
+        raise ConfigError("config.embedding_mode должен быть off, local или remote")
+    return EngineConfig(
+        batch_limit=batch_limit,
+        auto_sync_on_read=auto_sync,
+        embedding_mode=cast(EmbeddingMode, embedding_mode),
+    )
 
 
 class MemoryEngineFtsPlugin:
@@ -125,6 +134,9 @@ class MemoryEngineFtsPlugin:
         "ledger_cursor_update": "memory.ledger.cursor.update.v1",
         "ledger_revoke": "memory.ledger.revoke.v1",
         "ledger_redact": "memory.ledger.redact.v1",
+    }
+    optional_requires = {
+        "embedding_model": "model.embed.v1",
     }
 
     def __init__(
@@ -595,7 +607,7 @@ class MemoryEngineFtsPlugin:
 
 def create(config: JsonObject, env: PluginEnv) -> MemoryEngineFtsPlugin:
     parsed = _parse_config(config)
-    engine = FtsMemoryEngine(env.state_dir)
+    engine = FtsMemoryEngine(env.state_dir, embedding_mode=parsed.embedding_mode)
 
     async def call_read_batch(
         payload: JsonObject, context: CallContext | None

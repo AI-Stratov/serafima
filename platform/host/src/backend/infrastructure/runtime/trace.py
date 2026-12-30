@@ -93,6 +93,40 @@ def _int_env(name: str, default: int) -> int:
     return value if value >= 1 else default
 
 
+_SAFE_MODEL_METRIC_KEYS = frozenset(
+    {
+        "status",
+        "requested_alias",
+        "observed_model",
+        "finish_reason",
+        "usage",
+        "total_ms",
+        "request_elapsed_ms",
+        "first_event_ms",
+        "first_content_ms",
+        "queue_wait_ms",
+        "response_bytes",
+        "stream_complete",
+        "error_code",
+    }
+)
+
+
+def _sanitize_event_payload(kind: str, payload: str) -> str:
+    if kind.startswith("runtime."):
+        return payload
+    if kind in ("model.response", "model.failure"):
+        try:
+            parsed = json.loads(payload)
+        except ValueError:
+            return _REDACTED_JSON
+        if isinstance(parsed, dict):
+            safe = {k: v for k, v in parsed.items() if k in _SAFE_MODEL_METRIC_KEYS}
+            if safe:
+                return json.dumps(safe, ensure_ascii=False, separators=(",", ":"))
+    return _REDACTED_JSON
+
+
 def _redact_error(error: str | None) -> str | None:
     if error is None:
         return None
@@ -385,9 +419,7 @@ class TraceStore:
         payload: str,
     ) -> None:
         stored_payload = (
-            payload
-            if (self._store_payloads or kind.startswith("runtime."))
-            else _REDACTED_JSON
+            payload if self._store_payloads else _sanitize_event_payload(kind, payload)
         )
         self._transaction(
             [

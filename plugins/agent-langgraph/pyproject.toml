@@ -1,0 +1,33 @@
+[project]
+name = "serafima-agent-langgraph"
+version = "0.1.0"
+description = "Плагин Серафимы agent-langgraph: StateGraph + SqliteSaver + HITL interrupt по контракту agent.execute.v1"
+authors = [{ name = "Serafima maintainers", email = "maintainers@example.org" }]
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "serafima-plugin-api>=0.1,<0.2",
+    "serafima-plugin-sdk>=0.1,<0.2",
+    "langgraph>=1.0,<2",
+    "langgraph-checkpoint-sqlite>=3.0,<4",
+]
+
+[tool.poetry.dependencies]
+serafima-plugin-api = { path = "../../platform/sdk/packages/plugin-api", develop = true }
+serafima-plugin-sdk = { path = "../../platform/sdk/packages/plugin-sdk", develop = true }
+
+[tool.poetry.group.dev.dependencies]
+pytest = "8.3.5"
+pytest-asyncio = "0.26.0"
+
+[tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.mypy]
+python_version = "3.13"
+explicit_package_bases = true
+ignore_missing_imports = true
+mypy_path = "src"
+
+[build-system]
+requires = ["poetry-core==2.2.1"]
+build-backend = "poetry.core.masonry.api"
