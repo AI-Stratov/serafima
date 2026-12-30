@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import socket
+import socketserver
 import tempfile
 import threading
 import time
@@ -205,6 +206,12 @@ class _QuietThreadingHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
 
+    def server_bind(self) -> None:
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = str(host)
+        self.server_port = int(port)
+
 
 class ChaosOpenAIProxy:
     """Loopback HTTP server that injects transport/protocol faults and replays JSONL traces."""
@@ -323,7 +330,11 @@ class ChaosOpenAIProxy:
         self._server = server
         self.port = int(server.server_address[1])
         self._stop_event.clear()
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread = threading.Thread(
+            target=server.serve_forever,
+            kwargs={"poll_interval": 0.05},
+            daemon=True,
+        )
         self._thread = thread
         thread.start()
         return self

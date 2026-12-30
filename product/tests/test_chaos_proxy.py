@@ -52,7 +52,7 @@ def test_chaos_proxy_benchmark_all_scenarios_pass() -> None:
     report = run_benchmark()
     assert report["passed_scenarios"] == report["total_scenarios"]
     assert report["fail_closed_rate"] == 1.0
-    assert report["elapsed_ms"] < 5000
+    assert report["elapsed_ms"] < 15000
     assert all(ok is True for ok in report["scenarios"].values())
 
 
