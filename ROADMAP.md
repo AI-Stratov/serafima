@@ -1,27 +1,25 @@
 # Дорожная карта Serafima
 
-Единый план доведения до публичного релиза `1.0.0` (Маршрут 2: полная чистка, переход на стандартные SDK и рыночные фреймворки при сохранении плагинной архитектуры и сменной памяти, затем финальный проход энтропийного рефакторинга).
+План развития публичной версии `1.0.0` и следующих релизов.
 
-## Готово к 2026-12-30
+## Реализовано в 1.0.0
 
-- Локальный `Host` с `failure_areas`, `optional_requires` и буферизованным асинхронным `TraceStore` (JSONL / OTLP JSON).
-- Два сменных движка агента за единым контрактом `agent.execute.v1`: `agent-langgraph` (прод-дефолт: `StateGraph`, `AsyncSqliteSaver`, budget guard, HITL `interrupt`, UI-запросы `graph`/`checkpoints` и `resume`) и `agent-basic` (облегчённый fallback).
-- Адаптер модели `model-openai-compat` на `openai.AsyncOpenAI` (`model.complete.v0`, потоковый `model.complete.v1` -> `tray://text-stream`, `model.embed.v1`, опциональный ключ, отклонение дублей `tool_call_id`).
-- Чистый 2-слойный контур событийной памяти (`memory-ledger` -> сменные `serafima.memory_engines`, по умолчанию `memory-engine-fts` с 3-канальным RRF, RU/EN стоп-словами, хуком `MemoryReranker` и строгим `citations.py`).
-- Доменно-независимый `ActionGate`, `tools-router` на официальном `mcp` SDK (`stdio` + streamable HTTP) и 7 коннекторов с изоляцией отказов.
-- `CLEAN-01` + `CORP-01`: удалён ~21.6k LOC мёртвого кода (FastAPI/DI/CLI web-shell, `gitlab rechecks*`, мёртвый `desktop/` Rust+Vue, `CorpOverlayPlugin`, demo отвязан от `product/tests`, чистый `Dockerfile` и `firmware/stackchan/`, кроссплатформенные шимы `scripts/`).
-- `UNIV-01` + `UNIV-02`: `product/settings.py` (`pydantic-settings`), плоский JSON Schema `ui.settings.schema.v1` + `settings.schema` RPC, Pydantic v2 контракты `contracts/schemas.py`, ограниченная стартовая проверка `assistant` + опциональный `process`, слияние `procedures` -> `company-context` skills.
-- `REFACTOR-FINAL`: закрыт проход энтропийного рефакторинга (единый `SerafimaSettings` и порядок чтения секрет-файлов, канонический SDK-санитайзер вместо 5 локальных клонов, дедупликация проекции `rule`/`correction` в `memory-engine-fts`, сведение `contracts/schemas.py` к 1:1 паритету с `contracts/memory.py`).
-- `REL-01`: проведён слепой предрелизный аудит (4 роли), подтверждённые P0/P1 правки внесены и проверены, выпущен тег `v1.0.0`.
-- Кроссплатформенный `serafima-tray` (Tauri 2 + Vue 3 + `src/fs_guard.rs` + macOS `native-widget`), Docker Compose и CI-матрица `ubuntu-latest` / `macos-latest` / `windows-latest`.
-- Графы `docs/architecture/{requirements,capabilities}.toml` с фитнес-функциями, 5 ADR в `docs/adr/` и воспроизводимый офлайн-стенд `evals/` с детерминированным L0 Chaos & Trace-Replay прокси (`evals/chaos_proxy.py`, `ENV-02`).
+- Локальный `Host` с `failure_areas`, `optional_requires` и буферизованным асинхронным `TraceStore` (экспорт в JSONL и OTLP JSON).
+- Два сменных движка агента за единым контрактом `agent.execute.v1`: `agent-langgraph` (дефолт в проде, `StateGraph`, `AsyncSqliteSaver`, budget guard; контракты HITL `interrupt` и UI-запросы `graph`/`checkpoints`/`resume` реализованы и пока не подключены в `serafima-tray` / `assistant`) и `agent-basic` (облегчённый fallback).
+- Адаптер модели `model-openai-compat` на `openai.AsyncOpenAI` (`model.complete.v0` с опциональным `stream_push` -> `text.stream` -> `tray://text-stream`, опциональный ключ, отклонение дублей `tool_call_id`; контракт `model.embed.v1` реализован и пока не привязан к движку памяти).
+- Двухслойный контур событийной памяти (`memory-ledger` -> сменные `serafima.memory_engines`, по умолчанию `memory-engine-fts` с 3-канальным RRF, RU/EN стоп-словами, программным хуком `MemoryReranker` и проверкой URL-цитат `citations.py`).
+- Доменно-независимый `ActionGate` (для интерактивной записи в `gitlab`, `jira`, `sentry`), `tools-router` (`tools.list.v2`, `tools.call.v1`, официальный `mcp` SDK для `stdio` и streamable HTTP) и 7 коннекторов с изоляцией отказов.
+- Типизированная конфигурация `product/settings.py` (`pydantic-settings`), контракты JSON Schema `ui.settings.schema.v1` и `settings.schema` RPC (подключение в `serafima-tray` запланировано), Pydantic v2 контракты `contracts/schemas.py` и единые навыки в `company-context`.
+- Клиент `serafima-tray` (Tauri 2 + Vue 3 + `src/fs_guard.rs` + macOS `native-widget`), Docker Compose и CI-матрица `ubuntu-latest` / `macos-latest` / `windows-latest`.
+- Графы `docs/architecture/{requirements,capabilities}.toml` с автопроверками инвариантов, 5 ADR в `docs/adr/` и воспроизводимый офлайн-стенд `evals/` включая `chaos_proxy.py`.
 
-## После тега `v1.0.0` (активная очередь)
+## Ближайшие шаги
 
-1. **`PLAT-01`:** подтверждение зелёной 3-ОС матрицы GitHub Actions (`ubuntu-latest`, `macos-latest`, `windows-latest`) и доусиление Windows `fs_guard.rs` (file ID / reparse point / DACL).
-2. **`BENCH-01-LITE`:** разовый внешний срез (`AgentDojo`, `BFCL` Multi-Turn, retrieval-mediated `LongMemEval_S`, `ALCE`/`RAGBench` с локальным NLI) по протоколу [docs/experiments/README.md](docs/experiments/README.md) (рекомендуется отделить `MEM-2.0`/курсовые оценки от релиза `1.0.0`).
+- Подключение реализованных контрактов `agent-langgraph` (HITL `interrupt`/`resume`, `graph`/`checkpoints`), `ui.settings.schema.v1` / `settings.schema` RPC и `model.embed.v1` в прод-чат, `memory-engine-fts` и `serafima-tray`.
+- Подтверждение зелёной 3-ОС матрицы GitHub Actions (`ubuntu-latest`, `macos-latest`, `windows-latest`) и усиление проверок `fs_guard.rs` под Windows (file ID, reparse point, DACL).
+- Разовый внешний срез на `AgentDojo`, `BFCL` Multi-Turn, retrieval-only `LongMemEval_S` и `ALCE`/`RAGBench` с локальным мультиязычным NLI-верификатором по протоколу [docs/experiments/README.md](docs/experiments/README.md).
 
-## После готовности всех систем
+## Следующие версии
 
-- `1.1.x`: `CODEOWNERS`, webhooks GitLab и расширение калиброванного режима `auto` в `ActionGate` с замером `ASR` и `over-refusal`.
-- `2.0.0`: сменные движки памяти поверх `memory-ledger` (графовые, векторные и компактные дообученные Cross-Encoder реранкеры / NLI-верификаторы с экспортом в ONNX INT8).
+- В `1.1.x` появятся `CODEOWNERS`, webhooks GitLab и расширение калиброванного режима `auto` в `ActionGate` с замером `ASR` и `over-refusal`.
+- В `2.0.0` добавятся сменные движки памяти поверх `memory-ledger` (графовые, векторные и компактные Cross-Encoder реранкеры и NLI-верификаторы с экспортом в ONNX INT8).
