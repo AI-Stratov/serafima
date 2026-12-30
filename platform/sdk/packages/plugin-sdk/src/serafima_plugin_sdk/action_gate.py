@@ -21,6 +21,7 @@ from .contracts.action_gate import (
     ActionGateMode,
     ActionGatePolicy,
     ActionGateResponse,
+    ActionNotAppliedError,
     CriticSummary,
     action_content_hash,
     validate_content_hash,
@@ -423,6 +424,14 @@ class SqliteActionReceiptStore:
         return self._ledger.lookup(self._conn_getter(), request_id)
 
 
+def _unknown_outcome(request_id: str) -> ServiceError:
+    return ServiceError(
+        "outcome_unknown",
+        "Не удалось подтвердить результат отправки. Сначала проверьте действие в источнике.",
+        {"request_id": request_id},
+    )
+
+
 class ActionGateStore:
     """Persistent SQLite store for server-side preview tokens and single-use claims."""
 
@@ -455,6 +464,31 @@ class ActionGateStore:
                         created_at TEXT NOT NULL,
                         expires_at TEXT NOT NULL,
                         ttl_seconds INTEGER NOT NULL
+                    )
+                    """
+                )
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS action_gate_dispatches (
+                        request_id TEXT PRIMARY KEY,
+                        fingerprint TEXT NOT NULL,
+                        preview_token TEXT UNIQUE
+                    )
+                    """
+                )
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO action_gate_dispatches(request_id, fingerprint, preview_token)
+                    SELECT claimed_by_request_id, source_kind || '|' || action_kind || '|' || target || '|' || content_hash,
+                           preview_token FROM action_gate_previews
+                    WHERE status = 'executing' AND claimed_by_request_id IS NOT NULL
+                    """
+                )
+                conn.execute(
+                    """
+                    UPDATE action_gate_previews SET status = 'unknown'
+                    WHERE status = 'executing' AND preview_token IN (
+                        SELECT preview_token FROM action_gate_dispatches
                     )
                     """
                 )
@@ -498,10 +532,10 @@ class ActionGateStore:
         conn.execute(
             """
             DELETE FROM action_gate_previews
-            WHERE status != 'executing'
+            WHERE status NOT IN ('executing', 'unknown')
               AND rowid IN (
                 SELECT rowid FROM action_gate_previews
-                WHERE status != 'executing'
+                WHERE status NOT IN ('executing', 'unknown')
                 ORDER BY rowid DESC
                 LIMIT -1 OFFSET ?
               )
@@ -622,6 +656,8 @@ class ActionGateStore:
                 {},
             )
         status = cast(str, row["status"])
+        if status == "unknown":
+            raise _unknown_outcome(str(row["claimed_by_request_id"]))
         if status == "executing":
             raise ServiceError(
                 "in_progress",
@@ -680,6 +716,8 @@ class ActionGateStore:
                     {},
                 )
             status = cast(str, row["status"])
+            if status == "unknown":
+                raise _unknown_outcome(str(row["claimed_by_request_id"]))
             if status == "executing":
                 raise ServiceError(
                     "in_progress",
@@ -735,13 +773,68 @@ class ActionGateStore:
                 )
             return self._row_to_draft(row), cast(ActionGateMode, row["policy_mode"])
 
-    def mark_consumed(self, preview_token: str, request_id: str) -> None:
+    def begin_dispatch(
+        self, request_id: str, fingerprint: str, preview_token: str | None
+    ) -> None:
+        conn = self.open()
+        with immediate_transaction(conn):
+            row = conn.execute(
+                "SELECT request_id, fingerprint FROM action_gate_dispatches WHERE request_id = ? OR preview_token = ?",
+                (request_id, preview_token),
+            ).fetchone()
+            if row is not None:
+                if (
+                    row["request_id"] == request_id
+                    and row["fingerprint"] != fingerprint
+                ):
+                    raise ServiceError(
+                        "request_id_conflict",
+                        "Запрос уже использован для другого действия",
+                        {},
+                    )
+                raise _unknown_outcome(row["request_id"])
+            conn.execute(
+                "INSERT INTO action_gate_dispatches(request_id, fingerprint, preview_token) VALUES (?, ?, ?)",
+                (request_id, fingerprint, preview_token),
+            )
+
+    def check_unconfirmed_dispatch(self, request_id: str) -> None:
+        row = (
+            self.open()
+            .execute(
+                "SELECT 1 FROM action_gate_dispatches WHERE request_id = ?",
+                (request_id,),
+            )
+            .fetchone()
+        )
+        if row is not None:
+            raise _unknown_outcome(request_id)
+
+    def finish_dispatch(self, request_id: str, *, executed: bool) -> None:
+        conn = self.open()
+        with immediate_transaction(conn):
+            conn.execute(
+                "UPDATE action_gate_previews SET status = ?, claimed_by_request_id = ? "
+                "WHERE claimed_by_request_id = ? AND preview_token = "
+                "(SELECT preview_token FROM action_gate_dispatches WHERE request_id = ?)",
+                (
+                    "consumed" if executed else "open",
+                    request_id if executed else None,
+                    request_id,
+                    request_id,
+                ),
+            )
+            conn.execute(
+                "DELETE FROM action_gate_dispatches WHERE request_id = ?", (request_id,)
+            )
+
+    def mark_unknown(self, preview_token: str, request_id: str) -> None:
         conn = self.open()
         with immediate_transaction(conn):
             conn.execute(
                 """
                 UPDATE action_gate_previews
-                SET status = 'consumed', claimed_by_request_id = ?
+                SET status = 'unknown', claimed_by_request_id = ?
                 WHERE preview_token = ?
                 """,
                 (request_id, preview_token),
@@ -772,7 +865,7 @@ class ActionGateStore:
         conn = self.open()
         with immediate_transaction(conn):
             row = conn.execute(
-                "SELECT source_kind, action_kind, target, status, policy_mode "
+                "SELECT source_kind, action_kind, target, status, policy_mode, claimed_by_request_id "
                 "FROM action_gate_previews WHERE preview_token = ?",
                 (preview_token,),
             ).fetchone()
@@ -793,6 +886,8 @@ class ActionGateStore:
                     {},
                 )
             status = cast(str, row["status"])
+            if status == "unknown":
+                raise _unknown_outcome(str(row["claimed_by_request_id"]))
             if status == "executing":
                 raise ServiceError(
                     "in_progress",
@@ -911,18 +1006,29 @@ class ActionGateEngine:
                 self._store.release_claim(consume_token, request_id)
             raise
         if cached is not None:
+            self._store.finish_dispatch(request_id, executed=True)
             if consume_token is not None:
                 self._store.release_claim(consume_token, request_id)
             return cached
         try:
-            raw_receipt = await executor(draft)
+            self._store.begin_dispatch(request_id, fingerprint, consume_token)
         except BaseException:
             self._receipts.clear(request_id, fingerprint)
             if consume_token is not None:
                 self._store.release_claim(consume_token, request_id)
             raise
-        if consume_token is not None:
-            self._store.mark_consumed(consume_token, request_id)
+        try:
+            raw_receipt = await executor(draft)
+        except BaseException as exc:
+            self._receipts.clear(request_id, fingerprint)
+            if isinstance(exc, ActionNotAppliedError):
+                self._store.finish_dispatch(request_id, executed=False)
+                raise
+            if consume_token is not None:
+                self._store.mark_unknown(consume_token, request_id)
+            if isinstance(exc, Exception):
+                raise _unknown_outcome(request_id) from exc
+            raise
         response = ActionGateResponse(
             status="executed",
             policy_mode=policy_mode,
@@ -932,7 +1038,14 @@ class ActionGateEngine:
             escalation_reason=None,
             receipt=raw_receipt,
         ).to_json()
-        self._receipts.finalize(request_id, fingerprint, response)
+        try:
+            self._receipts.finalize(request_id, fingerprint, response)
+        except Exception as exc:
+            if consume_token is not None:
+                self._store.mark_unknown(consume_token, request_id)
+            self._receipts.clear(request_id, fingerprint)
+            raise _unknown_outcome(request_id) from exc
+        self._store.finish_dispatch(request_id, executed=True)
         return response
 
     async def preview(
@@ -1449,6 +1562,7 @@ class ActionGateEngine:
             in_progress_message=in_progress_message,
         )
         if cached is not None:
+            self._store.finish_dispatch(clean_req_id, executed=True)
             return cached
 
         draft, stored_mode = self._store.claim_for_confirm(

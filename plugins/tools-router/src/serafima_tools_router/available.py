@@ -132,40 +132,37 @@ class AvailableRouter(RouterServices):
             raise ServiceError("bad_request", str(exc), {}) from exc
         owners = self._owners()
         deadline = asyncio.get_running_loop().time() + SECONDS
+        invocation = cast(JsonObject | None, request["invocation_context"])
+
+        async def read(row: Provider) -> tuple[JsonObject | None, JsonObject | None]:
+            client = self._clients[row.alias]
+            if not row.optional:
+                return await client.list_v1(invocation, context), None
+            reason = self._reason(owners[row.alias])
+            if reason is not None:
+                return None, reason
+            timeout = asyncio.timeout_at(deadline)
+            try:
+                async with timeout:
+                    response = await client.list_v1(invocation, context)
+                    if asyncio.get_running_loop().time() < deadline:
+                        return response, None
+            except TimeoutError:
+                if not timeout.expired():
+                    raise
+            return None, {"code": "read_deadline", "area_id": None}
+
+        pending = [asyncio.create_task(read(row)) for row in self.providers]
+        try:
+            results = await asyncio.gather(*pending)
+        finally:
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+
         tools: list[JsonObject] = []
         providers: list[JsonObject] = []
-        for row in self.providers:
-            reason = self._reason(owners[row.alias]) if row.optional else None
-            response: JsonObject | None = None
-            if reason is None:
-                if not row.optional:
-                    response = await self._clients[row.alias].list_v1(
-                        cast(JsonObject | None, request["invocation_context"]), context
-                    )
-                elif asyncio.get_running_loop().time() >= deadline:
-                    reason = {"code": "read_deadline", "area_id": None}
-                else:
-                    timeout = asyncio.timeout_at(deadline)
-                    owner_timeout = False
-                    try:
-                        async with timeout:
-                            try:
-                                response = await self._clients[row.alias].list_v1(
-                                    cast(
-                                        JsonObject | None, request["invocation_context"]
-                                    ),
-                                    context,
-                                )
-                            except TimeoutError:
-                                owner_timeout = True
-                                raise
-                            if asyncio.get_running_loop().time() >= deadline:
-                                response = None
-                                reason = {"code": "read_deadline", "area_id": None}
-                    except TimeoutError:
-                        if owner_timeout or not timeout.expired():
-                            raise
-                        reason = {"code": "read_deadline", "area_id": None}
+        for row, (response, reason) in zip(self.providers, results, strict=True):
             if response is not None:
                 specs = cast(list[JsonObject], response["tools"])
                 if [spec["name"] for spec in specs] != list(row.names):

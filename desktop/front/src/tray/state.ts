@@ -7,6 +7,7 @@ import type {
   SettingsTab,
   SourcesStatus,
   SuggestionCard,
+  ThemeCatalogResponse,
   TrayPrefs,
   TrayPresence,
 } from './types';
@@ -19,10 +20,12 @@ export interface TrayStoreState {
   presence: TrayPresence;
   connected: boolean;
   prefs: TrayPrefs;
+  themeCatalog: ThemeCatalogResponse | null;
   hotkey: HotkeyState;
   autostartEnabled: boolean;
   activeTasks: ActiveTask[];
   cards: SuggestionCard[];
+  totalOpen: number;
   quietUntil: string | null;
   quietSummary: string | null;
   degradedReason: string | null;
@@ -30,6 +33,7 @@ export interface TrayStoreState {
   micBusy: boolean;
   micDevices: string[];
   sources: SourcesStatus | null;
+  connectionCatalogRefresh: number;
   eventsError: string | null;
   feedLoad: LoadState;
   sourcesLoad: LoadState;
@@ -62,10 +66,15 @@ export function initialTrayState(): TrayStoreState {
       sound_enabled: false,
       autostart: false,
       theme: 'auto',
+      theme_surface: 'auto',
+      theme_material: 'glass',
+      theme_palette: 'default',
       quiet_until: null,
       widget_enabled: false,
+      widget_size: 'card',
       mic_device: null,
     },
+    themeCatalog: null,
     hotkey: {
       requested: DEFAULT_HOTKEY,
       active: null,
@@ -74,6 +83,7 @@ export function initialTrayState(): TrayStoreState {
     autostartEnabled: false,
     activeTasks: [],
     cards: [],
+    totalOpen: 0,
     quietUntil: null,
     quietSummary: null,
     degradedReason: null,
@@ -81,12 +91,13 @@ export function initialTrayState(): TrayStoreState {
     micBusy: false,
     micDevices: [],
     sources: null,
+    connectionCatalogRefresh: 0,
     eventsError: null,
     feedLoad: {kind: 'idle'},
     sourcesLoad: {kind: 'idle'},
     textPollError: null,
     blockedPrompt: null,
-    settingsTab: 'sources',
+    settingsTab: 'general',
     draft: '',
     activeTurnId: null,
     activePrompt: null,

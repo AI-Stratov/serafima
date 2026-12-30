@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import asdict
+from enum import StrEnum
 from typing import cast
 from urllib.parse import urlsplit
 
@@ -16,7 +17,17 @@ from serafima_plugin_api.context import canonical_json
 from .domain.models import Revision
 
 MAX_ID = 2**53 - 1
-STATES = {"pending", "analyzing", "reviewed", "partial", "stale", "unknown", "failure"}
+MAX_WATCH_PROJECTS = 16
+STATES = {
+    "awaiting_confirmation",
+    "pending",
+    "analyzing",
+    "reviewed",
+    "partial",
+    "stale",
+    "unknown",
+    "failure",
+}
 REVISION_KEYS = {
     "project_id",
     "mr_iid",
@@ -37,6 +48,19 @@ REF_KEYS = {
     "report_id",
     "report_sha256",
 }
+
+
+class WatchRelation(StrEnum):
+    PROJECT = "project"
+    AUTHOR = "author"
+    ASSIGNED = "assigned"
+
+
+class PublicationState(StrEnum):
+    SENDING = "sending"
+    UNKNOWN = "unknown"
+    REJECTED = "rejected"
+    PUBLISHED = "published"
 
 
 def bad() -> ServiceError:
@@ -169,7 +193,12 @@ def report_ref(value: object) -> JsonObject:
 
 
 def configure_input(value: object) -> JsonObject:
-    item = exact(value, {"request_id", "expected_resource_revision", "enabled", "url"})
+    common = {"request_id", "expected_resource_revision", "enabled"}
+    scoped = isinstance(value, dict) and "urls" in value
+    item = exact(
+        value,
+        common | ({"urls", "discover_account", "auto_publish"} if scoped else {"url"}),
+    )
     if type(item["enabled"]) is not bool:
         raise bad()
     result: JsonObject = {
@@ -179,6 +208,25 @@ def configure_input(value: object) -> JsonObject:
         ),
         "enabled": item["enabled"],
     }
+    if scoped:
+        urls = item["urls"]
+        if not isinstance(urls, list) or len(urls) > MAX_WATCH_PROJECTS:
+            raise bad()
+        checked_urls = [text(url, 2048) for url in urls]
+        if len(set(checked_urls)) != len(checked_urls):
+            raise bad()
+        discover = item["discover_account"]
+        publish = item["auto_publish"]
+        if type(discover) is not bool or type(publish) is not bool:
+            raise bad()
+        if item["enabled"] and not (checked_urls or discover):
+            raise bad()
+        if not item["enabled"] and (checked_urls or discover or publish):
+            raise bad()
+        result.update(
+            urls=checked_urls, discover_account=discover, auto_publish=publish
+        )
+        return result
     result["url"] = text(item["url"], 2048) if item["enabled"] else None
     if not item["enabled"] and item["url"] is not None:
         raise bad()

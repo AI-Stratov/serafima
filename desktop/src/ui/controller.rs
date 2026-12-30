@@ -1,3 +1,6 @@
+#[path = "controller/catalog_operations.rs"]
+mod catalog_operations;
+
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
@@ -300,12 +303,7 @@ impl Controller {
             } else {
                 self.catalog_get().await?
             };
-            let host_epoch = catalog
-                .value
-                .get("host_epoch")
-                .and_then(Value::as_str)
-                .ok_or_else(|| UiError::new("bad_catalog", "в каталоге нет host_epoch"))?
-                .to_string();
+            let host_epoch = catalog.host_epoch()?;
             let mut wire = serde_json::Map::with_capacity(extra.len() + 4);
             wire.insert("request_id".into(), json!(request_id));
             wire.insert("host_epoch".into(), json!(host_epoch));
@@ -453,12 +451,7 @@ impl Controller {
             .as_ref()
             .map(|b| b.instance_id.as_str())
             .ok_or_else(|| UiError::new("binding_required", "запрос требует backend привязку"))?;
-        let host_epoch = catalog
-            .value
-            .get("host_epoch")
-            .and_then(Value::as_str)
-            .ok_or_else(|| UiError::new("bad_catalog", "в каталоге нет host_epoch"))?
-            .to_string();
+        let host_epoch = catalog.host_epoch()?;
         let mut obj = serde_json::Map::new();
         obj.insert("request_id".into(), json!(request_id));
         obj.insert("host_epoch".into(), json!(host_epoch));
@@ -466,84 +459,6 @@ impl Controller {
         obj.insert("instance_id".into(), json!(instance_id));
         obj.extend(rest);
         Ok(Value::Object(obj))
-    }
-
-    pub async fn query(&self, ctx: &BridgeCtx, query_id: &str, input: Value) -> Result<Value, UiError> {
-        let catalog = self.current_catalog().await?;
-        super::bindings::validate(ctx, &self.config, &catalog, &self.profile)?;
-        let mut rest = serde_json::Map::new();
-        rest.insert("query_id".into(), json!(query_id));
-        rest.insert("input".into(), input);
-        let wire = self.envelope(ctx, &catalog, rest)?;
-        let value = self.rpc(&ctx.owner.group(), OP_QUERY, wire).await?;
-        unwrap_response(&value)
-    }
-
-    pub async fn command(
-        &self,
-        ctx: &BridgeCtx,
-        command_id: &str,
-        input: Value,
-        expected_resource_revision: Option<String>,
-    ) -> Result<Value, UiError> {
-        self.command_with_key(ctx, command_id, input, expected_resource_revision, None)
-            .await
-    }
-
-    pub async fn command_with_key(
-        &self,
-        ctx: &BridgeCtx,
-        command_id: &str,
-        input: Value,
-        expected_resource_revision: Option<String>,
-        operation_key: Option<String>,
-    ) -> Result<Value, UiError> {
-        let catalog = self.current_catalog().await?;
-        super::bindings::validate(ctx, &self.config, &catalog, &self.profile)?;
-
-        let expected_resource_revision = expected_resource_revision.ok_or_else(|| {
-            UiError::new(
-                "revision_required",
-                format!("команда {command_id} требует expected_resource_revision"),
-            )
-        })?;
-        let definition_hash = self.definition_hash(&catalog, ctx, command_id)?;
-        let owner = ctx.owner.group();
-        let (operation_id, request_id, created) = self
-            .journal
-            .lock()
-            .unwrap()
-            .begin_keyed_bound(
-                journal::BeginIntent {
-                    server_id: &self.config.server_id,
-                    owner: &owner,
-                    command_id,
-                    input: input.clone(),
-                    expected_resource_revision: Some(expected_resource_revision.clone()),
-                    definition_hash,
-                    binding: ctx.binding.clone(),
-                },
-                operation_key,
-            )
-            .map_err(UiError::message)?;
-        if !created {
-            return self.command_status_with_recovery(ctx, &operation_id).await;
-        }
-        let mut rest = serde_json::Map::new();
-        rest.insert("command_id".into(), json!(command_id));
-        rest.insert("input".into(), input);
-        rest.insert("expected_resource_revision".into(), json!(expected_resource_revision));
-        let wire = self.envelope_with(ctx, &catalog, request_id, rest)?;
-        let result = match self.rpc(&owner, OP_COMMAND, wire).await {
-            Ok(value) => match unwrap_response(&value) {
-                Ok(receipt) => Ok(receipt),
-
-                Err(e) if proven_rejected(&e.code) => Err(Outcome::Blocked(format!("{}: {}", e.code, e.message))),
-                Err(e) => Err(Outcome::Unknown(format!("{}: {}", e.code, e.message))),
-            },
-            Err(e) => Err(outcome_unknown(e)),
-        };
-        self.finish(operation_id, result).await
     }
 
     pub async fn credential_command(&self, ctx: &BridgeCtx, operation: &str, input: Value) -> Result<Value, UiError> {
@@ -771,12 +686,7 @@ impl Controller {
     pub async fn docs_read(&self, ctx: &BridgeCtx, doc_id: &str, section_id: &str) -> Result<Value, UiError> {
         let catalog = self.current_catalog().await?;
         super::bindings::validate(ctx, &self.config, &catalog, &self.profile)?;
-        let host_epoch = catalog
-            .value
-            .get("host_epoch")
-            .and_then(Value::as_str)
-            .ok_or_else(|| UiError::new("bad_catalog", "в каталоге нет host_epoch"))?
-            .to_string();
+        let host_epoch = catalog.host_epoch()?;
         self.rpc(
             "catalog",
             OP_DOCS,
@@ -891,7 +801,7 @@ impl Controller {
         self.drafts.lock().unwrap().delete(&key).map_err(draft_error)
     }
 
-    async fn current_catalog(&self) -> Result<CatalogState, UiError> {
+    pub(super) async fn current_catalog(&self) -> Result<CatalogState, UiError> {
         self.catalog
             .lock()
             .await

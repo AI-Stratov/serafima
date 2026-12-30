@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {computed, ref, watch} from 'vue';
-import {formatSourceLabel} from './presence';
+import {draftDestination, sourceIconName} from './suggestionPresentation';
+import TrayIcon from './TrayIcon.vue';
 import type {ActionGateResponse, ActiveActionDraft} from './types';
 
 const props = defineProps<{
@@ -16,24 +17,21 @@ const emit = defineEmits<{
 }>();
 
 const rewriteInstruction = ref('');
+const rewriteInput = ref<HTMLInputElement | null>(null);
 const busy = computed(() => Boolean(props.pending));
-watch(() => props.response.draft?.preview_token, () => { rewriteInstruction.value = ''; });
+watch(() => props.response.draft?.preview_token, () => {
+  rewriteInstruction.value = '';
+});
 
 const draft = computed(() => props.response.draft);
-const sourceLabel = computed(() => (draft.value ? formatSourceLabel(draft.value.source_kind) : ''));
+const sourceIcon = computed(() => (draft.value ? sourceIconName(draft.value.source_kind) : 'ask'));
 const isEscalated = computed(() => props.response.status === 'escalated');
 const escalationNote = computed(() => {
-  if (!isEscalated.value) {
-    return null;
-  }
+  if (!isEscalated.value) return null;
   const direct = props.response.escalation_reason?.trim();
-  if (direct) {
-    return direct;
-  }
+  if (direct) return direct;
   const firstIssue = props.response.critic?.issues?.[0]?.trim();
-  if (firstIssue) {
-    return firstIssue;
-  }
+  if (firstIssue) return firstIssue;
   return 'Нужна твоя проверка перед отправкой';
 });
 
@@ -42,17 +40,24 @@ const canConfirm = computed(() => Boolean(draft.value?.preview_token && draft.va
 
 function onRewriteSubmit(): void {
   const clean = rewriteInstruction.value.trim();
-  if (!clean || busy.value || !canRewrite.value) {
-    return;
-  }
+  if (!clean || busy.value || !canRewrite.value) return;
   emit('rewrite', clean);
 }
 
+function quickRewrite(instruction: string): void {
+  if (busy.value || !canRewrite.value) return;
+  emit('rewrite', instruction);
+}
+
+function shorten(): void {
+  quickRewrite('Сделай короче');
+}
+
+defineExpose({canRewrite, focusRewrite: () => rewriteInput.value?.focus(), shorten});
+
 function onConfirm(): void {
   const current = draft.value;
-  if (!current?.preview_token || !current.content_hash || busy.value) {
-    return;
-  }
+  if (!current?.preview_token || !current.content_hash || busy.value) return;
   emit('confirm', {
     preview_token: current.preview_token,
     content_hash: current.content_hash,
@@ -63,71 +68,70 @@ function onConfirm(): void {
 <template>
   <section
     v-if="draft"
-    :class="['tray-draft-card', {'tray-draft-card--escalated': isEscalated, 'tray-draft-card--rewriting': pending === 'rewrite'}]"
+    :class="[
+      'tray-sheet',
+      'tray-draft-card',
+      {'tray-draft-card--escalated': isEscalated, 'tray-draft-card--rewriting': pending === 'rewrite'},
+    ]"
     :aria-busy="busy"
     aria-label="Черновик действия"
   >
-    <div class="tray-draft-head">
-      <div class="tray-card-tags">
-        <span :class="['tray-source-tag', {'tray-source-tag--jira': draft.source_kind === 'jira'}]">
-          {{ sourceLabel }}
-        </span>
-        <span class="tray-draft-target">{{ draft.target_label || draft.target }}</span>
-      </div>
-      <span class="tray-draft-action">{{ draft.action_label }}</span>
+    <div class="tray-sheet-head">
+      <h2 class="tray-sheet-heading">
+        <TrayIcon name="reply" :size="14" />
+        {{ draft.action_label || 'Черновик ответа' }}
+      </h2>
+      <span class="tray-draft-dest">
+        <TrayIcon :name="sourceIcon" :size="13" />
+        <span class="tray-draft-target">{{ draftDestination(draft) }}</span>
+      </span>
     </div>
 
-    <div v-if="escalationNote" class="tray-draft-escalation">
+    <div v-if="escalationNote" class="tray-draft-escalation" role="note">
       {{ escalationNote }}
     </div>
-
-    <div class="tray-draft-preview">
-      {{ draft.preview_text }}
-    </div>
-
-    <form
-      v-if="canRewrite"
-      class="tray-draft-rewrite"
-      @submit.prevent="onRewriteSubmit"
-      @keydown.esc.stop.prevent="rewriteInstruction = ''"
-    >
-      <input
-        v-model="rewriteInstruction"
-        type="text"
-        class="tray-input tray-draft-rewrite-input"
-        placeholder="Поправить: короче, мягче тон..."
-        :disabled="busy"
-        aria-label="Правка черновика"
-      >
-      <button
-        type="submit"
-        class="tray-chip-btn"
-        :disabled="busy || !rewriteInstruction.trim()"
-      >
-        {{ pending === 'rewrite' ? 'Пересобираю…' : 'Пересобрать' }}
-      </button>
-    </form>
-
-    <div v-if="error" class="tray-banner tray-banner--error">
+    <div v-if="error" class="tray-banner tray-banner--error" role="status">
       {{ error }}
     </div>
 
-    <div class="tray-draft-actions">
-      <button
-        type="button"
-        class="tray-btn tray-btn--sm"
-        :disabled="!canConfirm"
-        @click="onConfirm"
-      >
-        {{ pending === 'confirm' ? 'Отправляю…' : 'Отправить' }}
+    <div class="tray-draft-preview">
+      <p class="tray-draft-text">{{ draft.preview_text }}</p>
+    </div>
+
+    <div v-if="canRewrite" class="tray-rewrite-bar">
+      <form class="tray-draft-rewrite" @submit.prevent="onRewriteSubmit">
+        <input
+          ref="rewriteInput"
+          v-model="rewriteInstruction"
+          type="text"
+          class="tray-rewrite-input"
+          aria-label="Правка черновика"
+          placeholder="Как поправить?"
+          :disabled="busy"
+        />
+        <button
+          type="submit"
+          class="tray-dock-btn"
+          aria-label="Применить правку"
+          :disabled="busy || !rewriteInstruction.trim()"
+        >
+          <TrayIcon name="send" :size="13" />
+        </button>
+      </form>
+      <button type="button" class="tray-chip-btn" :disabled="busy" @click="shorten">
+        Короче
       </button>
-      <button
-        type="button"
-        class="tray-btn tray-btn--sm tray-btn--ghost"
-        :disabled="busy"
-        @click="emit('cancel')"
-      >
+      <button type="button" class="tray-chip-btn" :disabled="busy" @click="quickRewrite('Сделай мягче')">
+        Мягче
+      </button>
+    </div>
+
+    <div class="tray-sheet-actions">
+      <button type="button" class="tray-btn" :disabled="busy" @click="emit('cancel')">
         Отмена
+      </button>
+      <button type="button" class="tray-btn tray-btn--primary" :disabled="!canConfirm" @click="onConfirm">
+        {{ pending === 'confirm' ? 'Отправляю…' : 'Отправить' }}
       </button>
     </div>
   </section>

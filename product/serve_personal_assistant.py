@@ -31,7 +31,9 @@ from composition._types import (  # noqa: E402
     ensure_protected_dir,
 )
 from composition.personal_assistant import (  # noqa: E402
+    ExtraPlugin,
     build_personal_assistant_profile,
+    parse_extra_plugin,
 )
 from infrastructure.container.runtime import Runtime  # noqa: E402
 from infrastructure.runtime.profile import build_profile  # noqa: E402
@@ -103,7 +105,7 @@ def seed_overlay_knowledge(
 
 def collect_overlay_plugins(
     overlay_module: ModuleType | None,
-) -> list[tuple[str, Provider]]:
+) -> list[ExtraPlugin]:
     if overlay_module is None:
         return []
     getter = getattr(overlay_module, "get_overlay_plugins", None)
@@ -114,21 +116,9 @@ def collect_overlay_plugins(
         return []
     if not isinstance(raw_plugins, Sequence) or isinstance(raw_plugins, (str, bytes)):
         raise ConfigError(
-            "get_overlay_plugins() должен возвращать Sequence[tuple[str, Provider]]"
+            "get_overlay_plugins() должен возвращать последовательность плагинов"
         )
-    result: list[tuple[str, Provider]] = []
-    for item in raw_plugins:
-        if not isinstance(item, tuple) or len(item) != 2:
-            raise ConfigError(
-                "get_overlay_plugins() должен содержать пары (instance_id, Provider)"
-            )
-        instance_id, provider = item
-        if not isinstance(instance_id, str) or not isinstance(provider, Provider):
-            raise ConfigError(
-                "get_overlay_plugins() должен содержать пары (str, Provider)"
-            )
-        result.append((instance_id, provider))
-    return result
+    return [parse_extra_plugin(item) for item in raw_plugins]
 
 
 def _read_release_label() -> str:

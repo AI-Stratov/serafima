@@ -6,7 +6,9 @@ import asyncio
 import email
 import email.policy
 import email.utils
+import hashlib
 import imaplib
+import json
 import re
 import ssl
 from collections.abc import Callable
@@ -14,6 +16,7 @@ from dataclasses import dataclass
 from datetime import UTC
 from email.header import decode_header
 from email.message import EmailMessage
+from email.parser import BytesParser
 from html.parser import HTMLParser
 from typing import Any, Protocol, cast
 
@@ -149,6 +152,7 @@ ImapConnectionFactory = Callable[[str, int, bool, float, ssl.SSLContext | None],
 class MailHeaderItem:
     uid: str
     folder: str
+    mailbox_ref: str
     message_id: str
     sender: str
     sender_email: str
@@ -164,6 +168,7 @@ class MailHeaderItem:
     def to_json(self) -> JsonObject:
         return {
             "uid": self.uid,
+            "mailbox_ref": self.mailbox_ref,
             "folder": self.folder,
             "message_id": self.message_id,
             "from": self.sender,
@@ -174,6 +179,13 @@ class MailHeaderItem:
             "flags": list(self.flags),
             "seen": self.seen,
         }
+
+
+@dataclass(frozen=True, slots=True)
+class MailSearchPage:
+    mailbox_ref: str
+    items: tuple[MailHeaderItem, ...]
+    truncated: bool
 
 
 class ImapReader(Protocol):
@@ -199,7 +211,8 @@ class ImapReader(Protocol):
         unseen_only: bool = False,
         folder: str | None = None,
         limit: int = 10,
-    ) -> list[MailHeaderItem]: ...
+        scan_cursor: tuple[str, int] | None = None,
+    ) -> MailSearchPage: ...
 
     async def read_message(
         self,
@@ -207,6 +220,7 @@ class ImapReader(Protocol):
         *,
         folder: str | None = None,
         max_chars: int = 4000,
+        expected_mailbox_ref: str,
     ) -> JsonObject: ...
 
 
@@ -260,8 +274,16 @@ class ImapReadOnlyClient:
                 {},
             ) from exc
 
-    def _connect_and_examine(self, folder: str | None) -> tuple[Any, str, int, str]:
-        if not self._host or not self._username or not self._password:
+    def _connect_and_examine(
+        self, folder: str | None
+    ) -> tuple[Any, str, int, str, str]:
+        host, port, username, password = (
+            self._host,
+            self._port,
+            self._username,
+            self._password,
+        )
+        if not host or not username or not password:
             raise ServiceError(
                 "imap_not_configured",
                 "Сначала задай хост IMAP, логин и пароль",
@@ -272,14 +294,14 @@ class ImapReadOnlyClient:
         conn: Any = None
         try:
             conn = self._connection_factory(
-                self._host,
-                self._port,
+                host,
+                port,
                 self._use_ssl,
                 self._config.request_timeout_seconds,
                 ssl_ctx,
             )
             try:
-                typ_login, _ = conn.login(self._username, self._password)
+                typ_login, _ = conn.login(username, password)
             except imaplib.IMAP4.error as exc:
                 raise ServiceError(
                     "imap_auth_failed",
@@ -306,7 +328,22 @@ class ImapReadOnlyClient:
                     count = int(bytes(data_sel[0]).decode("ascii", errors="ignore"))
                 except (TypeError, ValueError):
                     count = 0
-            return conn, target_folder, count, self._host
+            _, validity = conn.response("UIDVALIDITY")
+            if (
+                not validity
+                or not isinstance(validity[0], bytes)
+                or not validity[0].isdigit()
+            ):
+                raise ServiceError(
+                    "imap_missing_uidvalidity",
+                    "Сервер IMAP не передал UIDVALIDITY папки",
+                    {},
+                )
+            identity = json.dumps(
+                [host.casefold(), port, username, target_folder, int(validity[0])]
+            )
+            mailbox_ref = hashlib.sha256(identity.encode()).hexdigest()
+            return conn, target_folder, count, host, mailbox_ref
         except ServiceError:
             self._safe_logout(conn)
             raise
@@ -348,7 +385,9 @@ class ImapReadOnlyClient:
             pass
 
     def _check_connection_sync(self, folder: str | None) -> JsonObject:
-        conn, target_folder, count, host = self._connect_and_examine(folder)
+        conn, target_folder, count, host, mailbox_ref = self._connect_and_examine(
+            folder
+        )
         try:
             return {
                 "enabled": True,
@@ -359,6 +398,7 @@ class ImapReadOnlyClient:
                 "use_ssl": self._use_ssl,
                 "folder": target_folder,
                 "messages": count,
+                "mailbox_ref": mailbox_ref,
             }
         finally:
             self._safe_logout(conn)
@@ -374,31 +414,41 @@ class ImapReadOnlyClient:
         unseen_only: bool,
         folder: str | None,
         limit: int,
-    ) -> list[MailHeaderItem]:
-        conn, target_folder, _, _ = self._connect_and_examine(folder)
+        scan_cursor: tuple[str, int] | None,
+    ) -> MailSearchPage:
+        conn, target_folder, _, _, mailbox_ref = self._connect_and_examine(folder)
         try:
             criterion = "UNSEEN" if unseen_only else "ALL"
             typ_search, data_search = conn.uid("SEARCH", None, criterion)
-            if typ_search != "OK" or not data_search or not data_search[0]:
-                return []
+            if typ_search != "OK":
+                raise ServiceError("imap_unavailable", "Ошибка поиска UID IMAP", {})
+            if not data_search or not data_search[0]:
+                return MailSearchPage(mailbox_ref, (), False)
             raw_uids = data_search[0]
             if isinstance(raw_uids, bytes):
                 uid_tokens = raw_uids.decode("ascii", errors="ignore").split()
             else:
                 uid_tokens = str(raw_uids).split()
             if not uid_tokens:
-                return []
+                return MailSearchPage(mailbox_ref, (), False)
+
+            if scan_cursor is not None:
+                last_uid = scan_cursor[1] if scan_cursor[0] == mailbox_ref else 0
+                ordered = sorted(uid_tokens, key=int)
+                remaining = [uid for uid in ordered if int(uid) > last_uid]
+                uid_tokens = list(reversed((remaining or ordered)[:limit]))
 
             scan_cap = max(limit * 5, 100) if (query or sender) else limit
             recent_uids = list(reversed(uid_tokens))[:scan_cap]
             spec = _assert_readonly_fetch_spec(_HEADER_FETCH_SPEC)
             uid_set = ",".join(recent_uids)
             typ_fetch, fetch_rows = conn.uid("FETCH", uid_set, spec)
-            if typ_fetch != "OK" or not fetch_rows:
-                return []
+            if typ_fetch != "OK":
+                raise ServiceError(
+                    "imap_unavailable", "Не удалось прочитать заголовки IMAP", {}
+                )
 
             parsed_by_uid: dict[str, MailHeaderItem] = {}
-            fallback_idx = 0
             for entry in fetch_rows:
                 if not isinstance(entry, tuple) or len(entry) < 2:
                     continue
@@ -412,14 +462,11 @@ class ImapReadOnlyClient:
                 uid_match = _UID_TOKEN_RE.search(meta_bytes)
                 if uid_match is not None:
                     uid_str = uid_match.group(1).decode("ascii")
-                elif fallback_idx < len(recent_uids):
-                    uid_str = recent_uids[fallback_idx]
                 else:
                     continue
-                fallback_idx += 1
                 flags = _parse_flags(meta_bytes)
-                msg = email.message_from_bytes(
-                    bytes(payload_raw), policy=email.policy.default
+                msg = BytesParser(EmailMessage, policy=email.policy.default).parsebytes(
+                    payload_raw, headersonly=True
                 )
                 from_hdr = _decode_mime_header(msg.get("From"))
                 to_hdr = _decode_mime_header(msg.get("To"))
@@ -428,6 +475,7 @@ class ImapReadOnlyClient:
                 message_id = _decode_mime_header(msg.get("Message-ID"))
                 parsed_by_uid[uid_str] = MailHeaderItem(
                     uid=uid_str,
+                    mailbox_ref=mailbox_ref,
                     folder=target_folder,
                     message_id=message_id,
                     sender=from_hdr,
@@ -456,9 +504,10 @@ class ImapReadOnlyClient:
                     if query_needle not in haystack:
                         continue
                 results.append(item)
-                if len(results) >= limit:
+                if len(results) > limit:
                     break
-            return results
+            truncated = len(uid_tokens) > len(recent_uids) or len(results) > limit
+            return MailSearchPage(mailbox_ref, tuple(results[:limit]), truncated)
         except ServiceError:
             raise
         except imaplib.IMAP4.error as exc:
@@ -478,7 +527,8 @@ class ImapReadOnlyClient:
         unseen_only: bool = False,
         folder: str | None = None,
         limit: int = 10,
-    ) -> list[MailHeaderItem]:
+        scan_cursor: tuple[str, int] | None = None,
+    ) -> MailSearchPage:
         return await asyncio.to_thread(
             self._search_sync,
             query=query,
@@ -486,6 +536,7 @@ class ImapReadOnlyClient:
             unseen_only=unseen_only,
             folder=folder,
             limit=limit,
+            scan_cursor=scan_cursor,
         )
 
     @staticmethod
@@ -542,10 +593,16 @@ class ImapReadOnlyClient:
         return body.strip(), attachments
 
     def _read_message_sync(
-        self, uid: str, *, folder: str | None, max_chars: int
+        self, uid: str, *, folder: str | None, max_chars: int, expected_mailbox_ref: str
     ) -> JsonObject:
-        conn, target_folder, _, _ = self._connect_and_examine(folder)
+        conn, target_folder, _, _, mailbox_ref = self._connect_and_examine(folder)
         try:
+            if mailbox_ref != expected_mailbox_ref:
+                raise ServiceError(
+                    "imap_mailbox_changed",
+                    "Ящик или поколение папки изменились. Найди письмо заново.",
+                    {},
+                )
             spec = _assert_readonly_fetch_spec(_FULL_FETCH_SPEC)
             typ_fetch, fetch_rows = conn.uid("FETCH", uid, spec)
             if typ_fetch != "OK" or not fetch_rows:
@@ -570,9 +627,8 @@ class ImapReadOnlyClient:
                     {},
                 )
             flags = _parse_flags(raw_meta)
-            msg = cast(
-                EmailMessage,
-                email.message_from_bytes(raw_msg, policy=email.policy.default),
+            msg = BytesParser(EmailMessage, policy=email.policy.default).parsebytes(
+                raw_msg
             )
             from_hdr = _decode_mime_header(msg.get("From"))
             to_hdr = _decode_mime_header(msg.get("To"))
@@ -586,6 +642,7 @@ class ImapReadOnlyClient:
             return {
                 "uid": uid,
                 "folder": target_folder,
+                "mailbox_ref": mailbox_ref,
                 "message_id": message_id,
                 "from": from_hdr,
                 "from_email": _extract_email_address(from_hdr),
@@ -615,7 +672,12 @@ class ImapReadOnlyClient:
         *,
         folder: str | None = None,
         max_chars: int = 4000,
+        expected_mailbox_ref: str,
     ) -> JsonObject:
         return await asyncio.to_thread(
-            self._read_message_sync, uid, folder=folder, max_chars=max_chars
+            self._read_message_sync,
+            uid,
+            folder=folder,
+            max_chars=max_chars,
+            expected_mailbox_ref=expected_mailbox_ref,
         )

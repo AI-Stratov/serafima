@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -29,7 +30,7 @@ from serafima_mail_calendar.contracts import (
     validate_request_lookup_input,
     validate_status_input,
 )
-from serafima_mail_calendar.imap_client import ImapReader, MailHeaderItem
+from serafima_mail_calendar.imap_client import ImapReader
 from serafima_mail_calendar.store import MailCalendarStore
 
 PluginCaller = Callable[[JsonObject, CallContext | None], Awaitable[JsonObject]]
@@ -129,13 +130,6 @@ def _calendar_dedupe_key(uid: str, start_iso: str) -> str:
         digest = hashlib.sha256(uid.encode("utf-8")).hexdigest()[:12]
         cleaned_uid = f"{cleaned_uid[: max_uid_len - 13]}-{digest}"
     return f"calendar:{cleaned_uid}:{start_iso}"
-
-
-def _mail_dedupe_key(folder: str, uid: str) -> str:
-    cleaned_folder = _DEDUPE_UNSAFE_RE.sub("-", folder.strip().lower()).strip("-")
-    if not cleaned_folder or not cleaned_folder[0].isalnum():
-        cleaned_folder = "mail"
-    return f"mail:{cleaned_folder[:64]}:{uid}"
 
 
 def _sender_matches(sender_email: str, patterns: tuple[str, ...]) -> str | None:
@@ -483,16 +477,15 @@ class MailCalendarService:
             return ContextMailRules()
         return _parse_context_mail_rules(resolved)
 
-    async def _record_mail_memory(
+    def _mail_memory(
         self,
         *,
         runtime: RuntimeMailCalendarSettings,
         message: JsonObject,
         matched_reason: str,
-        context: CallContext | None,
-    ) -> bool:
+    ) -> JsonObject | None:
         if self._memory_ledger is None:
-            return False
+            return None
         uid = str(message.get("uid") or "").strip()
         folder = str(message.get("folder") or runtime.imap_folder).strip()
         subject = str(message.get("subject") or "").strip()
@@ -503,7 +496,7 @@ class MailCalendarService:
         body = str(message.get("body") or "").strip()
 
         if _contains_recall_tag(subject, from_hdr, body):
-            return False
+            return None
 
         host = runtime.imap_host or "imap"
         snippet = _sanitize_text(body, 1400)
@@ -517,9 +510,10 @@ class MailCalendarService:
             summary_lines.append(snippet)
         body_raw = _sanitize_text("\n".join(summary_lines), 2400)
         if not body_raw:
-            return False
+            return None
 
-        idem_seed = f"imap:{host}:{folder}:{uid}:{message_id or subject}"
+        mailbox_ref = str(message["mailbox_ref"])
+        idem_seed = f"imap:{mailbox_ref}:{uid}:{message_id or subject}"
         idem = hashlib.sha256(idem_seed.encode("utf-8")).hexdigest()
         entity_refs: list[JsonObject] = []
         if from_email:
@@ -535,8 +529,8 @@ class MailCalendarService:
             "trust_tier": "team_peer",
             "content_role": "human_peer",
             "source_system": "imap",
-            "source_uri": f"imap://{host}/{folder}/{uid}",
-            "external_id": f"imap:{folder}:{uid}",
+            "source_uri": f"imap://{host}/{folder}/{uid}?mailbox_ref={mailbox_ref}",
+            "external_id": f"imap:{mailbox_ref}:{uid}",
             "idempotency_key": idem,
             "entity_refs": cast("list[JsonValue]", entity_refs),
             "provenance": {
@@ -551,11 +545,28 @@ class MailCalendarService:
         }
         if from_email:
             payload["author_id"] = from_email
-        try:
-            await self._memory_ledger.append(payload, context)
-            return True
-        except Exception:
-            return False
+        return payload
+
+    async def _deliver_pending_mail(
+        self, mailbox_ref: str, context: CallContext | None
+    ) -> tuple[int, int]:
+        recorded = published = 0
+        for delivery in self._store.pending_deliveries(mailbox_ref):
+            try:
+                if delivery.kind == "memory" and self._memory_ledger is not None:
+                    await self._memory_ledger.append(delivery.payload, context)
+                    recorded += 1
+                elif delivery.kind == "card" and self._suggestions_publish is not None:
+                    await self._suggestions_publish(delivery.payload, context)
+                    published += 1
+            except Exception as exc:
+                raise ServiceError(
+                    "mail_delivery_failed",
+                    "Не удалось доставить сохранённое письмо",
+                    {},
+                ) from exc
+            self._store.acknowledge(delivery)
+        return recorded, published
 
     async def list_events(
         self, payload: JsonObject, context: CallContext | None = None
@@ -592,7 +603,7 @@ class MailCalendarService:
         if not runtime.imap_enabled:
             raise ServiceError("imap_disabled", "IMAP почта отключена в настройках", {})
         folder = parsed.folder or runtime.imap_folder
-        items = await self._imap.search(
+        page = await self._imap.search(
             query=parsed.query,
             sender=parsed.sender,
             unseen_only=parsed.unseen_only,
@@ -601,8 +612,9 @@ class MailCalendarService:
         )
         return {
             "folder": folder,
-            "messages": [item.to_json() for item in items],
-            "count": len(items),
+            "messages": [item.to_json() for item in page.items],
+            "count": len(page.items),
+            "truncated": page.truncated,
         }
 
     async def mail_read(self, payload: JsonObject) -> JsonObject:
@@ -611,8 +623,15 @@ class MailCalendarService:
         if not runtime.imap_enabled:
             raise ServiceError("imap_disabled", "IMAP почта отключена в настройках", {})
         folder = parsed.folder or runtime.imap_folder
+        if parsed.mailbox_ref is None:
+            raise ServiceError(
+                "imap_unbound_uid",
+                "Старая ссылка на письмо без привязки к ящику. Найди письмо заново через mail_search.",
+                {},
+            )
         return await self._imap.read_message(
             parsed.uid,
+            expected_mailbox_ref=parsed.mailbox_ref,
             folder=folder,
             max_chars=parsed.max_chars,
         )
@@ -788,11 +807,9 @@ class MailCalendarService:
     ) -> tuple[int, int, int | None]:
         lead_end = now + timedelta(minutes=runtime.meeting_lead_minutes)
         events = await self._caldav.list_events(now, lead_end)
-        upcoming = [
-            ev
-            for ev in events[: self._config.max_events_per_poll]
-            if now <= ev.start <= lead_end
-        ]
+        upcoming = [ev for ev in events if now <= ev.start <= lead_end]
+        truncated = len(upcoming) > self._config.max_events_per_poll
+        upcoming = upcoming[: self._config.max_events_per_poll]
         published = 0
         active_dedupe_keys: list[str] = []
 
@@ -802,11 +819,14 @@ class MailCalendarService:
             dedupe_key = _calendar_dedupe_key(event.uid, start_iso)
             active_dedupe_keys.append(dedupe_key)
 
-            if self._store.is_meeting_alerted(meeting_key):
-                continue
-
             minutes_left = max(0, int((event.start - now).total_seconds() // 60))
             urgency = "urgent" if minutes_left <= 15 else "normal"
+            revision_source = json.dumps(
+                [event.to_json(), urgency], sort_keys=True, ensure_ascii=False
+            )
+            rev_digest = hashlib.sha256(revision_source.encode()).hexdigest()[:24]
+            if self._store.is_meeting_alerted(meeting_key, rev_digest):
+                continue
             memory_snippets = await self._query_meeting_memory(event, context)
 
             attendees_text = _format_attendees_brief(event)
@@ -831,11 +851,6 @@ class MailCalendarService:
                 f"Начало в {event.start.strftime('%H:%M')} UTC (через {minutes_left} мин)",
                 200,
             )
-            rev_digest = hashlib.sha256(
-                f"{meeting_key}|{event.summary}|{urgency}|{summary_text}".encode(
-                    "utf-8"
-                )
-            ).hexdigest()[:24]
             expires_dt = (
                 event.end
                 if event.end > event.start
@@ -850,6 +865,14 @@ class MailCalendarService:
                 "dedupe_key": dedupe_key,
                 "revision_key": f"rev-{rev_digest}",
                 "source_kind": "calendar",
+                "meeting": {
+                    "starts_at": start_iso,
+                    "attendees": [
+                        label[:128]
+                        for person in event.attendees[:32]
+                        if (label := (person.name or person.email or "").strip())
+                    ],
+                },
                 "urgency": urgency,
                 "title": title,
                 "summary": summary_text,
@@ -861,7 +884,7 @@ class MailCalendarService:
                         "kind": "prefill_prompt",
                         "label": "Подготовиться к встрече",
                         "prompt": _sanitize_text(
-                            f"Подготовь краткий бриф к встрече '{event.summary}'.",
+                            f"Подготовь краткий бриф к встрече {event.start:%d.%m.%Y в %H:%M} UTC «{event.summary}».",
                             512,
                         ),
                     }
@@ -872,14 +895,16 @@ class MailCalendarService:
                 try:
                     await self._suggestions_publish(card_payload, context)
                     published += 1
-                    self._store.mark_meeting_alerted(meeting_key, dedupe_key)
+                    self._store.mark_meeting_alerted(
+                        meeting_key, dedupe_key, rev_digest
+                    )
                 except Exception:
                     pass
             else:
-                self._store.mark_meeting_alerted(meeting_key, dedupe_key)
+                self._store.mark_meeting_alerted(meeting_key, dedupe_key, rev_digest)
 
         reconciled: int | None = None
-        if self._suggestions_reconcile is not None:
+        if self._suggestions_reconcile is not None and not truncated:
             try:
                 rec_out = await self._suggestions_reconcile(
                     {
@@ -892,6 +917,11 @@ class MailCalendarService:
                     context,
                 )
                 reconciled = int(cast(int, rec_out.get("closed") or 0))
+                closed_keys = rec_out.get("closed_keys")
+                if isinstance(closed_keys, list):
+                    self._store.forget_closed_meetings(
+                        [key for key in closed_keys if isinstance(key, str)]
+                    )
             except Exception:
                 reconciled = 0
 
@@ -913,16 +943,21 @@ class MailCalendarService:
             )
         )
 
-        unseen: list[MailHeaderItem] = await self._imap.search(
+        page = await self._imap.search(
             unseen_only=True,
             folder=folder,
             limit=self._config.max_mail_per_poll,
+            scan_cursor=self._store.scan_cursor() or ("", 0),
         )
-        recorded = 0
-        published_quiet = 0
+        unseen = page.items
+        mailbox_ref = page.mailbox_ref
+        recorded, published_quiet = await self._deliver_pending_mail(
+            mailbox_ref, context
+        )
 
         for header in unseen:
-            if self._store.is_mail_seen(folder, header.uid):
+            if self._store.is_mail_seen(header.mailbox_ref, header.uid):
+                self._store.advance_scan(header.mailbox_ref, header.uid)
                 continue
 
             matched_reason: str | None = None
@@ -937,21 +972,21 @@ class MailCalendarService:
                         break
 
             if matched_reason is None:
+                self._store.advance_scan(header.mailbox_ref, header.uid)
                 continue
 
             message = await self._imap.read_message(
                 header.uid,
+                expected_mailbox_ref=header.mailbox_ref,
                 folder=folder,
                 max_chars=min(2000, self._config.max_mail_body_chars),
             )
-            saved = await self._record_mail_memory(
+            memory = self._mail_memory(
                 runtime=runtime,
                 message=message,
                 matched_reason=matched_reason,
-                context=context,
             )
-            if saved:
-                recorded += 1
+            card_payload: JsonObject | None = None
 
             subj_lower = header.subject.lower()
             is_high_priority = any(
@@ -962,12 +997,12 @@ class MailCalendarService:
             )
             urgency = "normal" if is_high_priority else "silent_status"
             if self._suggestions_publish is not None:
-                dedupe_key = _mail_dedupe_key(folder, header.uid)
+                dedupe_key = f"mail:{header.mailbox_ref}:{header.uid}"
                 rev_digest = hashlib.sha256(
                     f"{folder}:{header.uid}:{header.subject}:{urgency}".encode("utf-8")
                 ).hexdigest()[:24]
                 sender_label = header.sender or header.sender_email or "почта"
-                card_payload: JsonObject = {
+                card_payload = {
                     "dedupe_key": dedupe_key,
                     "revision_key": f"rev-{rev_digest}",
                     "source_kind": "mail",
@@ -988,21 +1023,23 @@ class MailCalendarService:
                             "kind": "prefill_prompt",
                             "label": "Разобрать письмо",
                             "prompt": _sanitize_text(
-                                f"Прочитай письмо UID {header.uid} из папки {folder} и кратко резюмируй.",
+                                f"Прочитай письмо UID {header.uid} из папки {folder} (mailbox_ref {header.mailbox_ref}) и кратко резюмируй.",
                                 512,
                             ),
                         }
                     ],
                     "update_quiet_summary": urgency == "silent_status",
                 }
-                try:
-                    await self._suggestions_publish(card_payload, context)
-                    published_quiet += 1
-                except Exception:
-                    pass
+            self._store.stage_mail(
+                header.mailbox_ref, header.uid, memory=memory, card=card_payload
+            )
+            self._store.advance_scan(header.mailbox_ref, header.uid)
 
-            self._store.mark_mail_seen(folder, header.uid)
-
+        new_recorded, new_published = await self._deliver_pending_mail(
+            mailbox_ref, context
+        )
+        recorded += new_recorded
+        published_quiet += new_published
         return len(unseen), recorded, published_quiet
 
     async def poll_once(

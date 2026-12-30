@@ -49,6 +49,26 @@ class JiraStore:
             raise ServiceError("jira_unavailable", "Хранилище Jira не открыто", {})
         return self._conn
 
+    def poll_offset(self, scope: str) -> int:
+        row = (
+            self._require()
+            .execute("SELECT value FROM poll_meta WHERE key = 'cursor'")
+            .fetchone()
+        )
+        if row is None:
+            return 0
+        saved = json.loads(row["value"])
+        return int(saved["offset"]) if saved["scope"] == scope else 0
+
+    def save_poll_offset(self, scope: str, offset: int) -> None:
+        conn = self._require()
+        with immediate_transaction(conn):
+            conn.execute(
+                "INSERT INTO poll_meta(key, value) VALUES ('cursor', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (json.dumps({"scope": scope, "offset": offset}),),
+            )
+
     def record_poll(
         self,
         *,

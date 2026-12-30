@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed, ref, watch} from 'vue';
 
-const props = defineProps<{start: number; visible: boolean}>();
+const props = withDefaults(defineProps<{start: number; visible: boolean; showClock?: boolean}>(), {showClock: true});
 const minute = 60_000;
 const now = ref(Date.now());
 const clock = new Intl.DateTimeFormat('ru-RU', {hour: '2-digit', minute: '2-digit'});
@@ -20,5 +20,5 @@ watch([() => props.start, () => props.visible], ([start, visible], _, onCleanup)
 </script>
 
 <template>
-  <time :datetime="new Date(start).toISOString()">{{ remaining > 0 ? `Через ${remaining} мин` : 'Началась' }} · {{ clock.format(start) }}</time>
+  <time :datetime="new Date(start).toISOString()">{{ remaining > 0 ? `Через ${remaining} мин` : 'Началась' }}<template v-if="showClock"> · {{ clock.format(start) }}</template></time>
 </template>

@@ -1,4 +1,6 @@
-import type {ActiveTask, SuggestionCard, ThemePreference, TrayPresence} from './types';
+import sourceLabels from './sourceLabels.json';
+import {applyDocumentThemeConfig, type TrayAppearance} from './themes';
+import type {ActiveTask, SuggestionCard, ThemeCatalogResponse, ThemePreference, TrayPresence} from './types';
 
 export interface PresenceSnapshot {
   readonly connected: boolean;
@@ -9,23 +11,10 @@ export interface PresenceSnapshot {
   readonly cards: readonly SuggestionCard[];
 }
 
-const SOURCE_LABELS: Readonly<Record<string, string>> = {
-  jira: 'Jira',
-  gitlab: 'GitLab',
-  confluence: 'Confluence',
-  sentry: 'Sentry',
-  caldav: 'Календарь',
-  telegram: 'Telegram',
-  voice: 'Голос',
-  voice_bridge: 'Голос',
-  user_ui: 'Записано вручную',
-  company_context: 'Правила команды',
-  suggestions_feedback: 'Отзывы на карточки',
-  rule: 'Правило',
-};
+const SOURCE_LABELS: ReadonlyMap<string, string> = new Map(Object.entries(sourceLabels));
 
 export function formatSourceLabel(sourceKind: string): string {
-  return SOURCE_LABELS[sourceKind] ?? sourceKind;
+  return SOURCE_LABELS.get(sourceKind) ?? sourceKind;
 }
 
 export function presenceFromFeedState(
@@ -86,29 +75,26 @@ export function orbPresentation(state: PresenceSnapshot, voice: VoicePhase): {st
   return {state: 'idle', label: 'На связи'};
 }
 
-export function applyDocumentTheme(theme: ThemePreference): void {
-  if (typeof document === 'undefined') {
-    return;
-  }
-  if (theme === 'light' || theme === 'dark') {
-    document.documentElement.setAttribute('data-theme', theme);
-    return;
-  }
-  const dark =
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-color-scheme: dark)').matches;
-  document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+export function applyDocumentTheme(
+  theme: ThemePreference | TrayAppearance,
+  catalog: ThemeCatalogResponse | null = null,
+): void {
+  applyDocumentThemeConfig(theme, catalog);
 }
 
-export function bindSystemThemeWatcher(getTheme: () => ThemePreference): () => void {
+export function bindSystemThemeWatcher(
+  getTheme: () => ThemePreference | TrayAppearance,
+  getCatalog: () => ThemeCatalogResponse | null = () => null,
+): () => void {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
     return () => {};
   }
   const mq = window.matchMedia('(prefers-color-scheme: dark)');
   const onChange = (): void => {
-    if (getTheme() === 'auto') {
-      applyDocumentTheme('auto');
+    const current = getTheme();
+    const pref = typeof current === 'string' ? current : current.theme;
+    if (pref === 'auto') {
+      applyDocumentThemeConfig(current, getCatalog());
     }
   };
   if (typeof mq.addEventListener === 'function') {

@@ -20,8 +20,10 @@ from .infrastructure.reports import ReportStore
 from .rechecks import Rechecks
 from .recheck_contracts import REASONS
 from .watch_contracts import (
+    WatchRelation,
     canonical_sha256,
     configure_input,
+    bad,
     identifier,
     exact,
     project_ref,
@@ -30,6 +32,7 @@ from .watch_contracts import (
     revision_value,
 )
 from .watch_reader import WatchReader
+from .watch_publication import publish_review
 from .watch_store import WatchStore
 
 if TYPE_CHECKING:
@@ -296,6 +299,22 @@ class Watcher:
                 ):
                     raise SnapshotError("watch_changed")
 
+    @staticmethod
+    def _processing_enabled(policy: dict) -> bool:
+        return policy["enabled"] and (
+            policy["phase"] == "watching"
+            or (policy["phase"], policy["reason_code"])
+            == ("degraded", WATCH_ITEM_CAPACITY)
+        )
+
+    def can_confirm(self) -> bool:
+        policy = self.store.policy()
+        return self._processing_enabled(policy) and self.checked == (
+            policy["revision"],
+            self.plugin._store.status()["resource_revision"],
+            True,
+        )
+
     async def configure(self, payload: JsonObject) -> JsonObject:
         body = configure_input(payload)
         saved = self.store.saved(body)
@@ -321,10 +340,31 @@ class Watcher:
             async with self.plugin._operation(selected) as (_, reader):
                 async with asyncio.timeout(10):
                     discovery = WatchReader(reader)
-                    project, seed = await discovery.configure(cast(str, body["url"]))
+                    projects: list[JsonObject] = []
+                    seed = None
+                    urls = (
+                        cast(list[str], body["urls"])
+                        if "urls" in body
+                        else [cast(str, body["url"])]
+                    )
+                    for url in urls:
+                        project, mr_iid = await discovery.configure(url)
+                        if project in projects or (
+                            "urls" in body and mr_iid is not None
+                        ):
+                            raise bad()
+                        projects.append(project)
+                        seed = mr_iid
                     account = await discovery.account()
             with self.plugin._store.fence(selected.resource_revision):
-                receipt = self.store.configure(body, account, project, seed)
+                receipt = self.store.configure(
+                    body,
+                    account,
+                    next(iter(projects), None),
+                    seed,
+                    projects=projects,
+                    instance_url=str(httpx.URL(selected.base_url)).rstrip("/"),
+                )
         self.checked = None
         self.wake.set()
         return receipt
@@ -429,10 +469,7 @@ class Watcher:
         if selected is None:
             self.store.phase("paused", "not_configured")
             return
-        if (
-            str(httpx.URL(selected.base_url)).rstrip("/")
-            != policy["project"]["instance_url"]
-        ):
+        if str(httpx.URL(selected.base_url)).rstrip("/") != policy["instance_url"]:
             self.store.phase("paused", "origin_changed")
             return
         check_key = (policy["revision"], selected.resource_revision)
@@ -456,7 +493,7 @@ class Watcher:
                         return
                     self.rechecks.store.checked(selected.resource_revision, account)
                 if not self.store.inbox_full():
-                    rows = await discovery.list_open(policy["project"])
+                    rows = await discovery.list_scope(policy)
         with self.plugin._store.fence(selected.resource_revision):
             current = self.store.policy()
             if current["revision"] != policy["revision"]:
@@ -466,7 +503,15 @@ class Watcher:
                 return
             self.store.scan(rows)
             self.store.phase("watching", None, next_scan=self._next(15), scanned=True)
-        await self._reconcile_suggestions(policy["project"], rows)
+        # The complete union determines which Watch cards still belong in the feed.
+        watched = {p["project_id"]: p for p in policy["projects"]}
+        for row in [*policy["baseline"].values(), *rows]:
+            if source := row.get("project"):
+                watched[source["project_id"]] = source
+        for project in watched.values():
+            await self._reconcile_suggestions(
+                project, [row for row in rows if row["project"] == project]
+            )
 
     async def _analysis_loop(self) -> None:
         while not self.stop.is_set():
@@ -506,13 +551,7 @@ class Watcher:
                 return True
             policy = self.store.policy()
             inbox_full = self.store.inbox_full()
-            draining = inbox_full and (policy["phase"], policy["reason_code"]) == (
-                "degraded",
-                WATCH_ITEM_CAPACITY,
-            )
-            if not policy["enabled"] or (
-                policy["phase"] != "watching" and not draining
-            ):
+            if not self._processing_enabled(policy):
                 return False
             selected = self.plugin._store.snapshot()
             if selected is None:
@@ -547,7 +586,9 @@ class Watcher:
                 with self.plugin._store.fence(selected.resource_revision):
                     if self.store.policy()["revision"] != policy["revision"]:
                         return False
-                    self.store.resolved(key, expected, full)
+                    assignment = self.store.resolved(key, expected, full)
+                if assignment is not None:
+                    await self._notify_assignment(assignment)
             with self.plugin._store.fence(selected.resource_revision):
                 current = self.store.policy()
                 if current["revision"] != policy["revision"]:
@@ -560,7 +601,24 @@ class Watcher:
             self.active_id = item["inbox_id"]
             await self._notify_task("start", item)
             try:
+                if item.get("relation") in {
+                    WatchRelation.AUTHOR,
+                    WatchRelation.ASSIGNED,
+                }:
+                    await self._verify_scope(item, selected, policy)
                 report = await self._analyze_item(item, selected, policy["revision"])
+                if policy["auto_publish"] and report["status"] == "reviewed":
+                    async with self.plugin._operation(selected) as (_, reader):
+                        await publish_review(
+                            reader,
+                            self.store,
+                            item,
+                            policy,
+                            report,
+                            lambda: self.fence(
+                                selected, policy["revision"], item["inbox_id"]
+                            ),
+                        )
                 with self.plugin._store.fence(selected.resource_revision):
                     if not self.store.active(item["inbox_id"], policy["revision"]):
                         raise SnapshotError("watch_changed")
@@ -635,6 +693,39 @@ class Watcher:
                     pass
                 self.active_id = None
             return True
+
+    async def _notify_assignment(self, item: dict) -> None:
+        publish = getattr(self.plugin, "_suggestions_publish", None)
+        if publish is None:
+            return
+        payload: JsonObject = {
+            "dedupe_key": f"gitlab:{item['project']['project_id']}:{item['mr_iid']}",
+            "revision_key": f"confirm-{item['revision_sha256']}",
+            "source_kind": "gitlab",
+            "project_key": str(item["project"]["path_with_namespace"])
+            .split("/")[-1]
+            .upper()[:64],
+            "urgency": "normal",
+            "title": f"Назначено ревью !{item['mr_iid']}"[:120],
+            "summary": str(item["title"])[:500],
+            "why_now": "Подтвердите проверку этой ревизии в настройках GitLab.",
+            "evidence_links": [{"label": "Открыть MR", "url": item["mr_url"]}],
+            "actions": [
+                {"kind": "open_url", "label": "Открыть MR", "url": item["mr_url"]}
+            ],
+        }
+        try:
+            await publish(payload, None)
+        except (ServiceError, OSError, TimeoutError):
+            # The durable inbox still exposes the pending revision for confirmation.
+            return
+
+    async def _verify_scope(
+        self, item: dict, selected: ManagedConnection, policy: dict
+    ) -> None:
+        async with self.plugin._operation(selected) as (_, reader):
+            await WatchReader(reader).verify_target(item, policy)
+        self.fence(selected, policy["revision"], item["inbox_id"])
 
     def _cached(
         self, project: JsonObject, pin: JsonObject, url: str, *, watch: bool = False

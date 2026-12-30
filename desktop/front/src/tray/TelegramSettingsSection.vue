@@ -153,7 +153,7 @@ function onCheck(): Promise<void> {
 function onPollNow(): Promise<void> {
   return status.run(async () => {
     const res = await props.pollNow();
-    const fetched = Number(res?.messages_fetched ?? res?.polled ?? 0);
+    const fetched = Number(res?.ingested ?? res?.messages_fetched ?? res?.polled ?? 0);
     const urgent = Number(res?.urgent_published ?? 0);
     return `Прочитано сообщений Telegram: ${fetched}, срочных карточек: ${urgent}`;
   });

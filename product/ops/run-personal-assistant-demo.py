@@ -295,6 +295,21 @@ async def _run_demo(*, port: int, smoke: bool, runtime_dir: Path | None) -> dict
             raise RuntimeError(f"gateway status failed: {gw_err}")
         listen_port = int(gw_status["port"])
 
+        _, _, _, rule_error = await runtime.invoke_root(
+            "company_context",
+            "context.rules.upsert.v1",
+            {
+                "request_id": "demo-rule-online-migrations-v1",
+                "rule_id": "demo-online-migrations",
+                "scope_kind": "project",
+                "project_key": "sample-web",
+                "text": "Для миграций sample-web проверяй риск блокировки ACCESS EXCLUSIVE.",
+                "enabled": True,
+            },
+        )
+        if rule_error is not None:
+            raise RuntimeError(f"Could not seed demo rule: {rule_error}")
+
         for card in _demo_suggestions():
             _, _, _, err = await runtime.invoke_root(
                 "suggestions", "suggestions.publish.v1", card

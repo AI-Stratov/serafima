@@ -22,7 +22,6 @@
 
 .tray-card-clip, .tray-slot-clip { min-height: 0; }
 .tray-card-clip { overflow: clip; overflow-clip-margin: 4px; }
-.tray-card-slot + .tray-card-slot > .tray-slot-clip > .tray-card-fold { padding-top: var(--space-8); }
 
 .tray-suggestion-enter-active,
 .tray-suggestion-leave-active,

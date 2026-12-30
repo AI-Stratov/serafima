@@ -94,6 +94,11 @@ PARTIAL_PLUGIN_SRCS=(
   integration-gitlab/src/serafima_gitlab/plugin.py
   integration-gitlab/src/serafima_gitlab/managed.py
   integration-gitlab/src/serafima_gitlab/watcher.py
+  integration-gitlab/src/serafima_gitlab/watch_store.py
+  integration-gitlab/src/serafima_gitlab/watch_contracts.py
+  integration-gitlab/src/serafima_gitlab/watch_reader.py
+  integration-gitlab/src/serafima_gitlab/watch_baseline.py
+  integration-gitlab/src/serafima_gitlab/watch_publication.py
   integration-gitlab/src/serafima_gitlab/application/review.py
   integration-gitlab/src/serafima_gitlab/application/snapshot.py
   integration-gitlab/src/serafima_gitlab/domain/models.py
@@ -129,6 +134,8 @@ PRODUCT_TESTS=(
   tests/test_personal_assistant_e2e_v2.py
   tests/test_personal_assistant_memory.py
   tests/test_personal_assistant_work_sources_wss.py
+  tests/test_personal_connector_discovery.py
+  tests/test_upgrade_connections.py
 )
 
 echo "=== 0. Проверка публичной гигиены монорепо ==="
@@ -158,10 +165,14 @@ echo "=== 2. Архитектурные инварианты, композици
     tests/test_personal_assistant_e2e_v2.py \
     tests/test_personal_assistant_memory.py \
     tests/test_personal_assistant_work_sources_wss.py \
+    tests/test_personal_connector_discovery.py \
+    tests/test_upgrade_connections.py \
     --require-host-backend
 )
 
 PLUGIN_LINT_TARGETS=("${FULL_PLUGIN_PACKAGES[@]/%//src}" "${PARTIAL_PLUGIN_SRCS[@]}")
+
+SERAFIMA_MODEL_ENDPOINT_URL= SERAFIMA_MODEL_BASE_URL= "${PY}" "${ROOT}/product/ops/run-personal-assistant-demo.py" --smoke
 
 echo "=== 3. Проверка типов и стиля Python ==="
 if MYPY="$(find_tool mypy)"; then
@@ -214,9 +225,7 @@ if [[ -d "${ROOT}/desktop/node_modules" ]] && command -v npm >/dev/null 2>&1; th
     cd "${ROOT}/desktop"
     npm run tray:typecheck
     npm run tray:test
-    if [[ ! -d "${ROOT}/desktop/dist" ]]; then
-      npm run tray:build
-    fi
+    npm run tray:build
   )
   CARGO_BIN="/opt/homebrew/opt/rustup/bin/cargo"
   if [[ ! -x "${CARGO_BIN}" ]]; then

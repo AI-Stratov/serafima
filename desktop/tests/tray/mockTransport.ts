@@ -1,13 +1,15 @@
+import type {SourceFixture} from './sourcesFixture';
 import {DEFAULT_HOTKEY} from '../../front/src/tray/client';
 import type {
   ActionGateRequest,
   ActionGateResponse,
   ContextRule,
+  CustomThemePack,
   GitLabSourceStatus,
   JiraSourceStatus,
-  SourcesStatus,
   SuggestionCard,
   TextTurnRecord,
+  ThemeCatalogResponse,
   TrayFeedResponse,
   TrayRuntimeState,
   TrayTransport,
@@ -17,7 +19,7 @@ export function makeMockTransport(overrides: Partial<TrayTransport> = {}) {
   const calls: Array<{method: string; args: unknown[]}> = [];
   let cards: SuggestionCard[] = [];
   let quietUntil: string | null = null;
-  let sources: SourcesStatus = {
+  let sources: SourceFixture = {
     gitlab: {
       available: true,
       configured: true,
@@ -111,6 +113,7 @@ export function makeMockTransport(overrides: Partial<TrayTransport> = {}) {
       return sources.gitlab;
     },
     checkGitLab: async () => ({ok: true, account: {username: 'aistratov'}}),
+    confirmGitLabReview: async () => ({}),
     configureGitLabWatch: async ({enabled, url, expected_revision}) => {
       calls.push({method: 'configureGitLabWatch', args: [enabled, url, expected_revision]});
       sources = {
@@ -291,20 +294,47 @@ export function makeMockTransport(overrides: Partial<TrayTransport> = {}) {
       rules = [created, ...rules];
       return created;
     },
-    savePrefs: async (prefs) => ({
-      prefs: {
-        ...prefs,
-        quiet_until: quietUntil,
-        widget_enabled: prefs.widget_enabled ?? false,
-        mic_device: prefs.mic_device ?? null,
+    savePrefs: async changes => {
+      const prefs = {...baseState.prefs, ...changes, quiet_until: quietUntil};
+      baseState.prefs = prefs;
+      if (changes.autostart !== undefined) baseState.autostart_enabled = changes.autostart;
+      if (changes.hotkey !== undefined) {
+        baseState.hotkey = {
+          requested: prefs.hotkey,
+          active: prefs.hotkey === 'F12' ? null : prefs.hotkey,
+          conflict: prefs.hotkey === 'F12' ? 'Сочетание F12 занято' : null,
+        };
+      }
+      return {prefs, hotkey: baseState.hotkey, autostart_enabled: baseState.autostart_enabled};
+    },
+    listThemes: async (): Promise<ThemeCatalogResponse> => ({
+      host_os: 'macos',
+      themes_dir: '/tmp/serafima-themes',
+      custom_themes: [],
+      omarchy: {
+        theme_name: null,
+        detected: false,
+        appearance: 'dark',
+        tokens: {},
+        preview_swatches: [],
       },
-      hotkey: {
-        requested: prefs.hotkey,
-        active: prefs.hotkey === 'F12' ? null : prefs.hotkey,
-        conflict: prefs.hotkey === 'F12' ? 'Сочетание F12 занято' : null,
-      },
-      autostart_enabled: prefs.autostart,
     }),
+    importTheme: async (rawJson): Promise<CustomThemePack> => JSON.parse(rawJson) as CustomThemePack,
+    deleteTheme: async () => ({
+      host_os: 'macos',
+      themes_dir: '/tmp/serafima-themes',
+      custom_themes: [],
+      omarchy: {
+        theme_name: null,
+        detected: false,
+        appearance: 'dark',
+        tokens: {},
+        preview_swatches: [],
+      },
+    }),
+    openThemesDir: async () => {
+      calls.push({method: 'openThemesDir', args: []});
+    },
     micDevices: async () => ['Built-in Mic', 'USB Headset'],
     micStart: async () => {
       calls.push({method: 'micStart', args: []});
@@ -359,7 +389,7 @@ export function makeMockTransport(overrides: Partial<TrayTransport> = {}) {
     setCards(next: SuggestionCard[]) {
       cards = next;
     },
-    setSources(next: SourcesStatus) {
+    setSources(next: SourceFixture) {
       sources = next;
     },
     setTurn(record: TextTurnRecord) {

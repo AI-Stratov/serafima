@@ -7,7 +7,7 @@ contract_version = "v0"
 
 [contributions.payload]
 doc_id = "usage"
-doc_revision = 1
+doc_revision = 2
 locale = "ru"
 title = "Плагин Серафимы serafima.ui-catalog: scoped каталог UI"
 summary = "Сервисы ui.catalog.*.v1 над scope и producer-хеши команд"

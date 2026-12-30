@@ -120,9 +120,11 @@ async def test_deadline_is_shared_cancels_and_joins_before_read_returns(
     )
     assert entered.is_set() and joined.is_set()
     assert [row["reason"] for row in output["providers"]] == [
-        {"code": "read_deadline", "area_id": None}
-    ] * 2
-    assert b.lists == a.calls == b.calls == []
+        {"code": "read_deadline", "area_id": None},
+        None,
+    ]
+    assert len(b.lists) == 1
+    assert a.calls == b.calls == []
 
 
 @pytest.mark.asyncio
@@ -144,7 +146,7 @@ async def test_owner_errors_are_not_optional_unavailability(tmp_path, error):
     with pytest.raises(type(error)) as caught:
         await plugin.provides["tools.list.v2"]({"invocation_context": None}, CONTEXT)
     assert caught.value is error
-    assert b.lists == []
+    assert a.calls == b.calls == []
 
 
 @pytest.mark.asyncio
@@ -185,4 +187,5 @@ async def test_caller_cancel_joins_provider_and_required_provider_stays_required
     with pytest.raises(asyncio.CancelledError):
         await task
     assert joined.is_set()
-    assert b.lists == a.calls == b.calls == []
+    assert len(b.lists) == 1
+    assert a.calls == b.calls == []

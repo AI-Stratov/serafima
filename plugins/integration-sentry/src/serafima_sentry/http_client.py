@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from typing import cast
 
 import httpx
 from serafima_plugin_api import JsonObject, JsonValue, ServiceError
+from serafima_plugin_sdk.contracts.action_gate import ActionNotAppliedError
 from serafima_plugin_sdk.http_pool import RotatingBearerJsonClient
 
 from serafima_sentry.contracts import SentryConfig
@@ -259,6 +261,13 @@ def _normalize_event(raw: object, issue_id: str, config: SentryConfig) -> JsonOb
     }
 
 
+@dataclass(frozen=True)
+class IssuePage:
+    issues: list[JsonObject]
+    complete: bool
+    next_cursor: str | None
+
+
 class SentryHttpClient(RotatingBearerJsonClient):
     def __init__(
         self,
@@ -282,7 +291,7 @@ class SentryHttpClient(RotatingBearerJsonClient):
 
     async def _get_json_list(
         self, path: str, *, params: dict[str, str | int] | None = None
-    ) -> tuple[list[object], str]:
+    ) -> tuple[list[object], str, dict[str, str] | None]:
         raw_buf = bytearray()
         try:
             async with self._lease_client() as (client, token, base_url):
@@ -374,7 +383,7 @@ class SentryHttpClient(RotatingBearerJsonClient):
                 "Ответ Sentry должен быть JSON-массивом",
                 {},
             )
-        return cast(list[object], parsed), base_url
+        return cast(list[object], parsed), base_url, response.links.get("next")
 
     async def probe(self) -> JsonObject:
         raw, base_url = await self._get_json("/api/0/")
@@ -441,6 +450,21 @@ class SentryHttpClient(RotatingBearerJsonClient):
         query: str | None = None,
         limit: int = 20,
     ) -> list[JsonObject]:
+        return (
+            await self.issues_page(
+                organization, project=project, query=query, limit=limit
+            )
+        ).issues
+
+    async def issues_page(
+        self,
+        organization: str,
+        *,
+        project: str | None,
+        query: str | None,
+        limit: int,
+        cursor: str | None = None,
+    ) -> IssuePage:
         path = (
             f"/api/0/projects/{organization}/{project}/issues/"
             if project
@@ -449,8 +473,18 @@ class SentryHttpClient(RotatingBearerJsonClient):
         params: dict[str, str | int] = {"limit": limit}
         if query:
             params["query"] = query
-        raw_items, base_url = await self._get_json_list(path, params=params)
-        return [_normalize_issue(item, self._config, base_url) for item in raw_items]
+        if cursor is not None:
+            params["cursor"] = cursor
+        raw_items, base_url, next_link = await self._get_json_list(path, params=params)
+        issues = [_normalize_issue(item, self._config, base_url) for item in raw_items]
+        if next_link is None:
+            return IssuePage(issues, len(issues) < limit, None)
+        if next_link.get("results") == "false":
+            return IssuePage(issues, True, None)
+        next_cursor = next_link.get("cursor") or httpx.URL(
+            next_link.get("url", "")
+        ).params.get("cursor")
+        return IssuePage(issues, False, next_cursor)
 
     async def get_issue(self, issue_id: str) -> JsonObject:
         raw, base_url = await self._get_json(f"/api/0/issues/{issue_id}/")
@@ -469,7 +503,7 @@ class SentryHttpClient(RotatingBearerJsonClient):
             )
         except ServiceError as exc:
             if exc.code == "sentry_access_denied":
-                raise ServiceError(
+                raise ActionNotAppliedError(
                     "sentry_access_denied",
                     "Sentry отклонил изменение issue (HTTP 403): возможно,"
                     " у токена отсутствует scope event:write или недостаточно"

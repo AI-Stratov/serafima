@@ -83,8 +83,8 @@ describe('TrayController, TrayPopover, and SettingsWindow', () => {
     await controller.init();
 
     const html = await renderPopover(controller);
-    expect(html).toContain('Подключи GitLab или Jira');
-    expect(html).toContain('Настроить источники');
+    expect(html).toContain('Здесь появятся записи из подключённых сервисов');
+    expect(html).toContain('Открыть подключения');
     expect(html).not.toContain('Jira Server / Data Center');
     expect(html).not.toContain('tray-tabs');
     expect(html).not.toContain('thinking');
@@ -108,7 +108,7 @@ describe('TrayController, TrayPopover, and SettingsWindow', () => {
 
     const sourcesHtml = await renderSettings(controller);
     expect(sourcesHtml).toContain('Настройки Серафимы');
-    expect(sourcesHtml).toContain('Источники');
+    expect(sourcesHtml).toContain('Подключения');
     expect(sourcesHtml).toContain('Jira Server / Data Center');
     expect(sourcesHtml).toContain('Подключён');
 
@@ -119,7 +119,7 @@ describe('TrayController, TrayPopover, and SettingsWindow', () => {
       ca_file: null,
       token: 'pat-jira-1',
     });
-    expect(controller.state.sources?.jira.configured).toBe(true);
+    expect(controller.state.sources?.jira?.configured).toBe(true);
 
     const pollOut = await controller.pollJiraNow();
     expect(pollOut.published).toBe(1);
@@ -176,7 +176,7 @@ describe('TrayController, TrayPopover, and SettingsWindow', () => {
         token: 'bad',
       }),
     ).rejects.toThrow('token rejected');
-    expect(partialCtrl.state.sources?.jira.settings_revision).toBe('s9');
+    expect(partialCtrl.state.sources?.jira?.settings_revision).toBe('s9');
     partialCtrl.dispose();
     controller.dispose();
   });
@@ -219,7 +219,7 @@ describe('TrayController, TrayPopover, and SettingsWindow', () => {
     const replyHtml = await renderPopover(controller);
     expect(replyHtml).toContain('Риск:');
     expect(replyHtml).toContain('LOCK TABLE');
-    expect(replyHtml).toContain('Понятно');
+    expect(replyHtml).toContain('aria-label="Скрыть ответ"');
 
     const failMock = makeMockTransport({
       textSubmit: async () => {
@@ -482,12 +482,8 @@ describe('TrayController, TrayPopover, and SettingsWindow', () => {
         token: 'sec',
         token_revision: 'j1',
       });
-      await tauriTransport.savePrefs({
-        hotkey: DEFAULT_HOTKEY,
-        sound_enabled: false,
-        autostart: false,
-        theme: 'dark',
-      });
+      await tauriTransport.savePrefs({theme: 'dark'});
+      await tauriTransport.savePrefs({mic_device: null});
       expect(invoked[0]).toEqual({cmd: 'ui_tray_open_settings', args: {tab: 'general'}});
       expect(invoked[1]).toEqual({
         cmd: 'ui_tray_action_gate',
@@ -502,7 +498,8 @@ describe('TrayController, TrayPopover, and SettingsWindow', () => {
         },
       });
       expect(invoked[2]?.cmd).toBe('ui_tray_jira_save');
-      expect(invoked[3]?.cmd).toBe('ui_tray_save_prefs');
+      expect(invoked[3]).toEqual({cmd: 'ui_tray_save_prefs', args: {input: {theme: 'dark'}}});
+      expect(invoked[4]).toEqual({cmd: 'ui_tray_save_prefs', args: {input: {mic_device: null}}});
     } finally {
       delete (globalThis as unknown as {window?: unknown}).window;
     }

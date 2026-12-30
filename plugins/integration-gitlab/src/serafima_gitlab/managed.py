@@ -31,6 +31,7 @@ from serafima_plugin_sdk.action_gate import (
 from serafima_plugin_sdk.clients.memory import MemoryLedgerClient
 from serafima_plugin_sdk.contracts.action_gate import (
     ActionDraft,
+    ActionNotAppliedError,
     validate_operation,
 )
 from serafima_plugin_sdk.contracts.memory import MEMORY_RECALL_TAG_PREFIX
@@ -182,6 +183,7 @@ class ManagedGitLabPlugin(GitLabPlugin):
         self.provides = {
             "gitlab.watch.status.v0": self.watch_status,
             "gitlab.watch.configure.v0": self.watch_configure,
+            "gitlab.watch.confirm.v0": self.watch_confirm,
             "gitlab.watch.requests.read.v0": self.watch_request,
             "gitlab.inbox.read.v0": self.inbox_read,
             "gitlab.inbox.report.read.v0": self.inbox_report,
@@ -289,7 +291,10 @@ class ManagedGitLabPlugin(GitLabPlugin):
         self, payload: JsonObject, context: CallContext
     ) -> JsonObject:
         _empty(payload)
-        return self._watcher.store.status()
+        status = self._watcher.store.status()
+        if status["awaiting_confirmation"] and not self._watcher.can_confirm():
+            status["awaiting_confirmation"] = []
+        return status
 
     async def watch_configure(
         self, payload: JsonObject, context: CallContext
@@ -300,6 +305,15 @@ class ManagedGitLabPlugin(GitLabPlugin):
             raise _service_error(SnapshotError("gitlab_timeout")) from exc
         except SnapshotError as exc:
             raise _service_error(exc) from exc
+
+    async def watch_confirm(
+        self, payload: JsonObject, context: CallContext
+    ) -> JsonObject:
+        receipt = self._watcher.store.confirm(
+            payload, active=self._watcher.can_confirm()
+        )
+        self._watcher.wake.set()
+        return receipt
 
     async def watch_request(
         self, payload: JsonObject, context: CallContext
@@ -789,7 +803,20 @@ class AssistantGitLabPlugin(ManagedGitLabPlugin):
                 route = f"/projects/{quote(project_path, safe='')}/merge_requests/{mr_iid}/{route_suffix}"
                 posted = await reader.http.post_json(route, post_body)
         except SnapshotError as exc:
-            raise _service_error(exc) from exc
+            error = _service_error(exc)
+            if exc.code in {
+                "unauthorized",
+                "access_denied",
+                "not_found",
+                "rate_limited",
+                "not_configured",
+                "invalid_credential",
+                "credential_unavailable",
+            }:
+                raise ActionNotAppliedError(
+                    error.code, error.message, error.details
+                ) from exc
+            raise error from exc
         return {
             **cast(JsonObject, build_receipt),
             id_field: posted.get("id"),
@@ -1045,6 +1072,8 @@ class AssistantGitLabPlugin(ManagedGitLabPlugin):
         if not isinstance(raw, str) or _ACTION_ID_RE.fullmatch(raw) is None:
             raise ServiceError("bad_request", "Некорректный request_id", {})
         exists, _, receipt = self._action_receipts.lookup(raw)
+        if not exists:
+            self._action_gate_store.check_unconfirmed_dispatch(raw)
         if not exists or receipt is None:
             return {"found": False, "receipt": None}
         return {"found": True, "receipt": receipt}

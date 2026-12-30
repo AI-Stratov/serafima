@@ -747,3 +747,134 @@ async def test_normal_poll_uses_start_to_start_fifteen_second_cadence(
     monkeypatch.setattr(plugin._watcher, "_wait", wait)
     await plugin._watcher._poll_loop()
     assert len(delays) == 1 and 14.0 < delays[0] < 14.995
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("role", "change"),
+    [
+        ("author", None),
+        ("reviewer", None),
+        ("assignee", None),
+        ("project", None),
+        ("reviewer", "revoke_assignment"),
+        ("project", "new_revision"),
+        ("author", "disable_publication"),
+        ("reviewer", "change_account"),
+        ("project", "lost_post_response"),
+        ("project", "cached"),
+    ],
+)
+async def test_watch_scope_confirmation_and_revision_bound_publication(
+    opened, role, change
+):
+    plugin, store, fixture, _ = opened
+    replace(store)
+    original = fixture.http
+    notes = []
+    filters = []
+    enabled = False
+    user = {"id": fixture.user}
+    fixture.base.mr.update(
+        author=user if role == "author" else {"id": 999},
+        reviewers=[user] if role == "reviewer" else [],
+        assignees=[user] if role == "assignee" else [],
+    )
+
+    async def scoped(request):
+        path = request.url.path
+        if path == "/api/v4/merge_requests":
+            field = next(
+                k
+                for k in ("assignee_id", "reviewer_id", "author_id")
+                if k in request.url.params
+            )
+            assert request.url.params[field] == str(fixture.user)
+            filters.append(field)
+            rows = [fixture.base.mr] if enabled and field == role + "_id" else []
+            return httpx.Response(200, json=rows, headers={"X-Next-Page": ""})
+        if path.endswith("/notes") and request.method == "POST":
+            assert path == MR_ROUTE + "/notes"
+            notes.append(json.loads(request.content))
+            if change == "lost_post_response":
+                raise httpx.ReadError("connection lost after sending")
+            return httpx.Response(201, json={"id": 123})
+        return await original(request)
+
+    fixture.http = scoped
+    fixture.rows = []
+    scope = {
+        "enabled": True,
+        "urls": [ROOT + "/team/repo"] if role == "project" else [],
+        "discover_account": True,
+        "auto_publish": change != "disable_publication",
+        "request_id": "scope",
+        "expected_resource_revision": "gw1",
+    }
+    if change == "cached":
+        await plugin.review({"url": URL}, CTX)
+        assert len(fixture.model_calls) == 2
+    await plugin.watch_configure(scope, CTX)
+    await plugin._watcher.poll_once()
+    enabled = True
+    fixture.rows = [fixture.base.mr]
+    await plugin._watcher.poll_once()
+    # Discovery must survive another poll before the serial analysis worker catches up.
+    await plugin._watcher.poll_once()
+    if change == "new_revision":
+        original_analyze = plugin._watcher._analyze_item
+
+        async def advance_after_report(*args):
+            report = await original_analyze(*args)
+            fixture.advance()
+            return report
+
+        plugin._watcher._analyze_item = advance_after_report
+    assert set(filters) == {"assignee_id", "reviewer_id", "author_id"}
+    assert await plugin._watcher.process_once()
+    if role in ("reviewer", "assignee"):
+        assert not fixture.model_calls and not notes
+        status = await plugin.watch_status({}, CTX)
+        (assignment,) = status["awaiting_confirmation"]
+        approval = {
+            "inbox_id": assignment["inbox_id"],
+            "expected_resource_revision": status["resource_revision"],
+            "request_id": "approve",
+        }
+        if change == "change_account":
+            replace(store, "new-synthetic-reader")
+            assert not (await plugin.watch_status({}, CTX))["awaiting_confirmation"]
+            with pytest.raises(ServiceError):
+                await plugin.watch_confirm(approval, CTX)
+            assert not fixture.model_calls and not notes
+            return
+        receipt = await plugin.watch_confirm(approval, CTX)
+        if change == "revoke_assignment":
+            fixture.base.mr["reviewers"] = []
+        assert await plugin.watch_confirm(approval, CTX) == receipt
+        assert await plugin._watcher.process_once()
+    if change == "lost_post_response":
+        (item,) = (await plugin.inbox_read({"cursor": None, "limit": 10}, CTX))["items"]
+        assert item["publication"] == "unknown" and item["report_ref"]
+        await plugin.close()
+        restarted = opened[3]()
+        await restarted.open()
+        try:
+            await restarted._watcher.poll_once()
+            assert not await restarted._watcher.process_once()
+            assert len(notes) == 1 and len(fixture.model_calls) == 2
+        finally:
+            await restarted.close()
+        return
+    if change not in (None, "cached"):
+        assert not notes
+        assert len(fixture.model_calls) == (0 if change == "revoke_assignment" else 2)
+        return
+    assert len(fixture.model_calls) == 2 and len(notes) == 1
+    assert notes[0]["body"].startswith("### Автоматическое ревью Серафимы")
+    assert (
+        HEAD[:12] in notes[0]["body"] and URL + "/diffs?diff_id=9" in notes[0]["body"]
+    )
+    await plugin._watcher.poll_once()
+    assert not await plugin._watcher.process_once()
+    assert len(notes) == 1

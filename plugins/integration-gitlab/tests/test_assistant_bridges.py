@@ -550,7 +550,7 @@ async def test_assistant_gitlab_confirmed_comment_and_react_actions(
     def _service_error_snap():
         from serafima_gitlab.domain.ports import SnapshotError
 
-        return SnapshotError("gitlab_unavailable")
+        return SnapshotError("access_denied")
 
     @asynccontextmanager
     async def gated_op(selected=None):

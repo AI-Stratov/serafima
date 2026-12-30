@@ -311,6 +311,8 @@ async def test_managed_catalog_exposes_only_nonsecret_writer_and_real_docs(
             "recheck_unknown",
             "set_review_deadline",
             "watch_configure",
+            "watch_configure_scope",
+            "watch_confirm",
         ]
         assert {row["local_id"] for row in core.ui_queries} == {
             "connection",

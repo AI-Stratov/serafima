@@ -1297,7 +1297,7 @@ async def test_atomic_inflight_reservation_crash_recovery_and_truncated_reconcil
                 entered.set()
                 await release.wait()
                 if fail_put:
-                    return httpx.Response(500, json={})
+                    return httpx.Response(403, json={})
                 return httpx.Response(
                     200, json=_issue_payload("4001", status="resolved")
                 )
@@ -1422,3 +1422,95 @@ async def test_atomic_inflight_reservation_crash_recovery_and_truncated_reconcil
         assert reopened.lookup_entry("update:crashed-1") == (False, None, None)
     finally:
         reopened.close()
+
+
+@pytest.mark.asyncio
+async def test_new_issue_keeps_visible_revision_after_delivery_failure_and_restart(
+    tmp_path,
+):
+    cfg = SentryConfig(base_url="https://sentry.example.org", organization="acme")
+    transport = httpx.MockTransport(
+        lambda _: httpx.Response(200, json=[_issue_payload(count=2, user_count=1)])
+    )
+    client = SentryHttpClient(cfg, "tok", transport=transport)
+    await client.open()
+    store = SentryStore(tmp_path)
+    cards = []
+
+    async def publish(card, context):
+        cards.append(card)
+        if len(cards) == 1:
+            raise ServiceError("unavailable", "delivery interrupted", {})
+        return {}
+
+    try:
+        for attempt in range(3):
+            store.open()
+            service = SentryService(cfg, client, store, suggestions_publish=publish)
+            if attempt == 0:
+                with pytest.raises(ServiceError) as error:
+                    await service.poll_once({}, None)
+                assert error.value.code == "sentry_publish_failed"
+            else:
+                result = await service.poll_once({}, None)
+                assert result["published"] == 1
+            store.close()
+            if attempt == 1:
+                # The previous release only kept the revision hash.
+                with sqlite3.connect(tmp_path / "sentry.sqlite3") as previous:
+                    previous.execute("ALTER TABLE seen_issues DROP COLUMN first_signal")
+        assert [card["urgency"] for card in cards] == ["normal"] * 3
+        assert len({card["revision_key"] for card in cards}) == 1
+    finally:
+        store.close()
+        await client.close()
+
+
+@pytest.mark.asyncio
+async def test_poll_follows_cursor_and_reconciles_complete_sibling_project(tmp_path):
+    cfg = SentryConfig(
+        base_url="https://sentry.example.org",
+        organization="acme",
+        projects=("busy", "quiet"),
+        max_issues_per_poll=3,
+    )
+    cursors = []
+    reconciles = []
+
+    def read_page(request):
+        if "/quiet/" in request.url.path:
+            return httpx.Response(200, json=[])
+        cursor = request.url.params.get("cursor")
+        cursors.append(cursor)
+        issue = _issue_payload("21" if cursor else "20", project_slug="busy")
+        more = "true" if cursor is None else "false"
+        return httpx.Response(
+            200,
+            json=[issue],
+            headers={
+                "Link": f'<https://sentry.example.org/next>; rel="next"; results="{more}"; cursor="p2"'
+            },
+        )
+
+    async def reconcile(payload, context):
+        reconciles.append(payload)
+        return {"closed": 1}
+
+    store = SentryStore(tmp_path)
+    client = SentryHttpClient(cfg, "tok", transport=httpx.MockTransport(read_page))
+    await client.open()
+    try:
+        for _ in range(3):
+            store.open()
+            service = SentryService(cfg, client, store, suggestions_reconcile=reconcile)
+            result = await service.poll_once({}, None)
+            assert result["reconciled"] == 1
+            store.close()
+        assert cursors == [None, "p2", None]
+        assert all(
+            item["project_key"] == "quiet" and item["active_dedupe_keys"] == []
+            for item in reconciles
+        )
+    finally:
+        await client.close()
+        store.close()

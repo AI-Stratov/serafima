@@ -2,6 +2,7 @@ import type {TrayStoreState} from './state';
 import type {
   ConfluenceSourceStatus,
   GitLabSourceStatus,
+  GitLabWatchInput,
   JiraSourceStatus,
   SourcesStatus,
   TelegramSaveInput,
@@ -64,18 +65,23 @@ export async function removeGitLabSource(host: SourcesHost): Promise<GitLabSourc
   );
 }
 
-export async function configureGitLabWatchSource(
-  host: SourcesHost,
-  input: {enabled: boolean; url: string | null},
-): Promise<GitLabSourceStatus> {
-  const expected_revision = host.state.sources?.gitlab?.watch?.resource_revision ?? 'gw1';
-  return await updateSourceSlice(host, 'gitlab', () =>
-    host.transport.configureGitLabWatch({
-      enabled: input.enabled,
-      url: input.url,
-      expected_revision,
-    }),
-  );
+export function gitLabWatchActions(sources: () => SourcesHost) {
+  return {
+    async configure(input: GitLabWatchInput): Promise<GitLabSourceStatus> {
+      const host = sources();
+      const expected_revision = host.state.sources?.gitlab?.watch?.resource_revision ?? 'gw1';
+      return await updateSourceSlice(host, 'gitlab', () =>
+        host.transport.configureGitLabWatch({...input, expected_revision}),
+      );
+    },
+    async confirm(inboxId: string): Promise<void> {
+      const host = sources();
+      const revision = host.state.sources?.gitlab?.watch.resource_revision;
+      if (!revision) throw new Error('Обнови подключение GitLab');
+      await host.transport.confirmGitLabReview(inboxId, revision);
+      await host.loadSources();
+    },
+  };
 }
 
 export async function saveJiraSource(

@@ -1,13 +1,17 @@
 //! System tray runtime, menu, event bridges, and Tauri setup for personal Serafima.
 
 mod commands;
+mod connections;
 mod hotkey;
 mod icons;
 mod memory;
+#[cfg(target_os = "macos")]
+mod native_widget;
 mod prefs;
 mod sources;
 mod surface;
 mod telegram;
+mod themes;
 mod voice;
 mod window;
 mod work_sources;
@@ -39,6 +43,9 @@ pub use commands::{
     ui_tray_mutate, ui_tray_open_settings, ui_tray_open_url, ui_tray_record_diagnostic, ui_tray_rule_toggle,
     ui_tray_rule_upsert, ui_tray_rules_list, ui_tray_save_prefs, ui_tray_set_pinned, ui_tray_set_quiet,
     ui_tray_set_widget_visible, ui_tray_show_popover, ui_tray_source_comment, ui_tray_state,
+};
+pub use connections::{
+    ConnectionRef, ConnectionsCatalog, ui_tray_connection_apply, ui_tray_connection_read, ui_tray_connections_list,
 };
 pub use hotkey::HotkeyState;
 pub use icons::{ICON_SIZE, TrayPresence, presence_tooltip, render_tray_rgba};
@@ -83,6 +90,7 @@ pub struct TrayRuntime {
     pub(crate) data_dir: PathBuf,
     pub(crate) presence: Mutex<TrayPresence>,
     pub(crate) prefs: Mutex<TrayPrefs>,
+    pub(crate) theme_access: Mutex<()>,
     pub(crate) hotkey: Mutex<HotkeyState>,
     pub(crate) tray_icon: Mutex<Option<TrayIcon>>,
     pub(crate) last_tray_anchor: Mutex<Option<TrayAnchor>>,
@@ -90,6 +98,8 @@ pub struct TrayRuntime {
     pub(crate) diagnostics: Mutex<VecDeque<DiagnosticEntry>>,
     pub(crate) urgent_seeded: AtomicBool,
     pub(crate) widget_positioned: AtomicBool,
+    #[cfg(target_os = "macos")]
+    native_widget: native_widget::Publisher,
     pub(crate) settings_positioned: AtomicBool,
     surfaces: Mutex<surface::Surfaces>,
     pub(crate) mic_starting: AtomicBool,
@@ -109,6 +119,7 @@ impl TrayRuntime {
             data_dir,
             presence: Mutex::new(TrayPresence::Offline),
             prefs: Mutex::new(prefs),
+            theme_access: Mutex::new(()),
             hotkey: Mutex::new(HotkeyState {
                 requested,
                 active: None,
@@ -120,6 +131,8 @@ impl TrayRuntime {
             diagnostics: Mutex::new(VecDeque::new()),
             urgent_seeded: AtomicBool::new(false),
             widget_positioned: AtomicBool::new(false),
+            #[cfg(target_os = "macos")]
+            native_widget: native_widget::Publisher::default(),
             settings_positioned: AtomicBool::new(false),
             surfaces: Mutex::default(),
             mic_starting: AtomicBool::new(false),
@@ -179,6 +192,13 @@ impl TrayRuntime {
             let image = tauri::image::Image::new_owned(render_tray_rgba(presence), ICON_SIZE, ICON_SIZE);
             let _ = icon.set_icon_with_as_template(Some(image), cfg!(target_os = "macos"));
             let _ = icon.set_tooltip(Some(presence_tooltip(presence)));
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn publish_widget(&self, content: native_widget::Content) {
+        if !self.native_widget.publish(content) {
+            self.record_diagnostic("widget", "write_failed", "Не удалось обновить виджет рабочего стола.");
         }
     }
 }
@@ -298,11 +318,15 @@ pub fn run(controller: Controller, context: ::tauri::Context<::tauri::Wry>) -> R
             commands::ui_tray_open_url,
             commands::ui_tray_hide,
             sources::ui_tray_sources_status,
+            connections::ui_tray_connections_list,
+            connections::ui_tray_connection_read,
+            connections::ui_tray_connection_apply,
             telegram::ui_tray_telegram_save,
             sources::ui_tray_gitlab_save,
             sources::ui_tray_gitlab_remove,
             sources::ui_tray_gitlab_check,
             sources::ui_tray_gitlab_watch,
+            sources::ui_tray_gitlab_confirm,
             sources::ui_tray_jira_save,
             sources::ui_tray_jira_remove_token,
             sources::ui_tray_jira_check,
@@ -328,6 +352,10 @@ pub fn run(controller: Controller, context: ::tauri::Context<::tauri::Wry>) -> R
             commands::ui_tray_action_gate,
             commands::ui_tray_source_comment,
             commands::ui_tray_gitlab_react,
+            themes::ui_tray_themes_list,
+            themes::ui_tray_theme_import,
+            themes::ui_tray_theme_delete,
+            themes::ui_tray_open_themes_dir,
             memory::ui_tray_memory_available,
             memory::ui_tray_memory_list,
             memory::ui_tray_memory_get,
@@ -347,7 +375,7 @@ pub fn run(controller: Controller, context: ::tauri::Context<::tauri::Wry>) -> R
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
             let open_item = MenuItem::with_id(app, "open", "Открыть Серафиму", true, None::<&str>)?;
-            let widget_item = MenuItem::with_id(app, "toggle_widget", "Виджет на экране", true, None::<&str>)?;
+            let widget_item = MenuItem::with_id(app, "toggle_widget", "Плавающий мини-виджет", true, None::<&str>)?;
             let settings_item = MenuItem::with_id(app, "settings", "Настройки…", true, None::<&str>)?;
             let quiet_item = MenuItem::with_id(app, "quiet_hour", "Не беспокоить 1 час", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Выйти", true, None::<&str>)?;
@@ -408,7 +436,7 @@ pub fn run(controller: Controller, context: ::tauri::Context<::tauri::Wry>) -> R
                         }
                         "settings" => {
                             hide_popover(app);
-                            show_settings(app, Some("sources"));
+                            show_settings(app, Some("general"));
                         }
                         "quiet_hour" => {
                             let _ = app.emit_to(POPOVER_LABEL, "tray://quiet-hour", json!({ "minutes": 60 }));
@@ -429,8 +457,16 @@ pub fn run(controller: Controller, context: ::tauri::Context<::tauri::Wry>) -> R
                 *app.state::<TrayRuntime>().hotkey.lock().unwrap()
             ));
 
+            let initial_prefs = app.state::<TrayRuntime>().prefs.lock().unwrap().clone();
+            #[cfg(target_os = "macos")]
+            themes::sync_widget_appearance(
+                &initial_prefs,
+                &themes::build_theme_catalog(&app.state::<TrayRuntime>().data_dir),
+            );
+
             if let Some(window) = app.get_webview_window(POPOVER_LABEL) {
                 let _ = window.set_visible_on_all_workspaces(true);
+                window::apply_window_surface_effects(&window, &initial_prefs);
                 let handle = app.handle().clone();
                 window.on_window_event(move |event| match event {
                     WindowEvent::CloseRequested { api, .. } => {
@@ -456,6 +492,7 @@ pub fn run(controller: Controller, context: ::tauri::Context<::tauri::Wry>) -> R
             }
 
             if let Some(settings_win) = app.get_webview_window(SETTINGS_LABEL) {
+                window::apply_window_surface_effects(&settings_win, &initial_prefs);
                 let handle = app.handle().clone();
                 settings_win.on_window_event(move |event| {
                     if let WindowEvent::CloseRequested { api, .. } = event {
@@ -467,6 +504,7 @@ pub fn run(controller: Controller, context: ::tauri::Context<::tauri::Wry>) -> R
 
             if let Some(widget_win) = app.get_webview_window(WIDGET_LABEL) {
                 let _ = widget_win.set_visible_on_all_workspaces(true);
+                window::apply_window_surface_effects(&widget_win, &initial_prefs);
                 let handle = app.handle().clone();
                 widget_win.on_window_event(move |event| {
                     if let WindowEvent::CloseRequested { api, .. } = event {
@@ -485,11 +523,40 @@ pub fn run(controller: Controller, context: ::tauri::Context<::tauri::Wry>) -> R
                 show_popover(app.handle(), None);
             }
 
+            themes::watch_omarchy(app.handle().clone());
             spawn_event_bridges(app.handle().clone(), text_rx, conn_rx);
             Ok(())
         })
-        .run(context)
-        .map_err(|e| format!("serafima-tray не запустилась: {e}"))
+        .build(context)
+        .map_err(|e| format!("serafima-tray не запустилась: {e}"))?
+        .run(handle_app_event);
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn handle_app_event(app: &AppHandle, event: tauri::RunEvent) {
+    match event {
+        tauri::RunEvent::Opened { urls } if urls.iter().any(native_widget::opens_inbox) => show_popover(app, None),
+        tauri::RunEvent::Exit => app
+            .state::<TrayRuntime>()
+            .publish_widget(native_widget::Content::offline()),
+        _ => {}
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn handle_app_event(_: &AppHandle, _: tauri::RunEvent) {}
+
+fn publish_connected_feed(app: &AppHandle, feed: Value) {
+    let runtime = app.state::<TrayRuntime>();
+    runtime.connected.store(true, Ordering::Relaxed);
+    update_presence_from_feed(&runtime, &feed);
+    play_urgent_sound_if_enabled(&runtime, &feed);
+    #[cfg(target_os = "macos")]
+    if let Some(content) = native_widget::Content::from_feed(&feed) {
+        runtime.publish_widget(content);
+    }
+    emit_surfaces(app, "tray://feed", feed);
 }
 
 async fn sync_connected_feed(app: &AppHandle) {
@@ -500,10 +567,7 @@ async fn sync_connected_feed(app: &AppHandle) {
         .await
     {
         Ok(feed) => {
-            runtime.connected.store(true, Ordering::Relaxed);
-            update_presence_from_feed(&runtime, &feed);
-            play_urgent_sound_if_enabled(&runtime, &feed);
-            emit_surfaces(app, "tray://feed", feed);
+            publish_connected_feed(app, feed);
             emit_surfaces(app, "tray://connection", json!({ "connected": true }));
         }
         Err(err) => {
@@ -542,6 +606,10 @@ fn spawn_event_bridges(
             .is_ok()
         {
             sync_connected_feed(&app).await;
+        } else {
+            #[cfg(target_os = "macos")]
+            app.state::<TrayRuntime>()
+                .publish_widget(native_widget::Content::offline());
         }
         let mut refresh = tokio::time::interval(std::time::Duration::from_secs(30));
         refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -559,17 +627,15 @@ fn spawn_event_bridges(
                             sync_connected_feed(&app).await;
                         }
                         Ok(ConnectionEvent::ServerEvent { topic, payload }) if topic == "suggestions.feed" => {
-                            let runtime = app.state::<TrayRuntime>();
-                            runtime.connected.store(true, Ordering::Relaxed);
-                            update_presence_from_feed(&runtime, &payload);
-                            play_urgent_sound_if_enabled(&runtime, &payload);
-                            emit_surfaces(&app, "tray://feed", payload);
+                            publish_connected_feed(&app, payload);
                         }
                         Ok(ConnectionEvent::ServerEvent { .. }) => {}
                         Ok(ConnectionEvent::Disconnected) => {
                             let runtime = app.state::<TrayRuntime>();
                             runtime.connected.store(false, Ordering::Relaxed);
                             runtime.set_presence(TrayPresence::Offline);
+                            #[cfg(target_os = "macos")]
+                            runtime.publish_widget(native_widget::Content::offline());
                             emit_surfaces(&app, "tray://connection", json!({ "connected": false }));
                         }
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {

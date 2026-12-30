@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import cast
 
 import httpx
@@ -12,7 +13,7 @@ from serafima_jira.contracts import JiraConfig
 
 _FIELDS = (
     "summary,status,priority,issuetype,assignee,reporter,"
-    "labels,components,updated,description,comment,project"
+    "labels,components,updated,duedate,description,comment,project"
 )
 
 
@@ -127,6 +128,11 @@ def _normalize_issue(raw: object, config: JiraConfig, base_url: str) -> JsonObje
             if isinstance(type_obj.get("name"), str)
             else ""
         ),
+        "due_date": (
+            cast(str, fields["duedate"])
+            if isinstance(fields.get("duedate"), str)
+            else None
+        ),
         "assignee": _user_name(fields.get("assignee")),
         "reporter": _user_name(fields.get("reporter")),
         "labels": labels,
@@ -142,6 +148,13 @@ def _normalize_issue(raw: object, config: JiraConfig, base_url: str) -> JsonObje
         ),
         "comments": comments_out,
     }
+
+
+@dataclass(frozen=True)
+class JiraSearchPage:
+    issues: list[JsonObject]
+    next_offset: int | None
+    complete: bool
 
 
 class JiraHttpClient(RotatingBearerJsonClient):
@@ -194,9 +207,19 @@ class JiraHttpClient(RotatingBearerJsonClient):
         }
 
     async def search(self, jql: str, *, limit: int) -> list[JsonObject]:
+        return (await self.search_page(jql, limit=limit)).issues
+
+    async def search_page(
+        self, jql: str, *, limit: int, offset: int = 0
+    ) -> JiraSearchPage:
         raw, base_url = await self._get_json(
             "/rest/api/2/search",
-            params={"jql": jql, "maxResults": limit, "fields": _FIELDS},
+            params={
+                "jql": jql,
+                "startAt": offset,
+                "maxResults": limit,
+                "fields": _FIELDS,
+            },
         )
         issues = raw.get("issues")
         if not isinstance(issues, list):
@@ -205,4 +228,41 @@ class JiraHttpClient(RotatingBearerJsonClient):
                 "В ответе Jira search отсутствует список issues",
                 {},
             )
-        return [_normalize_issue(item, self._config, base_url) for item in issues]
+        total = raw.get("total")
+        start = raw.get("startAt", offset)
+        if (
+            type(start) is not int
+            or start != offset
+            or (total is not None and (type(total) is not int or total < 0))
+        ):
+            raise ServiceError(
+                "jira_bad_response", "Некорректные границы страницы Jira", {}
+            )
+        end = offset + len(issues)
+        if isinstance(total, int):
+            more = end < total
+            complete = offset == 0 and end == total
+        else:
+            # A shorter page alone may be a server-side cap. Without metadata
+            # its members can be published, but absences cannot close cards.
+            reported_limit = raw.get("maxResults")
+            is_last = raw.get("isLast")
+            complete = offset == 0 and (
+                is_last is True
+                or (type(reported_limit) is int and 0 <= len(issues) < reported_limit)
+            )
+            more = (
+                bool(issues)
+                and not complete
+                and is_last is not True
+                and "startAt" in raw
+            )
+        if more and not issues:
+            raise ServiceError(
+                "jira_bad_response", "Jira вернула пустую промежуточную страницу", {}
+            )
+        return JiraSearchPage(
+            [_normalize_issue(item, self._config, base_url) for item in issues],
+            end if more else None,
+            complete,
+        )

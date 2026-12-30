@@ -58,9 +58,10 @@ async def _start_jira_stub() -> tuple[asyncio.AbstractServer, str]:
                     "utf-8"
                 )
             elif path == "/rest/api/2/search":
-                body = json.dumps({"issues": [issue_doc]}, ensure_ascii=False).encode(
-                    "utf-8"
-                )
+                body = json.dumps(
+                    {"total": 1, "startAt": 0, "issues": [issue_doc]},
+                    ensure_ascii=False,
+                ).encode("utf-8")
             elif path == "/rest/api/2/issue/SIG-1692":
                 body = json.dumps(issue_doc, ensure_ascii=False).encode("utf-8")
             else:

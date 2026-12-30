@@ -66,6 +66,8 @@ it('caps drawing at 30 FPS and cancels each hidden, motion-reduced or unmounted 
 });
 
 it('keeps a newer native voice and visibility event when a late startup snapshot arrives', async () => {
+  const startClock = vi.spyOn(window, 'setInterval');
+  const stopClock = vi.spyOn(window, 'clearInterval');
   const listeners = new Map<string, (event: {payload: unknown}) => void>();
   let resolveSnapshot!: (snap: unknown) => void;
   const snapshot = new Promise(resolve => { resolveSnapshot = resolve; });
@@ -86,12 +88,13 @@ it('keeps a newer native voice and visibility event when a late startup snapshot
     listeners.get('tray://surface')!({payload: sample});
     resolveSnapshot({...sample, revision: 1, visible: false, voice: 'idle'});
     await flushPromises();
-    const orb = widget.getComponent(PresenceOrb);
-    expect(orb.props()).toMatchObject({visible: true, state: 'listening', level: .8});
+    const visibleClock = startClock.mock.calls.findIndex(([, delay]) => delay === 60_000);
+    expect(visibleClock).toBeGreaterThanOrEqual(0);
+    expect(widget.get('.floating-title').text()).toBe('Слушаю…');
     expect(widget.get('[role="status"]').text()).toBe('Слушаю');
     listeners.get('tray://surface')!({payload: {...sample, revision: 3, visible: false, voice: 'transcribing'}});
     await nextTick();
-    expect(orb.props()).toMatchObject({visible: false, state: 'working'});
+    expect(stopClock).toHaveBeenCalledWith(startClock.mock.results[visibleClock]!.value);
     expect(widget.get('[role="status"]').text()).toBe('Распознаю речь');
   } finally {
     widget.unmount();
@@ -101,7 +104,7 @@ it('keeps a newer native voice and visibility event when a late startup snapshot
 
 it('uses the card presentation in the widget and releases partial subscriptions after a native failure', async () => {
   const listeners = new Map<string, (event: {payload: unknown}) => void>();
-  let released = 0;
+  const released: string[] = [];
   vi.stubGlobal('__TAURI__', {
     core: {invoke: async () => { throw new Error('native failure'); }},
     event: {listen: async (name: string, cb: (ev: {payload: unknown}) => void) => {
@@ -109,7 +112,7 @@ it('uses the card presentation in the widget and releases partial subscriptions 
       listeners.set(name, cb);
       return async () => {
         listeners.delete(name);
-        released++;
+        released.push(name);
         throw new Error('target already removed');
       };
     }},
@@ -125,17 +128,18 @@ it('uses the card presentation in the widget and releases partial subscriptions 
     expect(widget.text()).not.toContain('T12:00:00Z');
     show({source_kind: 'telegram', title: 'Telegram [Atlas]: Анна', summary: 'Доставка', why_now: 'Запрос договора'});
     await nextTick();
-    expect(widget.text()).toContain('[Telegram] Запрос договора');
+    expect(widget.get('.floating-source').text()).toBe('Telegram');
+    expect(widget.get('.floating-title').text()).toBe('Запрос договора');
     expect(widget.text()).toContain('Atlas · Анна');
     expect(widget.text().match(/Telegram/g)).toHaveLength(1);
     await widget.get('[aria-label="Скрыть виджет"]').trigger('click');
     expect(widget.text()).toContain('Не удалось скрыть виджет');
     await widget.get('.tray-widget-body').trigger('click');
-    expect(widget.text()).toContain('Не удалось открыть окно Серафимы');
+    expect(widget.text()).toContain('Не удалось открыть панель');
   } finally {
     widget.unmount();
     await flushPromises();
   }
   expect(listeners.size).toBe(0);
-  expect(released).toBe(3);
+  expect(released.sort()).toEqual(['tray://feed', 'tray://prefs', 'tray://surface', 'tray://themes']);
 });

@@ -1,6 +1,8 @@
 import type {SourcesStatus} from '../../front/src/tray/types';
 
-export function makeSources(): SourcesStatus {
+export type SourceFixture = SourcesStatus & Required<Pick<SourcesStatus,'gitlab' | 'jira'>>;
+
+export function makeSources(): SourceFixture {
   return {
     gitlab: {
       available: true,

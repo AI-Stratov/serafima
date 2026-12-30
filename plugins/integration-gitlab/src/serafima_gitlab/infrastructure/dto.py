@@ -16,8 +16,11 @@ class ProjectData(ApiModel):
     id: Identifier
 
 
-class UserData(ApiModel):
+class ActorId(ApiModel):
     id: Identifier
+
+
+class UserData(ActorId):
     username: Annotated[str, Field(min_length=1)]
 
 
@@ -38,7 +41,13 @@ class PipelineData(ApiModel):
     updated_at: str | None = None
 
 
-class MergeRequestData(ApiModel):
+class MrParticipants(ApiModel):
+    author: ActorId | None = None
+    assignees: list[ActorId] = Field(default_factory=list)
+    reviewers: list[ActorId] = Field(default_factory=list)
+
+
+class MergeRequestData(MrParticipants):
     id: Identifier
     iid: Identifier
     project_id: Identifier

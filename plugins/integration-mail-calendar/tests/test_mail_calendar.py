@@ -140,6 +140,10 @@ class SpyImapConnection:
             raise AssertionError("select(readonly=False) MUST NEVER be called")
         return "OK", [str(len(self.messages)).encode("ascii")]
 
+    def response(self, code: str) -> tuple[str, list[bytes]]:
+        assert code == "UIDVALIDITY"
+        return code, [b"1"]
+
     def store(self, *args: Any, **kwargs: Any) -> Any:
         self.forbidden_calls.append("store")
         raise AssertionError("IMAP STORE MUST NEVER be called")
@@ -208,10 +212,12 @@ class WireCommandImap4Spy(imaplib.IMAP4):
         self.state = "AUTH"
         self.is_readonly = False
         self._encoding = "ascii"
+        self.debug = 0
 
     def _simple_command(self, name: str, *args: Any) -> tuple[str, list[Any]]:
         self.wire_commands.append((name, args))
         if name == "EXAMINE":
+            self.untagged_responses["UIDVALIDITY"] = [b"1"]
             self.untagged_responses["EXISTS"] = [b"2"]
             self.untagged_responses["READ-ONLY"] = [b""]
             return "OK", [b"EXAMINE completed"]
@@ -511,6 +517,7 @@ async def test_caldav_upcoming_card_dedupe_memory_enrichment_and_imap_disabled(
                 "<d:displayname>Рабочий календарь</d:displayname>"
                 "</d:prop></d:propstat></d:response></d:multistatus>",
             )
+        assert b"<c:expand start=" in request.content
         return httpx.Response(207, text=_caldav_multistatus(ics_normal, ics_urgent))
 
     cfg = parse_config(
@@ -644,6 +651,17 @@ async def test_caldav_upcoming_card_dedupe_memory_enrichment_and_imap_disabled(
     assert len(published_cards) == 2
     assert len(reconcile_calls[-1]["active_dedupe_keys"]) == 2
 
+    assert by_urgency["normal"]["meeting"] == {
+        "starts_at": start_25m.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "attendees": ["Ольга"],
+    }
+    ics_normal = ics_normal.replace("CN=Ольга", "CN=Анна")
+    changed = await svc.poll_once({}, None)
+    assert changed["calendar_published"] == 1
+    assert published_cards[-1]["meeting"]["attendees"] == ["Анна"]
+    assert published_cards[-1]["dedupe_key"] == by_urgency["normal"]["dedupe_key"]
+    assert published_cards[-1]["revision_key"] != by_urgency["normal"]["revision_key"]
+
     with pytest.raises(ServiceError) as ro_err:
         await caldav._request_readonly("PUT", content=b"forbidden")
     assert ro_err.value.code == "caldav_read_only"
@@ -737,7 +755,9 @@ async def test_imap_strict_readonly_examine_body_peek_and_unseen_preserved(
     assert msg_item["uid"] == "101"
     assert msg_item["seen"] is False
 
-    read_out = await svc.mail_read({"uid": "101", "max_chars": 500})
+    read_out = await svc.mail_read(
+        {"uid": "101", "mailbox_ref": msg_item["mailbox_ref"], "max_chars": 500}
+    )
     assert read_out["uid"] == "101"
     assert read_out["seen"] is False
     assert "готовность релиза" in str(read_out["body"])
@@ -887,7 +907,7 @@ async def test_quiet_imap_poller_context_rules_memory_ledger_and_recall_guard(
     assert len(appended_units) == 2
 
     recorded_ids = {unit["external_id"] for unit in appended_units}
-    assert recorded_ids == {"imap:INBOX:201", "imap:INBOX:202"}
+    assert {item.rsplit(":", 1)[1] for item in recorded_ids} == {"201", "202"}
     assert all("serafima:recall:" not in unit["body_raw"] for unit in appended_units)
     assert all(card["urgency"] == "silent_status" for card in published_cards)
     assert all("\\Seen" not in entry["flags"] for entry in mailbox_messages.values())
@@ -1510,3 +1530,114 @@ async def test_partial_auth_failure_pauses_only_failing_channel_and_recovers(
         await plugin2.close()
         if run_task_2 is not None:
             await run_task_2
+
+
+@pytest.mark.asyncio
+async def test_mail_identity_scan_and_persisted_delivery(tmp_path: Path) -> None:
+    server_epoch = b"42"
+    username = "alice"
+    mailbox: dict[str, dict[str, Any]] = {}
+    for i in range(1, 5):
+        headers, raw = _raw_email(
+            sender="cto@example.org" if i == 2 else "news@example.org",
+            subject=f"letter {i}",
+            body="text",
+            message_id=f"<{i}@example.org>",
+        )
+        mailbox[str(i)] = {"flags": set(), "headers": headers, "raw": raw}
+
+    class Inbox(SpyImapConnection):
+        def response(self, code: str) -> tuple[str, list[bytes]]:
+            assert code == "UIDVALIDITY"
+            return code, [server_epoch]
+
+    attempts: list[dict[str, Any]] = []
+
+    async def publish(
+        payload: dict[str, Any], _context: CallContext | None
+    ) -> dict[str, Any]:
+        attempts.append(payload)
+        if len(attempts) == 1:
+            raise OSError("lost acknowledgement")
+        return {"ok": True}
+
+    store = MailCalendarStore(tmp_path)
+    store.open()
+
+    def connect() -> MailCalendarService:
+        cfg = parse_config(
+            {
+                "imap_host": "imap.example.org",
+                "imap_username": username,
+                "imap_enabled": True,
+                "caldav_enabled": False,
+                "important_senders": ["cto@example.org"],
+                "max_mail_per_poll": 1,
+            }
+        )
+        return MailCalendarService(
+            cfg,
+            CalDavClient(cfg),
+            ImapReadOnlyClient(cfg, connection_factory=lambda *_: Inbox(mailbox)),
+            store,
+            static_secret="test",
+            suggestions_publish=publish,
+        )
+
+    svc = connect()
+    original = (await svc.mail_search({"sender": "cto@example.org"}))["messages"][0]
+    await svc.poll_once({}, None)  # first page contains an uninteresting message
+    with pytest.raises(ServiceError, match="Не удалось доставить"):
+        await svc.poll_once({}, None)
+    mailbox["2"]["flags"].add("\\Seen")
+    store.close()
+    store.open()
+    restarted = connect()
+    await restarted.poll_once({}, None)
+    assert len(attempts) == 2 and attempts[0] == attempts[1]
+    assert original["mailbox_ref"] in attempts[-1]["actions"][0]["prompt"]
+    ref = {"uid": "2", "mailbox_ref": original["mailbox_ref"]}
+    assert (await restarted.mail_read(ref))["body"] == "text"
+    with pytest.raises(ServiceError) as legacy:
+        await restarted.mail_read({"uid": "2"})
+    assert legacy.value.code == "imap_unbound_uid"
+
+    for username, server_epoch in [("alice", b"43"), ("bob", b"42")]:
+        mailbox["2"]["flags"].clear()
+        changed = connect()
+        with pytest.raises(ServiceError) as stale:
+            await changed.mail_read(ref)
+        assert stale.value.code == "imap_mailbox_changed"
+        await changed.poll_once({}, None)
+        await changed.poll_once({}, None)
+        assert attempts[-1]["dedupe_key"] != attempts[0]["dedupe_key"]
+    assert len({p["dedupe_key"] for p in attempts}) == 3
+    store.close()
+
+
+def test_legacy_cache_migration_and_unexpanded_series(tmp_path: Path) -> None:
+    with sqlite3.connect(tmp_path / "mail_calendar.sqlite3") as conn:
+        conn.execute(
+            "CREATE TABLE alerted_meetings(meeting_key TEXT PRIMARY KEY, dedupe_key TEXT NOT NULL, alerted_at TEXT NOT NULL)"
+        )
+        conn.execute(
+            "INSERT INTO alerted_meetings VALUES ('event', 'key', 'yesterday')"
+        )
+        conn.execute(
+            "CREATE TABLE seen_mail_uids(folder TEXT, uid TEXT, seen_at TEXT, PRIMARY KEY(folder, uid))"
+        )
+        conn.execute("INSERT INTO seen_mail_uids VALUES ('INBOX', '123', 'yesterday')")
+    store = MailCalendarStore(tmp_path)
+    store.open()
+    assert not store.is_mail_seen("new-account", "123")
+    assert not store.is_meeting_alerted("event", "revision-a")
+    store.mark_meeting_alerted("event", "key", "revision-a")
+    store.close()
+    store.open()
+    assert store.is_meeting_alerted("event", "revision-a")
+    store.close()
+
+    ics = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:series\r\nDTSTART:20261123T120000Z\r\nRRULE:FREQ=WEEKLY\r\nEND:VEVENT\r\nEND:VCALENDAR"
+    with pytest.raises(ServiceError) as unexpanded:
+        parse_icalendar_events(ics, require_expanded=True)
+    assert unexpanded.value.code == "caldav_unexpanded_series"

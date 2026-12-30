@@ -1,6 +1,6 @@
 [project]
 name = "serafima-profile-local"
-version = "0.3.0b3"
+version = "1.0.0rc2"
 description = "Локальный интеграционный профиль Серафимы: personal-assistant и core-контур"
 authors = [{ name = "Serafima maintainers", email = "maintainers@example.org" }]
 requires-python = ">=3.13,<3.14"

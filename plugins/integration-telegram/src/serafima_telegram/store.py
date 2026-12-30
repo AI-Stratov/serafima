@@ -7,7 +7,8 @@ import sqlite3
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import cast
+from dataclasses import dataclass
+from typing import Literal, cast
 
 from serafima_plugin_api import JsonObject, ServiceError
 from serafima_plugin_sdk.sqlite_store import (
@@ -15,6 +16,17 @@ from serafima_plugin_sdk.sqlite_store import (
     immediate_transaction,
     open_plugin_sqlite,
 )
+
+
+type DeliveryKind = Literal["memory", "card"]
+
+
+@dataclass(frozen=True, slots=True)
+class PendingDelivery:
+    chat_id: str
+    message_id: int
+    kind: DeliveryKind
+    payload: JsonObject
 
 
 class TelegramStore:
@@ -80,6 +92,13 @@ class TelegramStore:
                 ON digest_messages (occurred_at DESC, message_id DESC)
                 """
             )
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS pending_deliveries (
+                    chat_id TEXT NOT NULL, message_id INTEGER NOT NULL,
+                    kind TEXT NOT NULL, payload TEXT NOT NULL,
+                    PRIMARY KEY (chat_id, message_id, kind)
+                )"""
+            )
             self._receipts.ensure_schema(conn, clear_stale_pending=True)
         self._conn = conn
 
@@ -105,21 +124,6 @@ class TelegramStore:
             return 0
         return int(cast(int, row["last_message_id"]))
 
-    def set_cursor(self, chat_id: str, last_message_id: int) -> None:
-        conn = self._require()
-        now_iso = datetime.now(UTC).isoformat()
-        with immediate_transaction(conn):
-            conn.execute(
-                """
-                INSERT INTO chat_cursors(chat_id, last_message_id, updated_at)
-                VALUES (?, ?, ?)
-                ON CONFLICT(chat_id) DO UPDATE SET
-                    last_message_id = MAX(chat_cursors.last_message_id, excluded.last_message_id),
-                    updated_at = excluded.updated_at
-                """,
-                (chat_id, int(last_message_id), now_iso),
-            )
-
     def save_message(
         self,
         *,
@@ -133,6 +137,7 @@ class TelegramStore:
         occurred_at_ms: int,
         mentioned: bool,
         message_url: str | None,
+        deliveries: Sequence[tuple[DeliveryKind, JsonObject]],
     ) -> bool:
         conn = self._require()
         now_iso = datetime.now(UTC).isoformat()
@@ -159,7 +164,48 @@ class TelegramStore:
                     now_iso,
                 ),
             )
-            return cursor.rowcount > 0
+            is_new = cursor.rowcount > 0
+            if is_new:
+                conn.executemany(
+                    "INSERT INTO pending_deliveries VALUES (?, ?, ?, ?)",
+                    [
+                        (chat_id, message_id, kind, json.dumps(payload))
+                        for kind, payload in deliveries
+                    ],
+                )
+            conn.execute(
+                """
+                INSERT INTO chat_cursors(chat_id, last_message_id, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(chat_id) DO UPDATE SET
+                    last_message_id = MAX(chat_cursors.last_message_id, excluded.last_message_id),
+                    updated_at = excluded.updated_at
+                """,
+                (chat_id, message_id, now_iso),
+            )
+
+            return is_new
+
+    def pending_deliveries(self, chat_id: str) -> list[PendingDelivery]:
+        rows = self._require().execute(
+            "SELECT message_id, kind, payload FROM pending_deliveries "
+            "WHERE chat_id = ? ORDER BY message_id, kind",
+            (chat_id,),
+        )
+        return [
+            PendingDelivery(
+                chat_id, row["message_id"], row["kind"], json.loads(row["payload"])
+            )
+            for row in rows
+        ]
+
+    def acknowledge(self, delivery: PendingDelivery) -> None:
+        conn = self._require()
+        with immediate_transaction(conn):
+            conn.execute(
+                "DELETE FROM pending_deliveries WHERE chat_id = ? AND message_id = ? AND kind = ?",
+                (delivery.chat_id, delivery.message_id, delivery.kind),
+            )
 
     def prune_old_messages(self, min_occurred_at_ms: int) -> int:
         conn = self._require()

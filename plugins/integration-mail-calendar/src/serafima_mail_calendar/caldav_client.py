@@ -276,7 +276,7 @@ def _parse_person(params: dict[str, str], value: str) -> CalendarPerson | None:
 
 
 def parse_icalendar_events(
-    ics_text: str, *, default_tz: str = "UTC"
+    ics_text: str, *, default_tz: str = "UTC", require_expanded: bool = False
 ) -> list[CalendarEvent]:
     events: list[CalendarEvent] = []
     in_event = False
@@ -293,6 +293,12 @@ def parse_icalendar_events(
         )
         if status == "CANCELLED":
             return
+        if require_expanded and ("RRULE" in props or "RDATE" in props):
+            raise ServiceError(
+                "caldav_unexpanded_series",
+                "Сервер не развернул повторяющиеся встречи в запрошенном периоде",
+                {},
+            )
         start_entry = props.get("DTSTART")
         if start_entry is None:
             return
@@ -444,7 +450,7 @@ def _build_calendar_query_xml(start: datetime, end: datetime) -> str:
     return (
         '<?xml version="1.0" encoding="utf-8" ?>'
         '<c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">'
-        "<d:prop><d:getetag/><c:calendar-data/></d:prop>"
+        f'<d:prop><d:getetag/><c:calendar-data><c:expand start="{start_str}" end="{end_str}"/></c:calendar-data></d:prop>'
         "<c:filter>"
         '<c:comp-filter name="VCALENDAR">'
         '<c:comp-filter name="VEVENT">'
@@ -746,7 +752,7 @@ class CalDavClient:
         events: list[CalendarEvent] = []
         for ics in blocks:
             for ev in parse_icalendar_events(
-                ics, default_tz=self._config.default_timezone
+                ics, default_tz=self._config.default_timezone, require_expanded=True
             ):
                 if ev.end < start_utc or ev.start > end_utc:
                     continue

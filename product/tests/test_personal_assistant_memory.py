@@ -261,6 +261,27 @@ async def test_personal_assistant_memory_end_to_end_replay_and_tombstone(
             "cc-canary-rule-token" in item["text"]
             for item in cast(list[JsonObject], cc_mem_after["items"])
         )
+        for index, enabled in enumerate((True, False, True)):
+            await invoke(
+                runtime,
+                "company_context",
+                "context.rules.toggle.v1",
+                {
+                    "request_id": f"cc-toggle-{index}",
+                    "rule_id": "cc-rule-canary",
+                    "enabled": enabled,
+                },
+            )
+            pack = await invoke(
+                runtime,
+                "memory_engine",
+                "memory.engine.query.v1",
+                {"query_text": "cc-canary-rule-token sample-web"},
+            )
+            assert (
+                any("cc-canary-rule-token" in item["text"] for item in pack["items"])
+                == enabled
+            )
     finally:
         await runtime.stop()
 

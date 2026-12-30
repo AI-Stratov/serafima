@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import cast
+from typing import Literal, cast
 
 from serafima_plugin_api import JsonObject, ServiceError
 from serafima_plugin_sdk.sqlite_store import (
@@ -16,7 +17,14 @@ from serafima_plugin_sdk.sqlite_store import (
 )
 
 _MAX_ALERTED_MEETINGS = 1024
-_MAX_SEEN_MAIL_UIDS = 2048
+
+
+@dataclass(frozen=True, slots=True)
+class PendingMailDelivery:
+    mailbox_ref: str
+    uid: str
+    kind: Literal["memory", "card"]
+    payload: JsonObject
 
 
 class MailCalendarStore:
@@ -50,13 +58,32 @@ class MailCalendarStore:
             )
             conn.execute(
                 """
-                CREATE TABLE IF NOT EXISTS seen_mail_uids (
-                    folder TEXT NOT NULL,
+                CREATE TABLE IF NOT EXISTS processed_mail (
+                    mailbox_ref TEXT NOT NULL,
                     uid TEXT NOT NULL,
                     seen_at TEXT NOT NULL,
-                    PRIMARY KEY (folder, uid)
+                    PRIMARY KEY (mailbox_ref, uid)
                 )
                 """
+            )
+            # Historical UID markers lack account and UIDVALIDITY; assigning them to a new
+            # mailbox could hide unrelated messages during the first scan.
+            conn.execute("DROP TABLE IF EXISTS seen_mail_uids")
+            if "revision" not in {
+                row[1] for row in conn.execute("PRAGMA table_info(alerted_meetings)")
+            }:
+                conn.execute("ALTER TABLE alerted_meetings ADD COLUMN revision TEXT")
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS imap_scan (
+                    singleton INTEGER PRIMARY KEY CHECK(singleton = 1), mailbox_ref TEXT NOT NULL,
+                    last_uid INTEGER NOT NULL
+                )"""
+            )
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS pending_mail (
+                    mailbox_ref TEXT NOT NULL, uid TEXT NOT NULL, kind TEXT NOT NULL,
+                    payload TEXT NOT NULL, PRIMARY KEY (mailbox_ref, uid, kind)
+                )"""
             )
             self._receipts.ensure_schema(conn, clear_stale_pending=True)
         self._conn = conn
@@ -128,24 +155,27 @@ class MailCalendarStore:
             }
         return cast(JsonObject, json.loads(cast(str, row["value"])))
 
-    def is_meeting_alerted(self, meeting_key: str) -> bool:
+    def is_meeting_alerted(self, meeting_key: str, revision: str) -> bool:
         conn = self._require()
         row = conn.execute(
-            "SELECT 1 FROM alerted_meetings WHERE meeting_key = ?",
-            (meeting_key,),
+            "SELECT 1 FROM alerted_meetings WHERE meeting_key = ? AND revision = ?",
+            (meeting_key, revision),
         ).fetchone()
         return row is not None
 
-    def mark_meeting_alerted(self, meeting_key: str, dedupe_key: str) -> None:
+    def mark_meeting_alerted(
+        self, meeting_key: str, dedupe_key: str, revision: str
+    ) -> None:
         conn = self._require()
         now_iso = datetime.now(UTC).isoformat()
         with immediate_transaction(conn):
             conn.execute(
                 """
-                INSERT OR IGNORE INTO alerted_meetings(meeting_key, dedupe_key, alerted_at)
-                VALUES (?, ?, ?)
+                INSERT INTO alerted_meetings(meeting_key, dedupe_key, alerted_at, revision)
+                VALUES (?, ?, ?, ?) ON CONFLICT(meeting_key) DO UPDATE SET
+                revision = excluded.revision, alerted_at = excluded.alerted_at
                 """,
-                (meeting_key, dedupe_key, now_iso),
+                (meeting_key, dedupe_key, now_iso, revision),
             )
             conn.execute(
                 """
@@ -159,35 +189,83 @@ class MailCalendarStore:
                 (_MAX_ALERTED_MEETINGS,),
             )
 
-    def is_mail_seen(self, folder: str, uid: str) -> bool:
+    def forget_closed_meetings(self, closed_keys: list[str]) -> None:
+        conn = self._require()
+        with immediate_transaction(conn):
+            conn.executemany(
+                "DELETE FROM alerted_meetings WHERE dedupe_key = ?",
+                [(key,) for key in closed_keys],
+            )
+
+    def scan_cursor(self) -> tuple[str, int] | None:
+        row = (
+            self._require()
+            .execute("SELECT mailbox_ref, last_uid FROM imap_scan WHERE singleton=1")
+            .fetchone()
+        )
+        return (row[0], row[1]) if row else None
+
+    def advance_scan(self, mailbox_ref: str, uid: str) -> None:
+        conn = self._require()
+        with immediate_transaction(conn):
+            conn.execute(
+                "INSERT OR REPLACE INTO imap_scan(singleton, mailbox_ref, last_uid) VALUES(1, ?, ?)",
+                (mailbox_ref, int(uid)),
+            )
+
+    def is_mail_seen(self, mailbox_ref: str, uid: str) -> bool:
         conn = self._require()
         row = conn.execute(
-            "SELECT 1 FROM seen_mail_uids WHERE folder = ? AND uid = ?",
-            (folder, uid),
+            "SELECT 1 FROM processed_mail WHERE mailbox_ref = ? AND uid = ?",
+            (mailbox_ref, uid),
         ).fetchone()
         return row is not None
 
-    def mark_mail_seen(self, folder: str, uid: str) -> None:
+    def pending_deliveries(self, mailbox_ref: str) -> list[PendingMailDelivery]:
+        rows = self._require().execute(
+            "SELECT uid, kind, payload FROM pending_mail WHERE mailbox_ref = ? ORDER BY rowid",
+            (mailbox_ref,),
+        )
+        return [
+            PendingMailDelivery(mailbox_ref, row[0], row[1], json.loads(row[2]))
+            for row in rows
+        ]
+
+    def acknowledge(self, item: PendingMailDelivery) -> None:
+        conn = self._require()
+        with immediate_transaction(conn):
+            conn.execute(
+                "DELETE FROM pending_mail WHERE mailbox_ref = ? AND uid = ? AND kind = ?",
+                (item.mailbox_ref, item.uid, item.kind),
+            )
+
+    def stage_mail(
+        self,
+        mailbox_ref: str,
+        uid: str,
+        *,
+        memory: JsonObject | None,
+        card: JsonObject | None,
+    ) -> None:
         conn = self._require()
         now_iso = datetime.now(UTC).isoformat()
         with immediate_transaction(conn):
-            conn.execute(
+            inserted = conn.execute(
                 """
-                INSERT OR IGNORE INTO seen_mail_uids(folder, uid, seen_at)
+                INSERT OR IGNORE INTO processed_mail(mailbox_ref, uid, seen_at)
                 VALUES (?, ?, ?)
                 """,
-                (folder, uid, now_iso),
+                (mailbox_ref, uid, now_iso),
             )
-            conn.execute(
-                """
-                DELETE FROM seen_mail_uids
-                WHERE rowid IN (
-                    SELECT rowid FROM seen_mail_uids
-                    ORDER BY rowid DESC
-                    LIMIT -1 OFFSET ?
-                )
-                """,
-                (_MAX_SEEN_MAIL_UIDS,),
+            if not inserted.rowcount:
+                return
+            conn.executemany(
+                "INSERT OR IGNORE INTO pending_mail VALUES (?, ?, ?, ?)",
+                [
+                    (mailbox_ref, uid, kind, json.dumps(payload))
+                    for kind, payload in (("memory", memory), ("card", card))
+                    if payload is not None
+                ],
             )
 
     def save_receipt(

@@ -32,7 +32,7 @@ from serafima_telegram.contracts import (
     validate_search_input,
     validate_status_input,
 )
-from serafima_telegram.store import TelegramStore
+from serafima_telegram.store import DeliveryKind, TelegramStore
 
 PluginCaller = Callable[[JsonObject, CallContext | None], Awaitable[JsonObject]]
 
@@ -80,12 +80,16 @@ def _matches_handle(text: str, handle: str) -> bool:
 def detect_urgent_reason(
     msg: TelegramMessage, mention_handles: Sequence[str]
 ) -> str | None:
+    if msg.outgoing:
+        return None
     if msg.mentioned:
         return "Упоминание в Telegram"
     for handle in mention_handles:
         if _matches_handle(msg.text, handle):
             return f"Упоминание {handle} в Telegram"[:200]
-    if "?" in msg.text or _QUESTION_MARKER_RE.search(msg.text) is not None:
+    if msg.private_incoming and (
+        "?" in msg.text or _QUESTION_MARKER_RE.search(msg.text) is not None
+    ):
         return "Прямой вопрос в Telegram"
     return None
 
@@ -215,20 +219,19 @@ class TelegramService:
         )
         return runtime
 
-    async def _record_message_memory(
+    def _message_memory(
         self,
         *,
         allowed_chat: AllowedChat,
         msg: TelegramMessage,
         sanitized_text: str,
-        context: CallContext | None,
-    ) -> bool:
+    ) -> JsonObject | None:
         if self._memory_ledger is None:
-            return False
+            return None
         if _contains_recall_tag(
             msg.text, sanitized_text, msg.chat_title, msg.sender_name, msg.message_url
         ):
-            return False
+            return None
         chat_label = allowed_chat.title or msg.chat_title or allowed_chat.chat_id
         sender = msg.sender_name or msg.sender_handle or "unknown"
         safe_chat = allowed_chat.dedupe_chat_key
@@ -236,7 +239,7 @@ class TelegramService:
             f"Telegram [{chat_label}] {sender}: {sanitized_text}", 2400
         )
         if not body:
-            return False
+            return None
         source_uri = (
             msg.message_url
             if msg.message_url
@@ -284,23 +287,18 @@ class TelegramService:
         }
         if author_id:
             payload["author_id"] = author_id[:200]
-        try:
-            await self._memory_ledger.append(payload, context)
-            return True
-        except Exception:
-            return False
+        return payload
 
-    async def _publish_urgent_card(
+    def _urgent_card(
         self,
         *,
         allowed_chat: AllowedChat,
         msg: TelegramMessage,
         sanitized_text: str,
         why_now: str,
-        context: CallContext | None,
-    ) -> bool:
+    ) -> JsonObject | None:
         if self._suggestions_publish is None:
-            return False
+            return None
         chat_label = allowed_chat.title or msg.chat_title or allowed_chat.chat_id
         sender = msg.sender_name or msg.sender_handle or "unknown"
         safe_chat = allowed_chat.dedupe_chat_key
@@ -350,18 +348,39 @@ class TelegramService:
             "actions": cast(list[JsonValue], actions),
             "update_quiet_summary": False,
         }
-        try:
-            await self._suggestions_publish(card_payload, context)
-            return True
-        except Exception:
-            return False
+        return card_payload
 
-    async def _ingest_batch(
+    async def _deliver_pending(
+        self, chats: Sequence[AllowedChat], context: CallContext | None
+    ) -> tuple[int, int]:
+        recorded = published = 0
+        for chat in chats:
+            for item in self._store.pending_deliveries(chat.chat_id):
+                try:
+                    if item.kind == "memory" and self._memory_ledger is not None:
+                        await self._memory_ledger.append(item.payload, context)
+                        recorded += 1
+                    elif (
+                        item.kind == "card"
+                        and chat.mode == "urgent"
+                        and self._suggestions_publish is not None
+                    ):
+                        await self._suggestions_publish(item.payload, context)
+                        published += 1
+                except Exception as exc:
+                    raise ServiceError(
+                        "telegram_delivery_failed",
+                        "Не удалось доставить сообщение из Telegram",
+                        {},
+                    ) from exc
+                self._store.acknowledge(item)
+        return recorded, published
+
+    def _ingest_batch(
         self,
         messages: Sequence[TelegramMessage],
         *,
         runtime: _RuntimeSnapshot,
-        context: CallContext | None,
     ) -> dict[str, int]:
         allowed_map = {chat.chat_id: chat for chat in runtime.allowed_chats}
         stats = {
@@ -381,6 +400,23 @@ class TelegramService:
                 continue
             chat_title = allowed_chat.title or msg.chat_title or allowed_chat.chat_id
             sender_name = msg.sender_name or msg.sender_handle or "unknown"
+            deliveries: list[tuple[DeliveryKind, JsonObject]] = []
+            memory = self._message_memory(
+                allowed_chat=allowed_chat, msg=msg, sanitized_text=sanitized_text
+            )
+            if memory is not None:
+                deliveries.append(("memory", memory))
+            if allowed_chat.mode == "urgent":
+                reason = detect_urgent_reason(msg, runtime.mention_handles)
+                if reason:
+                    card = self._urgent_card(
+                        allowed_chat=allowed_chat,
+                        msg=msg,
+                        sanitized_text=sanitized_text,
+                        why_now=reason,
+                    )
+                    if card is not None:
+                        deliveries.append(("card", card))
             is_new = self._store.save_message(
                 chat_id=allowed_chat.chat_id,
                 message_id=msg.message_id,
@@ -392,34 +428,13 @@ class TelegramService:
                 occurred_at_ms=msg.occurred_at_ms,
                 mentioned=msg.mentioned,
                 message_url=msg.message_url,
+                deliveries=deliveries,
             )
-            self._store.set_cursor(allowed_chat.chat_id, msg.message_id)
             if not is_new:
                 stats["skipped_duplicate"] += 1
                 continue
             stats["ingested"] += 1
 
-            recorded = await self._record_message_memory(
-                allowed_chat=allowed_chat,
-                msg=msg,
-                sanitized_text=sanitized_text,
-                context=context,
-            )
-            if recorded:
-                stats["memory_recorded"] += 1
-
-            if allowed_chat.mode == "urgent":
-                reason = detect_urgent_reason(msg, runtime.mention_handles)
-                if reason is not None:
-                    published = await self._publish_urgent_card(
-                        allowed_chat=allowed_chat,
-                        msg=msg,
-                        sanitized_text=sanitized_text,
-                        why_now=reason,
-                        context=context,
-                    )
-                    if published:
-                        stats["urgent_published"] += 1
         return stats
 
     async def ingest_messages(
@@ -428,7 +443,10 @@ class TelegramService:
         context: CallContext | None = None,
     ) -> JsonObject:
         runtime = self._sync_runtime()
-        stats = await self._ingest_batch(messages, runtime=runtime, context=context)
+        stats = self._ingest_batch(messages, runtime=runtime)
+        stats["memory_recorded"], stats["urgent_published"] = (
+            await self._deliver_pending(runtime.allowed_chats, context)
+        )
         return cast(JsonObject, stats)
 
     async def _notify_task(self, action: str, context: CallContext | None) -> None:
@@ -488,6 +506,9 @@ class TelegramService:
                 "memory_recorded": 0,
                 "dropped_disallowed": 0,
             }
+            totals["memory_recorded"], totals["urgent_published"] = (
+                await self._deliver_pending(runtime.allowed_chats, context)
+            )
             for chat in runtime.allowed_chats:
                 min_id = self._store.get_cursor(chat.chat_id)
                 fetched = await self._client.fetch_messages(
@@ -496,12 +517,11 @@ class TelegramService:
                     limit=self._config.max_messages_per_chat,
                 )
                 totals["polled_chats"] += 1
-                batch_stats = await self._ingest_batch(
-                    fetched, runtime=runtime, context=context
-                )
+                batch_stats = self._ingest_batch(fetched, runtime=runtime)
                 totals["ingested"] += batch_stats["ingested"]
-                totals["urgent_published"] += batch_stats["urgent_published"]
-                totals["memory_recorded"] += batch_stats["memory_recorded"]
+                recorded, published = await self._deliver_pending((chat,), context)
+                totals["memory_recorded"] += recorded
+                totals["urgent_published"] += published
                 totals["dropped_disallowed"] += batch_stats["dropped_disallowed"]
 
             retention_cutoff = self._now() - timedelta(

@@ -7,9 +7,12 @@ import json
 import ssl
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, cast
 
 from serafima_plugin_api import JsonObject, ServiceError
+
+from .contracts.action_gate import ActionNotAppliedError
 
 if TYPE_CHECKING:
     import httpx
@@ -69,7 +72,7 @@ class RotatingBearerJsonClient:
             try:
                 verify = ssl.create_default_context(cafile=ca_file)
             except (OSError, ssl.SSLError, ValueError) as exc:
-                raise ServiceError(
+                raise ActionNotAppliedError(
                     f"{self._prefix}_tls_config",
                     f"Не удалось загрузить сертификат CA для {self._label}",
                     {},
@@ -136,13 +139,13 @@ class RotatingBearerJsonClient:
         to_close: list[httpx.AsyncClient] = []
         async with self._client_lock:
             if not self._opened:
-                raise ServiceError(
+                raise ActionNotAppliedError(
                     f"{self._prefix}_unavailable",
                     f"Клиент {self._label} не запущен",
                     {},
                 )
             if not self._base_url or not self._token:
-                raise ServiceError(
+                raise ActionNotAppliedError(
                     f"{self._prefix}_not_configured",
                     f"Сначала задай адрес {self._label} и токен доступа",
                     {},
@@ -205,34 +208,46 @@ class RotatingBearerJsonClient:
                             {},
                         )
                     if status == 401:
-                        raise ServiceError(
+                        raise ActionNotAppliedError(
                             f"{self._prefix}_auth_failed",
                             f"Сервер {self._label} не принял токен доступа",
-                            {},
+                            {"http_status": status},
                         )
                     if status == 403:
-                        raise ServiceError(
+                        raise ActionNotAppliedError(
                             f"{self._prefix}_access_denied",
                             f"Нет доступа к ресурсу {self._label}",
-                            {},
+                            {"http_status": status},
                         )
                     if status == 404:
-                        raise ServiceError(
+                        raise ActionNotAppliedError(
                             f"{self._prefix}_not_found",
                             f"Ресурс {self._label} не найден",
-                            {},
+                            {"http_status": status},
                         )
                     if status == 429:
-                        raise ServiceError(
+                        raise ActionNotAppliedError(
                             f"{self._prefix}_rate_limited",
                             f"Сервер {self._label} ограничил частоту запросов",
-                            {},
+                            {"http_status": status},
                         )
                     if status >= 400:
-                        raise ServiceError(
+                        error_type = (
+                            ActionNotAppliedError
+                            if status
+                            in (
+                                HTTPStatus.BAD_REQUEST,
+                                HTTPStatus.METHOD_NOT_ALLOWED,
+                                HTTPStatus.CONFLICT,
+                                HTTPStatus.PRECONDITION_FAILED,
+                                HTTPStatus.UNPROCESSABLE_ENTITY,
+                            )
+                            else ServiceError
+                        )
+                        raise error_type(
                             f"{self._prefix}_unavailable",
                             f"Сервер {self._label} вернул HTTP {status}",
-                            {},
+                            {"http_status": status},
                         )
                     content_length = response.headers.get("content-length")
                     if content_length is not None and content_length.isdigit():
@@ -252,6 +267,16 @@ class RotatingBearerJsonClient:
                         raw_buf.extend(chunk)
         except ServiceError:
             raise
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout) as exc:
+            raise ActionNotAppliedError(
+                (
+                    f"{self._prefix}_timeout"
+                    if isinstance(exc, httpx.TimeoutException)
+                    else f"{self._prefix}_unavailable"
+                ),
+                f"Не удалось установить соединение с {self._label}",
+                {},
+            ) from exc
         except httpx.TimeoutException as exc:
             raise ServiceError(
                 f"{self._prefix}_timeout",

@@ -23,6 +23,7 @@ from serafima_plugin_sdk.action_gate import (
 )
 from serafima_plugin_sdk.contracts.action_gate import (
     ActionDraft,
+    ActionNotAppliedError,
     action_content_hash,
     parse_action_gate_policy,
     validate_action_gate_response,
@@ -509,7 +510,7 @@ async def test_direct_mode_and_atomic_concurrent_reservation(tmp_path: Path) -> 
         entered.set()
         await release.wait()
         if fail_once:
-            raise ServiceError("unavailable", "network error", {})
+            raise ActionNotAppliedError("access_denied", "denied before write", {})
         return {"status": "ok", "award_id": calls}
 
     try:

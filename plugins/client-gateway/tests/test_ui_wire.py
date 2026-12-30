@@ -430,12 +430,15 @@ async def test_more_than_eight_concurrent_rejected(tmp_path, monkeypatch):
     session = UiSession(ws, env, build_ui_hello("ui-gw-test", None))
     try:
         run_task = asyncio.create_task(session.run())
-        while not state["started"]:
-            await asyncio.sleep(0.001)
-        await asyncio.sleep(0.02)
-        responses = [json.loads(item) for item in ws.sent[1:]]
-        rejected = [item for item in responses if item.get("rpc_id") == "r99"]
-        assert rejected and rejected[0]["error"]["code"] == "bad_request"
+        async with asyncio.timeout(5):
+            while not any(
+                json.loads(frame).get("rpc_id") == "r99" for frame in ws.sent
+            ):
+                await asyncio.sleep(0.001)
+        rejected = next(
+            item for item in map(json.loads, ws.sent) if item.get("rpc_id") == "r99"
+        )
+        assert rejected["error"]["code"] == "bad_request"
         assert ws.closed is None
         blocked.set()
         await asyncio.wait_for(run_task, 5)

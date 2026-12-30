@@ -2,6 +2,7 @@ import type {
   ActionGateResponse,
   ConfluenceSourceStatus,
   ContextRule,
+  CustomThemePack,
   OutboxCommand,
   DiagnosticEntry,
   GitLabSourceStatus,
@@ -15,6 +16,7 @@ import type {
   TelegramFullSourceStatus,
   TelegramSourceStatus,
   TextTurnRecord,
+  ThemeCatalogResponse,
   TrayFeedResponse,
   TrayRuntimeState,
   TrayTransport,
@@ -70,6 +72,11 @@ export function createTauriTrayTransport(): TrayTransport {
   return {
     getState: () => invoke<TrayRuntimeState>('ui_tray_state'),
     getFeed: () => invoke<TrayFeedResponse>('ui_tray_feed'),
+    connections: {
+      list: () => invoke('ui_tray_connections_list'),
+      read: view => invoke('ui_tray_connection_read', {view}),
+      apply: (view, actionId, input, expectedRevision) => invoke('ui_tray_connection_apply', {view, actionId, input, expectedRevision}),
+    },
     getSources: () => invoke<SourcesStatus>('ui_tray_sources_status'),
     saveTelegram: input => invoke<TelegramSourceStatus>('ui_tray_telegram_save', {input}),
     saveGitLab: ({base_url, token, expected_revision}) =>
@@ -83,10 +90,12 @@ export function createTauriTrayTransport(): TrayTransport {
         expectedRevision: expected_revision,
       }),
     checkGitLab: () => invoke<Record<string, unknown>>('ui_tray_gitlab_check'),
-    configureGitLabWatch: ({enabled, url, expected_revision}) =>
+    confirmGitLabReview: (inboxId, expectedRevision) => invoke('ui_tray_gitlab_confirm', {inboxId, expectedRevision}),
+    configureGitLabWatch: ({enabled, url, scope, expected_revision}) =>
       invoke<GitLabSourceStatus>('ui_tray_gitlab_watch', {
         enabled,
         url,
+        scope,
         expectedRevision: expected_revision,
       }),
     saveJira: input => invoke<JiraSourceStatus>('ui_tray_jira_save', {input}),
@@ -194,17 +203,11 @@ export function createTauriTrayTransport(): TrayTransport {
       const res = await invoke<{rule: ContextRule}>('ui_tray_rule_upsert', {input: payload});
       return res.rule;
     },
-    savePrefs: prefs =>
-      invoke('ui_tray_save_prefs', {
-        input: {
-          hotkey: prefs.hotkey,
-          sound_enabled: prefs.sound_enabled,
-          autostart: prefs.autostart,
-          theme: prefs.theme,
-          widget_enabled: prefs.widget_enabled ?? null,
-          mic_device: prefs.mic_device ?? null,
-        },
-      }),
+    savePrefs: input => invoke('ui_tray_save_prefs', {input}),
+    listThemes: refresh => invoke<ThemeCatalogResponse>('ui_tray_themes_list', {refresh: Boolean(refresh)}),
+    importTheme: rawJson => invoke<CustomThemePack>('ui_tray_theme_import', {rawJson}),
+    deleteTheme: themeId => invoke<ThemeCatalogResponse>('ui_tray_theme_delete', {themeId}),
+    openThemesDir: () => invoke<void>('ui_tray_open_themes_dir'),
     micDevices: () => invoke<string[]>('ui_tray_mic_devices'),
     micStart: () => invoke<number | null>('ui_tray_mic_start'),
     micCancel: session => invoke<void>('ui_tray_mic_cancel', {session}),
@@ -262,12 +265,14 @@ export function createTauriTrayTransport(): TrayTransport {
         'tray://feed',
         'tray://connection',
         'tray://prefs',
+        'tray://themes',
         'tray://hotkey',
         'tray://sources-changed',
         'tray://settings-tab',
         'tray://mic-ended',
         'tray://quiet-hour',
         'tray://opened',
+        'tray://focus-card',
         'ui://text-event',
       ];
       const settled = await Promise.allSettled(

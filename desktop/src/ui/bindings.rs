@@ -73,6 +73,15 @@ pub struct CatalogState {
     pub instance_ids: Vec<String>,
 }
 
+impl CatalogState {
+    pub fn host_epoch(&self) -> Result<&str, UiError> {
+        self.value["host_epoch"]
+            .as_str()
+            .filter(|epoch| !epoch.is_empty())
+            .ok_or_else(|| UiError::new("bad_catalog", "В каталоге нет идентификатора запущенного сервера."))
+    }
+}
+
 pub fn validate(
     ctx: &BridgeCtx,
     config: &UiConfig,

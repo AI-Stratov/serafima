@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import json
 import re
 from collections.abc import Awaitable, Callable
 from datetime import datetime
+from enum import StrEnum
 from typing import cast
 
 from serafima_plugin_api import CallContext, JsonObject, JsonValue, ServiceError
@@ -19,7 +22,7 @@ from serafima_plugin_sdk.action_gate import (
     RewriterCallback,
 )
 from serafima_plugin_sdk.clients.memory import MemoryLedgerClient
-from serafima_plugin_sdk.contracts.action_gate import ActionDraft
+from serafima_plugin_sdk.contracts.action_gate import ActionDraft, ActionNotAppliedError
 from serafima_plugin_sdk.contracts.memory import MEMORY_RECALL_TAG_PREFIX
 
 from serafima_sentry.connection import ManagedSentryConnectionStore
@@ -181,6 +184,52 @@ def _issue_urgency(
     return "silent_status", "Повторяющаяся ошибка ниже порога тревоги"
 
 
+class SignalOrigin(StrEnum):
+    NEW = "new"
+    REGRESSED = "regressed"
+    OBSERVED = "observed"
+
+
+def _signal_revision(
+    issue: JsonObject, config: SentryConfig, fingerprint: str, origin: SignalOrigin
+) -> tuple[str | None, str, str]:
+    regressed = origin is SignalOrigin.REGRESSED
+    urgency, reason = _issue_urgency(
+        issue, config, is_new=origin is SignalOrigin.NEW, is_regressed=regressed
+    )
+    status = str(issue.get("status") or "").strip().lower()
+    substatus = str(issue.get("substatus") or "").strip().lower()
+    seed = (
+        f"{fingerprint}|{status}|{substatus}|{regressed}|{urgency or 'skip'}|{reason}"
+    )
+    return (
+        urgency,
+        reason,
+        f"rev-{hashlib.sha256(seed.encode('utf-8')).hexdigest()[:24]}",
+    )
+
+
+def _signal_origin(
+    issue: JsonObject, prev: JsonObject | None, config: SentryConfig, fingerprint: str
+) -> SignalOrigin:
+    if _is_regressed_issue(issue, prev):
+        return SignalOrigin.REGRESSED
+    if prev is None:
+        return SignalOrigin.NEW
+    stored = prev.get("first_signal")
+    if isinstance(stored, str):
+        return SignalOrigin(stored)
+    # Older databases stored only the card revision. Recover its classification
+    # when the issue is unchanged, preserving dismissals and snoozes on upgrade.
+    for candidate in SignalOrigin:
+        if (
+            _signal_revision(issue, config, fingerprint, candidate)[2]
+            == prev["revision_key"]
+        ):
+            return candidate
+    return SignalOrigin.OBSERVED
+
+
 def _issue_summary_text(issue: JsonObject) -> str:
     project = str(issue.get("project_slug") or "sentry")
     level = str(issue.get("level") or "error")
@@ -235,6 +284,7 @@ class SentryService:
         action_gate_rewriter: RewriterCallback | None = None,
         now_fn: Callable[[], datetime] | None = None,
     ) -> None:
+        self._poll_lock = asyncio.Lock()
         self._config = config
         self._client = client
         self._store = store
@@ -549,6 +599,7 @@ class SentryService:
             if update_receipt is None:
                 return {"found": False, "receipt": None}
             return {"found": True, "receipt": update_receipt}
+        self._action_gate_store.check_unconfirmed_dispatch(request_id)
         poll_cached = self._store.lookup_receipt(f"poll:{request_id}")
         if poll_cached["found"]:
             return poll_cached
@@ -575,6 +626,12 @@ class SentryService:
     async def poll_once(
         self, payload: JsonObject, context: CallContext | None
     ) -> JsonObject:
+        async with self._poll_lock:
+            return await self._poll_once(payload, context)
+
+    async def _poll_once(
+        self, payload: JsonObject, context: CallContext | None
+    ) -> JsonObject:
         request_id = validate_poll_input(payload)
         poll_key = f"poll:{request_id}" if request_id is not None else None
         if poll_key is not None:
@@ -582,7 +639,7 @@ class SentryService:
             if cached["found"]:
                 return cast(JsonObject, cached["receipt"])
 
-        _, organization, projects, _, _ = self._sync_runtime()
+        base_url, organization, projects, _, _ = self._sync_runtime()
         if not organization:
             result: JsonObject = {
                 "polled": 0,
@@ -599,18 +656,25 @@ class SentryService:
         try:
             fetched: list[JsonObject] = []
             seen_in_poll: set[str] = set()
-            truncated = False
+            complete_scopes: list[str | None] = []
+            cursors: dict[str, str | None] = {}
             targets: list[str | None] = list(projects) if projects else [None]
             for project_slug in targets:
-                batch = await self._client.list_issues(
+                scope = json.dumps(
+                    [base_url, organization, project_slug, self._config.poll_query]
+                )
+                cursor = self._store.poll_cursor(scope)
+                page = await self._client.issues_page(
                     organization,
                     project=project_slug,
                     query=self._config.poll_query,
                     limit=self._config.max_issues_per_poll,
+                    cursor=cursor,
                 )
-                if len(batch) >= self._config.max_issues_per_poll:
-                    truncated = True
-                for item in batch:
+                cursors[scope] = page.next_cursor
+                if cursor is None and page.complete:
+                    complete_scopes.append(project_slug)
+                for item in page.issues:
                     item_id = cast(str, item["issue_id"])
                     if item_id not in seen_in_poll:
                         seen_in_poll.add(item_id)
@@ -619,14 +683,13 @@ class SentryService:
             published = 0
             skipped_silent = 0
             resolved_count = 0
-            active_dedupe_keys: list[str] = []
+            active_by_project: dict[str, list[str]] = {}
 
             for issue in fetched:
                 issue_id = cast(str, issue["issue_id"])
                 short_id = str(issue.get("short_id") or issue_id)
                 dedupe_key = f"sentry:{issue_id}"
                 status = str(issue.get("status") or "").strip().lower()
-                substatus = str(issue.get("substatus") or "").strip().lower()
                 level = str(issue.get("level") or "").strip().lower()
                 count = int(cast(int, issue.get("count") or 0))
                 last_seen = str(issue.get("last_seen") or "")
@@ -656,24 +719,10 @@ class SentryService:
                             pass
                     continue
 
-                is_new = prev is None
-                is_regressed = _is_regressed_issue(issue, prev)
-                urgency, why_now = _issue_urgency(
-                    issue,
-                    self._config,
-                    is_new=is_new,
-                    is_regressed=is_regressed,
+                origin = _signal_origin(issue, prev, self._config, fingerprint)
+                urgency, why_now, revision_key = _signal_revision(
+                    issue, self._config, fingerprint, origin
                 )
-
-                rev_seed = (
-                    f"{fingerprint}|{status}|{substatus}|{is_regressed}"
-                    f"|{urgency or 'skip'}|{why_now}"
-                )
-                revision_digest = hashlib.sha256(rev_seed.encode("utf-8")).hexdigest()[
-                    :24
-                ]
-                revision_key = f"rev-{revision_digest}"
-
                 self._store.upsert_seen_issue(
                     issue_id=issue_id,
                     status=status or "unresolved",
@@ -683,17 +732,25 @@ class SentryService:
                     fingerprint=fingerprint,
                     revision_key=revision_key,
                     is_unhandled=is_unhandled,
+                    first_signal=origin.value,
                 )
 
                 if urgency is None:
                     skipped_silent += 1
                     continue
 
-                active_dedupe_keys.append(dedupe_key)
+                project_key = (
+                    str(issue.get("project_slug") or organization).strip().lower()
+                )
+                active_by_project.setdefault(project_key, []).append(dedupe_key)
                 if urgency in {"normal", "urgent"}:
                     await self._record_issue_memory(
                         issue,
-                        kind="issue_regressed" if is_regressed else "issue_poll",
+                        kind=(
+                            "issue_regressed"
+                            if origin is SignalOrigin.REGRESSED
+                            else "issue_poll"
+                        ),
                         urgency=urgency,
                         context=context,
                     )
@@ -701,11 +758,6 @@ class SentryService:
                 if self._suggestions_publish is None:
                     continue
 
-                project_key = (
-                    str(issue.get("project_slug") or organization or "sentry")
-                    .strip()
-                    .lower()
-                )
                 title_text = str(issue.get("title") or short_id)
                 permalink = str(issue.get("permalink") or "")
                 card_title = f"{short_id}: {title_text}"[:80]
@@ -739,26 +791,42 @@ class SentryService:
                 try:
                     await self._suggestions_publish(card_payload, context)
                     published += 1
-                except Exception:
-                    pass
+                except Exception as exc:
+                    raise ServiceError(
+                        "sentry_publish_failed",
+                        "Не удалось доставить сигнал Sentry",
+                        {},
+                    ) from exc
 
             reconciled: int | None = None
-            if self._suggestions_reconcile is not None and not truncated:
-                try:
+            if self._suggestions_reconcile is not None:
+                scopes = (
+                    [None] if len(complete_scopes) == len(targets) else complete_scopes
+                )
+                for project in scopes:
+                    active = (
+                        [key for keys in active_by_project.values() for key in keys]
+                        if project is None
+                        else active_by_project.get(project.lower(), [])
+                    )
                     rec_out = await self._suggestions_reconcile(
                         {
                             "source_kind": "sentry",
-                            "active_dedupe_keys": cast(
-                                list[JsonValue], active_dedupe_keys
-                            ),
+                            "active_dedupe_keys": list(active),
                             "state": "acted",
+                            **(
+                                {"project_key": project.lower()}
+                                if project is not None
+                                else {}
+                            ),
                         },
                         context,
                     )
-                    reconciled = int(cast(int, rec_out.get("closed") or 0))
-                except Exception:
-                    reconciled = 0
+                    reconciled = (reconciled or 0) + int(
+                        cast(int, rec_out.get("closed") or 0)
+                    )
 
+            self._store.save_poll_cursors(cursors)
             result = {
                 "polled": len(fetched),
                 "published": published,
@@ -826,7 +894,7 @@ class SentryService:
         async def _execute_update(draft: ActionDraft) -> JsonObject:
             _, _, _, _, current_write_enabled = self._sync_runtime()
             if not current_write_enabled:
-                raise ServiceError(
+                raise ActionNotAppliedError(
                     "sentry_write_disabled",
                     "Запись в Sentry отключена в локальной настройке подключения"
                     " (write_enabled=false). Это локальное ограничение не определяет"

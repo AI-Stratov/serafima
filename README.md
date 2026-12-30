@@ -35,8 +35,11 @@ product/.venv/bin/python scripts/run-personal-assistant-demo.py --smoke
 - `SERAFIMA_OVERLAY_MODULE` (например `my_overlay.overlay`) с опциональными функциями:
   - `get_overlay_defaults() -> Mapping[str, str]` - дефолтные переменные окружения (не перезаписывают явно заданные `os.environ`);
   - `get_overlay_knowledge_dir() -> Path | None` - каталог знаний для безопасного досеивания в `SERAFIMA_KNOWLEDGE_DIR` без перезаписи существующих файлов;
-  - `get_overlay_plugins() -> Sequence[tuple[str, Provider]]` - дополнительные плагины, передаваемые в `build_personal_assistant_profile(..., extra_plugins=...)` и изолируемые в отдельных `failure_areas`.
+  - `get_overlay_plugins()` возвращает записи `(instance_id, Provider)` или `(instance_id, Provider, bindings)`. В `bindings` имя зависимости плагина связывается с экземпляром профиля. Каждый дополнительный экземпляр запускается в отдельной `failure_area`.
+
 - `SERAFIMA_OVERLAY_DIR` в `scripts/deploy-personal-pi.sh` - синхронизация и установка overlay-пакета и его `knowledge/` на Raspberry Pi.
+
+Чтобы подключение появилось в трее, объявите в пакете представление `cabinet.view` с группой `connections` и рендерером `form.v0`. Установите пакет в окружение хоста, включите его фабрику в профиль и перезапустите хост. При открытии раздела «Настройки → Подключения» трей получит название, поля, запрос чтения и действия из опубликованной формы. [Пример GitLab](plugins/integration-gitlab/src/serafima_gitlab/resources/cabinet.toml) · [Контракт формы](plugins/ui-catalog/src/serafima_ui_catalog/resources/docs/usage/basics.md)
 
 ## См. также
 

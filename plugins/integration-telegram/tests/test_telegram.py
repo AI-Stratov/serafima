@@ -55,7 +55,7 @@ from serafima_telegram.plugin import (
     create_assistant,
     create_assistant_with_memory,
 )
-from serafima_telegram.service import TelegramService
+from serafima_telegram.service import TelegramService, detect_urgent_reason
 from serafima_telegram.session_backends import create_session_backend
 from serafima_telegram.store import TelegramStore
 
@@ -562,19 +562,17 @@ async def test_urgent_vs_digest_modes_suggestions_memory_and_recall_guard(
     assert out == {
         "polled_chats": 2,
         "ingested": 5,
-        "urgent_published": 3,
+        "urgent_published": 1,
         "memory_recorded": 4,
         "dropped_disallowed": 0,
     }
 
     assert [e["action"] for e in task_events] == ["start", "finish"]
 
-    assert len(published_cards) == 3
+    assert len(published_cards) == 1
     dedupe_keys = [card["dedupe_key"] for card in published_cards]
     assert dedupe_keys == [
         "telegram:-100100:101",
-        "telegram:-100100:102",
-        "telegram:-100100:104",
     ]
     for card in published_cards:
         assert card["source_kind"] == "telegram"
@@ -1152,6 +1150,7 @@ async def test_telethon_readonly_client_with_mocked_telethon(
             min_id: int = 0,
             limit: int = 50,
             search: str | None = None,
+            reverse: bool = False,
         ) -> Any:
             _ = (entity, min_id, limit, search)
             sender = SimpleNamespace(
@@ -1208,3 +1207,63 @@ async def test_telethon_readonly_client_with_mocked_telethon(
     with pytest.raises(ServiceError) as missing:
         await client.check_connection()
     assert missing.value.code == "telegram_backend_unavailable"
+
+
+@pytest.mark.asyncio
+async def test_pending_mention_retried_after_restart_and_cursor_advance(
+    tmp_path: Path,
+) -> None:
+    now = datetime.now(UTC)
+    message = TelegramMessage(
+        "-100123", 12, "@owner на связи?", int(now.timestamp() * 1000)
+    )
+    cfg = TelegramConfig(
+        allowed_chats=(AllowedChat("-100123", "urgent"),), mention_handles=("@owner",)
+    )
+    store = TelegramStore(tmp_path)
+    store.open()
+    seen: list[JsonObject] = []
+
+    async def fail_once(
+        payload: JsonObject, _context: CallContext | None
+    ) -> JsonObject:
+        seen.append(payload)
+        if len(seen) == 1:
+            raise OSError("notification service restarted")
+        return {"ok": True}
+
+    first = TelegramService(
+        cfg,
+        FakeTelegramReader({"-100123": [message]}),
+        store,
+        suggestions_publish=fail_once,
+    )
+    with pytest.raises(ServiceError, match="Не удалось доставить"):
+        await first.poll_once({}, None)
+    assert store.get_cursor("-100123") == 12
+    store.close()
+    store.open()
+    restarted = TelegramService(
+        cfg, FakeTelegramReader({}), store, suggestions_publish=fail_once
+    )
+    assert (await restarted.poll_once({}, None))["urgent_published"] == 1
+    assert (await restarted.poll_once({}, None))["urgent_published"] == 0
+    assert seen[0] == seen[1]
+    store.close()
+
+
+def test_only_addressed_questions_interrupt_owner() -> None:
+    text = "Маша, как дела?"
+    assert detect_urgent_reason(TelegramMessage("-100123", 1, text, 0), ()) is None
+    assert (
+        detect_urgent_reason(
+            TelegramMessage("123", 2, text, 0, private_incoming=True), ()
+        )
+        == "Прямой вопрос в Telegram"
+    )
+    assert (
+        detect_urgent_reason(
+            TelegramMessage("-100123", 3, "@owner?", 0, outgoing=True), ("@owner",)
+        )
+        is None
+    )

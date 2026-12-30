@@ -1,0 +1,6 @@
+{
+  "strip": {"label": "Строка", "width": 224, "height": 48, "glassRadius": 20, "matteRadius": 12},
+  "card": {"label": "Карточка", "width": 280, "height": 108, "glassRadius": 23, "matteRadius": 18},
+  "square": {"label": "Квадрат", "width": 160, "height": 160, "glassRadius": 26, "matteRadius": 18},
+  "overview": {"label": "Обзор", "width": 344, "height": 184, "glassRadius": 23, "matteRadius": 18}
+}

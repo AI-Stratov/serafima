@@ -477,6 +477,7 @@ def validate_mail_search_input(payload: object) -> MailSearchInput:
 
 @dataclass(frozen=True)
 class MailReadInput:
+    mailbox_ref: str | None
     uid: str
     folder: str | None
     max_chars: int
@@ -485,7 +486,7 @@ class MailReadInput:
 def validate_mail_read_input(payload: object) -> MailReadInput:
     if not isinstance(payload, dict):
         raise _bad_request("input должен быть объектом")
-    unknown = set(payload) - {"uid", "folder", "max_chars"}
+    unknown = set(payload) - {"uid", "folder", "max_chars", "mailbox_ref"}
     if unknown:
         raise _bad_request(f"неизвестные поля input: {', '.join(sorted(unknown))}")
     raw_uid = payload.get("uid")
@@ -509,7 +510,15 @@ def validate_mail_read_input(payload: object) -> MailReadInput:
     ):
         raise _bad_request("max_chars должен быть целым числом 100..16000")
 
-    return MailReadInput(uid=uid, folder=folder, max_chars=max_chars)
+    mailbox_ref = payload.get("mailbox_ref")
+    if mailbox_ref is not None and (
+        not isinstance(mailbox_ref, str)
+        or re.fullmatch(r"[a-f0-9]{64}", mailbox_ref) is None
+    ):
+        raise _bad_request("Некорректный mailbox_ref из результата поиска")
+    return MailReadInput(
+        mailbox_ref=mailbox_ref, uid=uid, folder=folder, max_chars=max_chars
+    )
 
 
 def validate_poll_input(payload: object) -> str | None:

@@ -196,7 +196,7 @@ title = "GitLab"
 summary = "Подключение, время анализа и проверяемые отчёты по MR"
 tags = ["gitlab", "review"]
 setting_refs = [{kind = "settings.schema", local_id = "review_deadline"}]
-command_refs = [{kind = "command", local_id = "set_review_deadline"}, {kind = "command", local_id = "watch_configure"}, {kind = "command", local_id = "recheck_unknown"}]
+command_refs = [{kind = "command", local_id = "set_review_deadline"}, {kind = "command", local_id = "watch_configure"}, {kind = "command", local_id = "watch_configure_scope"}, {kind = "command", local_id = "watch_confirm"}, {kind = "command", local_id = "recheck_unknown"}]
 ui_targets = [{view_id = "settings", field_id = "review_deadline_seconds"}]
 
 [[contributions.payload.sections]]
@@ -261,6 +261,18 @@ local_id = "watch_configure"
 kind = "command"
 contract_version = "v0"
 payload = {"title" = "Наблюдать за проектом", "input_schema" = {"type" = "object", "properties" = {"enabled" = {"type" = "boolean"}, "url" = {}}, "required" = ["enabled", "url"], "additionalProperties" = false}, "handler" = {"contract" = "gitlab.watch.configure.v0"}, "request_query" = {"id" = "watch_request", "service" = {"contract" = "gitlab.watch.requests.read.v0"}, "input_schema" = {"type" = "object", "properties" = {"request_id" = {"type" = "string", "minLength" = 1, "maxLength" = 128}}, "required" = ["request_id"], "additionalProperties" = false}}, "requires_resource_revision" = true, "replay" = "same_request_id"}
+
+[[contributions]]
+local_id = "watch_configure_scope"
+kind = "command"
+contract_version = "v0"
+payload = {"title" = "Настроить наблюдение за проектами и назначениями", "input_schema" = {"type" = "object", "properties" = {"enabled" = {"type" = "boolean"}, "urls" = {"type" = "array"}, "discover_account" = {"type" = "boolean"}, "auto_publish" = {"type" = "boolean"}}, "required" = ["enabled", "urls", "discover_account", "auto_publish"], "additionalProperties" = false}, "handler" = {"contract" = "gitlab.watch.configure.v0"}, "request_query" = {"id" = "watch_configure_scope_request", "service" = {"contract" = "gitlab.watch.requests.read.v0"}, "input_schema" = {"type" = "object", "properties" = {"request_id" = {"type" = "string", "minLength" = 1, "maxLength" = 128}}, "required" = ["request_id"], "additionalProperties" = false}}, "requires_resource_revision" = true, "replay" = "same_request_id"}
+
+[[contributions]]
+local_id = "watch_confirm"
+kind = "command"
+contract_version = "v0"
+payload = {"title" = "Разрешить ревью назначенной ревизии", "input_schema" = {"type" = "object", "properties" = {"inbox_id" = {"type" = "string", "minLength" = 64, "maxLength" = 64}}, "required" = ["inbox_id"], "additionalProperties" = false}, "handler" = {"contract" = "gitlab.watch.confirm.v0"}, "request_query" = {"id" = "watch_confirm_request", "service" = {"contract" = "gitlab.watch.requests.read.v0"}, "input_schema" = {"type" = "object", "properties" = {"request_id" = {"type" = "string", "minLength" = 1, "maxLength" = 128}}, "required" = ["request_id"], "additionalProperties" = false}}, "requires_resource_revision" = true, "replay" = "same_request_id"}
 
 [[contributions]]
 local_id = "manual_reviews"

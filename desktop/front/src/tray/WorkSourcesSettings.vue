@@ -8,6 +8,7 @@ import type {SourcesStatus} from './types';
 import type {WorkSourcesActions} from './workSourcesTypes';
 
 const props = defineProps<{
+  section: 'sentry' | 'mail_calendar' | 'telegram';
   sources: SourcesStatus;
   actions: WorkSourcesActions;
   serverId?: string;
@@ -44,7 +45,7 @@ const telegramSource = computed(() => {
 
 <template>
   <SentrySettingsSection
-    v-if="sources.sentry"
+    v-if="section === 'sentry' && sources.sentry"
     :key="`sentry-${serverId ?? ''}`"
     :source="sources.sentry"
     :load-error="sentryError"
@@ -55,7 +56,7 @@ const telegramSource = computed(() => {
   />
 
   <MailCalendarSettingsSection
-    v-if="sources.mail_calendar"
+    v-if="section === 'mail_calendar' && sources.mail_calendar"
     :key="`mail-cal-${serverId ?? ''}`"
     :source="sources.mail_calendar"
     :load-error="mailCalendarError"
@@ -66,7 +67,7 @@ const telegramSource = computed(() => {
   />
 
   <TelegramSettingsSection
-    v-if="sources.telegram"
+    v-if="section === 'telegram' && sources.telegram"
     :key="`telegram-full-${serverId ?? ''}`"
     :source="telegramSource"
     :load-error="telegramError"

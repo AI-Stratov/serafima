@@ -337,6 +337,7 @@ describe('Work sources settings UI sections', () => {
       saveGitLab: vi.fn(),
       removeGitLab: vi.fn(),
       checkGitLab: vi.fn(),
+      confirmGitLabReview: vi.fn(),
       configureGitLabWatch: vi.fn(),
       saveJira: vi.fn(),
       removeJiraToken: vi.fn(),

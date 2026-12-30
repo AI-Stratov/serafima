@@ -1,6 +1,6 @@
 {
   "productName": "Серафима",
-  "version": "0.3.0-beta.3",
+  "version": "1.0.0-rc.2",
   "identifier": "dev.serafima.tray",
   "build": {
     "frontendDist": "../dist",
@@ -35,10 +35,6 @@
         "url": "widget.html",
         "width": 280,
         "height": 108,
-        "minWidth": 260,
-        "minHeight": 96,
-        "maxWidth": 340,
-        "maxHeight": 140,
         "resizable": false,
         "decorations": false,
         "transparent": true,
@@ -58,7 +54,9 @@
         "maxHeight": 860,
         "resizable": true,
         "decorations": true,
-        "transparent": false,
+        "transparent": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
         "alwaysOnTop": false,
         "skipTaskbar": false,
         "visible": false

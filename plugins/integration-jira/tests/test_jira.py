@@ -305,6 +305,11 @@ async def test_poll_once_urgency_dedupe_and_tolerates_suggestions_error(
             {"request_id": "req-2"}, CallContext("r", "c", None)
         )
         assert degraded == {"polled": 4, "published": 0, "skipped_done": 1}
+        assert service.status({})["last_error"] == "jira_publish_failed"
+        fail_publish = False
+        recovered = await service.poll_once({"request_id": "req-2"}, None)
+        assert recovered["published"] == 3
+        assert service.status({})["last_error"] is None
     finally:
         await client.close()
         store.close()
@@ -663,7 +668,13 @@ async def test_jira_reconcile_skips_when_truncated_and_confirmed_comment(
             posted_comments.append(request.read())
             return httpx.Response(201, json={"id": "c-101"})
         if request.url.path == "/rest/api/2/search":
-            return httpx.Response(200, json={"issues": search_issues})
+            return httpx.Response(
+                200,
+                json={
+                    "total": 1 if len(search_issues) == 1 else 3,
+                    "issues": search_issues,
+                },
+            )
         return httpx.Response(404, json={})
 
     cfg = JiraConfig(
@@ -818,7 +829,7 @@ async def test_jira_comment_atomic_pending_reservation_and_poll_namespace(
                 entered.set()
                 await release.wait()
                 if fail_post:
-                    return httpx.Response(500, json={})
+                    return httpx.Response(403, json={})
                 return httpx.Response(201, json={"id": f"c-{post_count}"})
             return httpx.Response(404, json={})
 
@@ -1312,3 +1323,184 @@ async def test_jira_action_gate_auto_escalation_rewrite_and_memory_ledger(
         service.close_action_gate()
         await client.close()
         store.close()
+
+
+@pytest.mark.asyncio
+async def test_short_server_page_is_incomplete_and_poll_reaches_deadlines(tmp_path):
+    issues = [_issue_payload(f"SIG-{n}", priority="Medium") for n in range(3)]
+    issues[-1]["fields"]["duedate"] = datetime.now().date().isoformat()
+    offsets = []
+    cards = []
+    reconciles = []
+
+    def read_page(request):
+        offset = int(request.url.params["startAt"])
+        assert "duedate" in request.url.params["fields"]
+        offsets.append(offset)
+        return httpx.Response(
+            200,
+            json={"total": 3, "startAt": offset, "issues": issues[offset : offset + 1]},
+        )
+
+    async def publish(card, context):
+        cards.append(card)
+        return {}
+
+    async def reconcile(request, context):
+        reconciles.append(request)
+        return {}
+
+    cfg = JiraConfig(
+        base_url="https://jira.example.org",
+        poll_jql="project = SIG",
+        max_issues_per_poll=2,
+    )
+    client = JiraHttpClient(cfg, "tok", transport=httpx.MockTransport(read_page))
+    store = JiraStore(tmp_path)
+    await client.open()
+    try:
+        for _ in issues:
+            store.open()
+            service = JiraService(
+                cfg,
+                client,
+                store,
+                suggestions_publish=publish,
+                suggestions_reconcile=reconcile,
+            )
+            await service.poll_once({}, None)
+            store.close()
+        assert offsets == [0, 1, 2]
+        assert reconciles == []
+        assert cards[-1]["dedupe_key"] == "jira:SIG-2"
+        assert cards[-1]["urgency"] == "urgent"
+        assert cards[-1]["why_now"] == "Срок задачи сегодня"
+    finally:
+        store.close()
+        await client.close()
+
+
+@pytest.mark.asyncio
+async def test_comment_response_lost_preserves_unknown_outcome_on_restart(tmp_path):
+    posted = []
+
+    def lose_response(request):
+        posted.append(request.content)
+        raise httpx.ReadTimeout("response lost", request=request)
+
+    cfg = JiraConfig(base_url="https://jira.example.org")
+    client = JiraHttpClient(cfg, "tok", transport=httpx.MockTransport(lose_response))
+    await client.open()
+    store = JiraStore(tmp_path)
+    store.open()
+    service = JiraService(cfg, client, store)
+    try:
+        action = {"request_id": "send", "issue_key": "SIG-1", "body": "Confirmed text"}
+        preview = await service.add_comment({**action, "operation": "preview"})
+        confirm = {
+            **action,
+            "operation": "confirm",
+            "preview_token": preview["draft"]["preview_token"],
+            "content_hash": preview["draft"]["content_hash"],
+        }
+        with pytest.raises(ServiceError) as lost:
+            await service.add_comment(confirm)
+        assert lost.value.code == "outcome_unknown"
+        service.close_action_gate()
+        store.close()
+        store.open()
+        service = JiraService(cfg, client, store)
+        with pytest.raises(ServiceError) as lookup:
+            service.lookup_request({"request_id": "send"})
+        assert lookup.value.code == "outcome_unknown"
+        for request_id in ("send", "another-confirm"):
+            with pytest.raises(ServiceError) as replay:
+                await service.add_comment({**confirm, "request_id": request_id})
+            assert replay.value.code == "outcome_unknown"
+        assert len(posted) == 1
+    finally:
+        service.close_action_gate()
+        store.close()
+        await client.close()
+
+
+def _crash_after_remote_post(state_dir, outcome_path, payload):
+    import asyncio
+    import os
+
+    def post(request):
+        with outcome_path.open("ab") as log:
+            log.write(b"posted\n")
+        os._exit(77)
+
+    async def run():
+        cfg = JiraConfig(base_url="https://jira.example.org")
+        client = JiraHttpClient(cfg, "tok", transport=httpx.MockTransport(post))
+        await client.open()
+        store = JiraStore(state_dir)
+        store.open()
+        await JiraService(cfg, client, store).add_comment(payload)
+
+    asyncio.run(run())
+
+
+@pytest.mark.asyncio
+async def test_worker_exit_between_jira_post_and_local_receipt(tmp_path):
+    import multiprocessing
+
+    cfg = JiraConfig(base_url="https://jira.example.org")
+    outcome_path = tmp_path / "remote-events"
+
+    def count_unexpected_retry(request):
+        with outcome_path.open("ab") as log:
+            log.write(b"duplicate\n")
+        return httpx.Response(201, json={"id": "2"})
+
+    client = JiraHttpClient(
+        cfg, "tok", transport=httpx.MockTransport(count_unexpected_retry)
+    )
+    store = JiraStore(tmp_path)
+    store.open()
+    await client.open()
+    service = JiraService(cfg, client, store)
+    try:
+        payload = {"issue_key": "SIG-1", "body": "Approved", "request_id": "confirm"}
+        preview = await service.add_comment({**payload, "operation": "preview"})
+        confirm = {
+            **payload,
+            "operation": "confirm",
+            "preview_token": preview["draft"]["preview_token"],
+            "content_hash": preview["draft"]["content_hash"],
+        }
+        service.close_action_gate()
+        store.close()
+        worker = multiprocessing.get_context("spawn").Process(
+            target=_crash_after_remote_post, args=(tmp_path, outcome_path, confirm)
+        )
+        worker.start()
+        try:
+            worker.join(10)
+            assert worker.exitcode == 77
+        finally:
+            if worker.is_alive():
+                worker.kill()
+                worker.join()
+            worker.close()
+
+        for _ in range(2):
+            store.open()
+            service = JiraService(cfg, client, store)
+            for request_id in ("confirm", "other-confirm"):
+                with pytest.raises(ServiceError) as replay:
+                    await service.add_comment({**confirm, "request_id": request_id})
+                assert replay.value.code == "outcome_unknown"
+            with pytest.raises(ServiceError) as lookup:
+                service.lookup_request({"request_id": "confirm"})
+            assert lookup.value.code == "outcome_unknown"
+            service.close_action_gate()
+            store.close()
+        assert outcome_path.read_bytes() == b"posted\n"
+    finally:
+        service.close_action_gate()
+        store.close()
+        await client.close()

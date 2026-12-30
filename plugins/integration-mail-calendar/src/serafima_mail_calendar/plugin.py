@@ -70,11 +70,16 @@ _TOOL_SPECS: tuple[JsonObject, ...] = (
         "input_schema": {
             "type": "object",
             "properties": {
+                "mailbox_ref": {
+                    "type": "string",
+                    "description": "Идентификатор папки из результата mail_search или карточки",
+                    "pattern": "^[a-f0-9]{64}$",
+                },
                 "uid": {"type": "string", "minLength": 1, "maxLength": 20},
                 "folder": {"type": "string", "minLength": 1, "maxLength": 256},
                 "max_chars": {"type": "integer", "minimum": 100, "maximum": 16000},
             },
-            "required": ["uid"],
+            "required": ["uid", "mailbox_ref"],
             "additionalProperties": False,
         },
     },

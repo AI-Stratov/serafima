@@ -701,3 +701,37 @@ async def test_suggestions_best_effort_memory_append_on_publish_and_feedback(
         assert pub2["deduplicated"] is False
     finally:
         await plugin.close()
+
+
+@pytest.mark.asyncio
+async def test_project_reconcile_leaves_sibling_project_open(tmp_path):
+    plugin = create({}, _env(tmp_path))
+    await plugin.open()
+    try:
+        for project in ("api", "worker"):
+            await plugin.provides["suggestions.publish.v1"](
+                {
+                    "source_kind": "sentry",
+                    "project_key": project,
+                    "dedupe_key": f"sentry:{project}",
+                    "revision_key": "r1",
+                    "title": project,
+                    "why_now": "Error",
+                    "summary": "New issue",
+                    "urgency": "normal",
+                },
+                CTX,
+            )
+        result = await plugin.provides["suggestions.reconcile_source.v1"](
+            {
+                "source_kind": "sentry",
+                "project_key": "worker",
+                "active_dedupe_keys": [],
+            },
+            CTX,
+        )
+        assert result["closed_keys"] == ["sentry:worker"]
+        feed = await plugin.provides["suggestions.feed.v1"]({}, CTX)
+        assert [card["dedupe_key"] for card in feed["cards"]] == ["sentry:api"]
+    finally:
+        await plugin.close()

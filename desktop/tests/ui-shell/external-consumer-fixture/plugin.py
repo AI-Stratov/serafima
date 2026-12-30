@@ -19,7 +19,6 @@ class ExternalPlugin:
 
     def __init__(self, env: PluginEnv) -> None:
         self._path = env.state_dir / "settings.json"
-        self._instance_id = env.instance_id
         self.contributions = load_ui_package(
             "serafima_external_consumer",
             "resources/contributions.toml",
@@ -78,7 +77,6 @@ class ExternalPlugin:
         )
         receipt = {
             "request_id": payload["request_id"],
-            "instance_id": self._instance_id,
             "command_id": "set_value",
             "input": {"value": payload["value"]},
             "before_revision": state["revision"],
@@ -92,7 +90,10 @@ class ExternalPlugin:
         return receipt
 
     async def request(self, payload: JsonObject, context: CallContext) -> JsonObject:
-        return {"receipt": self._read()["receipts"].get(payload.get("request_id"))}
+        receipt = self._read()["receipts"].get(payload.get("request_id"))
+        if receipt:
+            return {"status": "done", "receipt": receipt}
+        return {"status": "not_recorded"}
 
     async def history(self, payload: JsonObject, context: CallContext) -> JsonObject:
         return {"changes": list(self._read()["receipts"].values())}

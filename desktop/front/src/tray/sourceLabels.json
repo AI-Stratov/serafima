@@ -1,0 +1,16 @@
+{
+  "caldav": "Календарь",
+  "calendar": "Календарь",
+  "company_context": "Правила команды",
+  "confluence": "Confluence",
+  "gitlab": "GitLab",
+  "jira": "Jira",
+  "mail": "Почта",
+  "rule": "Правило",
+  "sentry": "Sentry",
+  "suggestions_feedback": "Отзывы на карточки",
+  "telegram": "Telegram",
+  "user_ui": "Записано вручную",
+  "voice": "Голос",
+  "voice_bridge": "Голос"
+}

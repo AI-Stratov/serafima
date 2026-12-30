@@ -12,10 +12,18 @@ from serafima_plugin_api import JsonObject, ServiceError
 
 from .domain.models import Revision
 from .domain.ports import SnapshotError
-from .infrastructure.dto import ApiModel, DiffRefs, Identifier, MergeRequestData, Sha
+from .infrastructure.dto import (
+    ApiModel,
+    DiffRefs,
+    Identifier,
+    MergeRequestData,
+    MrParticipants,
+    Sha,
+)
 from .infrastructure.http import ReadBudget, origin
 from .infrastructure.reader import GitLabSnapshotReader, validated, version_matches
 from .watch_contracts import (
+    WatchRelation,
     bad,
     canonical_sha256,
     identifier,
@@ -40,7 +48,7 @@ class ProjectIdentity(ApiModel):
     web_url: str = Field(min_length=1, max_length=2048)
 
 
-class ListedMr(ApiModel):
+class ListedMr(MrParticipants):
     id: Identifier
     iid: Identifier
     project_id: Identifier
@@ -162,19 +170,28 @@ class WatchReader:
         }
 
     def _link(
-        self, current: str, link: str, path: str, project_id: int
+        self,
+        current: str,
+        link: str,
+        path: str,
+        project_id: int | None,
+        filters: dict[str, str] | None = None,
     ) -> tuple[str, int]:
         url = self.http._checked_url(urljoin(current, link), path)
+        filters = filters if filters is not None else FILTERS
         values = parse_qs(urlsplit(url).query, keep_blank_values=True)
         if (
-            set(values) - {*FILTERS, *LINK_DEFAULTS, "page", "id"}
-            or any(values.get(key) != [value] for key, value in FILTERS.items())
+            set(values) - {*filters, *LINK_DEFAULTS, "page", "id"}
+            or any(values.get(key) != [value] for key, value in filters.items())
             or any(
                 values[key] != [expected]
                 for key, expected in LINK_DEFAULTS.items()
                 if key in values
             )
-            or ("id" in values and values["id"] != [str(project_id)])
+            or (
+                "id" in values
+                and (project_id is None or values["id"] != [str(project_id)])
+            )
             or len(values.get("page", [])) != 1
             or not values["page"][0].isdecimal()
         ):
@@ -187,20 +204,65 @@ class WatchReader:
     async def list_open(self, project: JsonObject) -> list[dict]:
         project = project_ref(project)
         route = f"/projects/{project['project_id']}/merge_requests"
+        return await self._list(route, FILTERS, project)
+
+    @staticmethod
+    def relation(mr: MrParticipants, user_id: int) -> WatchRelation | None:
+        if mr.author is not None and mr.author.id == user_id:
+            return WatchRelation.AUTHOR
+        if any(actor.id == user_id for actor in (*mr.assignees, *mr.reviewers)):
+            return WatchRelation.ASSIGNED
+        return None
+
+    async def list_scope(self, policy: dict) -> list[dict]:
+        merged: dict[tuple[int, int], dict] = {}
+        for project in policy["projects"]:
+            for row in await self.list_open(project):
+                merged[(project["project_id"], row["mr_iid"])] = {
+                    **row,
+                    "project": project,
+                    "relation": WatchRelation.PROJECT,
+                }
+        if policy["discover_account"]:
+            for row in await self.list_account(policy["account"]["user_id"]):
+                merged.setdefault((row["project"]["project_id"], row["mr_iid"]), row)
+        if len(merged) > 1000:
+            raise SnapshotError("pagination_limit")
+        return list(merged.values())
+
+    async def list_account(self, user_id: int) -> list[dict]:
+        rows: dict[tuple[int, int], dict] = {}
+        for field in ("author_id", "assignee_id", "reviewer_id"):
+            for row in await self._list(
+                "/merge_requests", {**FILTERS, field: str(user_id)}, None, user_id
+            ):
+                key = (row["project"]["project_id"], row["mr_iid"])
+                if key in rows and rows[key]["fingerprint"] != row["fingerprint"]:
+                    raise SnapshotError("pagination_changed")
+                rows[key] = row
+        return list(rows.values())
+
+    async def _list(
+        self,
+        route: str,
+        filters: dict[str, str],
+        project: JsonObject | None,
+        user_id: int | None = None,
+    ) -> list[dict]:
 
         def page_url(number: int) -> str:
             return (
                 self.http.api_url
                 + route
                 + "?"
-                + str(httpx.QueryParams({**FILTERS, "page": str(number)}))
+                + str(httpx.QueryParams({**filters, "page": str(number)}))
             )
 
         url = page_url(1)
         path = httpx.URL(url).path
         budget = ReadBudget(min(self.reader.config.max_snapshot_bytes, 2 * 1024 * 1024))
         rows: list[dict] = []
-        seen: set[int] = set()
+        seen: set[tuple[int, int]] = set()
         total: int | None = None
         last: int | None = None
         for page in range(1, min(self.reader.config.max_pages, 10) + 1):
@@ -209,10 +271,39 @@ class WatchReader:
                 raise SnapshotError("invalid_response")
             for raw in value:
                 mr = validated(ListedMr, raw)
-                if mr.iid in seen:
+                key = (mr.project_id, mr.iid)
+                if key in seen:
                     raise SnapshotError("pagination_changed")
-                seen.add(mr.iid)
-                rows.append(self.projection(project, mr))
+                seen.add(key)
+                if project is not None:
+                    rows.append(self.projection(project, mr))
+                    continue
+                base = str(httpx.URL(self.reader.config.base_url)).rstrip("/")
+                prefix = base + "/"
+                suffix = f"/-/merge_requests/{mr.iid}"
+                if (
+                    not mr.web_url
+                    or not mr.web_url.startswith(prefix)
+                    or not mr.web_url.endswith(suffix)
+                ):
+                    raise SnapshotError("identity_mismatch")
+                target = project_ref(
+                    {
+                        "instance_url": base,
+                        "project_id": mr.project_id,
+                        "path_with_namespace": mr.web_url[len(prefix) : -len(suffix)],
+                    }
+                )
+                relation = self.relation(mr, identifier(user_id))
+                if relation is None:
+                    raise SnapshotError("identity_mismatch")
+                rows.append(
+                    {
+                        **self.projection(target, mr),
+                        "project": target,
+                        "relation": relation,
+                    }
+                )
             links: dict[str, tuple[str, int]] = {}
             header = headers.get("link", "")
             if len(header) > 8192:
@@ -224,7 +315,11 @@ class WatchReader:
                 if match is None or match[2] in links:
                     raise SnapshotError("invalid_pagination")
                 links[match[2]] = self._link(
-                    url, match[1], path, identifier(project["project_id"])
+                    url,
+                    match[1],
+                    path,
+                    identifier(project["project_id"]) if project is not None else None,
+                    filters,
                 )
 
             def number(name: str) -> int | None:
@@ -296,6 +391,37 @@ class WatchReader:
             ):
                 raise SnapshotError("invalid_pagination")
         raise SnapshotError("pagination_limit")
+
+    async def verify_target(self, item: dict, policy: dict) -> None:
+        project = item["project"]
+        pin = item["revision"]
+        user_id = policy["account"]["user_id"]
+        if (await self.account())["user_id"] != user_id:
+            raise SnapshotError("account_changed")
+        budget = ReadBudget(min(self.reader.config.max_snapshot_bytes, 2 * 1024 * 1024))
+        mr = await self.reader._mr(project["project_id"], item["mr_iid"], budget)
+        current = self.projection(project, mr)
+        if (
+            current["mr_url"] != item["mr_url"]
+            or current["head_sha"] != pin["head_sha"]
+            or current["diff_refs"]
+            != {key: pin[key] for key in ("base_sha", "start_sha", "head_sha")}
+            or mr.source_project_id != pin["source_project_id"]
+        ):
+            raise SnapshotError("revision_changed")
+        versions = await self.reader._versions(mr.project_id, mr.iid, budget)
+        observed = next((v for v in versions if version_matches(mr, v)), None)
+        if observed is None or observed.id != pin["version_id"]:
+            raise SnapshotError("revision_changed")
+        if project in policy["projects"]:
+            return
+        relation = self.relation(mr, user_id)
+        if not policy["discover_account"] or not (
+            relation == WatchRelation.AUTHOR
+            or relation == WatchRelation.ASSIGNED
+            and item.get("approved_by_owner")
+        ):
+            raise SnapshotError("watch_changed")
 
     async def resolve(self, project: JsonObject, expected: dict) -> JsonObject:
         budget = ReadBudget(min(self.reader.config.max_snapshot_bytes, 2 * 1024 * 1024))

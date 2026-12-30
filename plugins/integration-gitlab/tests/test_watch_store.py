@@ -203,3 +203,97 @@ def test_corrupt_or_foreign_ledger_is_refused_without_overwrite(store):
     with pytest.raises(RuntimeError):
         WatchStore(root, "gitlab").open()
     assert path.read_bytes() == before
+
+
+def test_scope_migrates_legacy_settings_without_enabling_writes_or_account_scan(store):
+    pending(store)
+    root, instance = store.root, store.instance
+    store.close()
+    ledger = root / "watch" / "ledger.json"
+    envelope = json.loads(ledger.read_bytes())
+    envelope["schema"] = 1
+    for key in ("projects", "discover_account", "auto_publish", "instance_url"):
+        del envelope["payload"][key]
+    for item in envelope["payload"]["items"].values():
+        item.pop("relation", None)
+    envelope["sha256"] = canonical_sha256(envelope["payload"])
+    ledger.write_text(json.dumps(envelope))
+    recovered = WatchStore(root, instance)
+    recovered.open()
+    try:
+        status = recovered.status()
+        assert status["projects"] == [PROJECT]
+        assert not status["discover_account"] and not status["auto_publish"]
+        assert recovered.saved(BODY)["resource_revision"] == "gw2"
+    finally:
+        recovered.close()
+
+
+def test_same_iid_on_two_projects_has_independent_revision_and_inbox(store):
+    second = {**PROJECT, "project_id": 18, "path_with_namespace": "group/two"}
+    scope = {
+        "request_id": "multi",
+        "expected_resource_revision": "gw1",
+        "enabled": True,
+        "urls": ["https://git.example/team/repo", "https://git.example/group/two"],
+        "discover_account": False,
+        "auto_publish": False,
+    }
+    store.configure(scope, ACCOUNT, PROJECT, None, projects=[PROJECT, second])
+    store.scan([])
+    rows = [
+        {
+            **row(),
+            "project": p,
+            "mr_url": f"{p['instance_url']}/{p['path_with_namespace']}/-/merge_requests/4",
+        }
+        for p in (PROJECT, second)
+    ]
+    store.scan(rows)
+    for _ in rows:
+        key, expected = store.discovery()
+        pid = expected["project"]["project_id"]
+        store.resolved(
+            key, expected, {**PIN, "project_id": pid, "target_project_id": pid}
+        )
+    assert sorted(
+        item["project"]["project_id"] for item in store.observations().values()
+    ) == [17, 18]
+
+
+def test_pause_scoped_watch_remembers_filters_and_keeps_it_inactive_after_reopen(store):
+    second = {**PROJECT, "project_id": 18, "path_with_namespace": "group/two"}
+    scope = {
+        "request_id": "enable",
+        "expected_resource_revision": "gw1",
+        "enabled": True,
+        "urls": ["https://git.example/team/repo", "https://git.example/group/two"],
+        "discover_account": True,
+        "auto_publish": True,
+    }
+    store.configure(scope, ACCOUNT, PROJECT, None, projects=[PROJECT, second])
+    pause = {
+        "request_id": "pause",
+        "expected_resource_revision": "gw2",
+        "enabled": False,
+        "urls": [],
+        "discover_account": False,
+        "auto_publish": False,
+    }
+    store.configure(pause, None, None, None)
+    store.close()
+    store.open()
+    status = store.status()
+    assert status["phase"] == "disabled" and not status["enabled"]
+    assert status["projects"] == [PROJECT, second]
+    assert status["discover_account"] and status["auto_publish"]
+    assert store.discovery() is None and store.claim() is None
+    assert store.saved(pause)["resource_revision"] == "gw3"
+    store.configure(
+        {**scope, "request_id": "resume", "expected_resource_revision": "gw3"},
+        ACCOUNT,
+        PROJECT,
+        None,
+        projects=[PROJECT, second],
+    )
+    assert store.policy()["enabled"] and store.status()["projects"] == [PROJECT, second]

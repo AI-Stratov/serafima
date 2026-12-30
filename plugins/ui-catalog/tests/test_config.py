@@ -7,8 +7,18 @@ from harness_env import build
 def test_config_parse() -> None:
     from serafima_ui_catalog.plugin import _parse_config
 
-    assert _parse_config({"instance_ids": ["a", "b"]}) == ("a", "b")
-    assert _parse_config({"instance_ids": []}) == ()
+    full = _parse_config({"instance_ids": ["a", "b"]})
+    assert full.instance_ids == ("a", "b")
+    assert full.discover_connections is False
+    assert _parse_config({"instance_ids": []}).instance_ids == ()
+    assert (
+        _parse_config(
+            {"instance_ids": [], "discover_connections": True}
+        ).discover_connections
+        is True
+    )
+    with pytest.raises(ConfigError, match="логическим значением"):
+        _parse_config({"instance_ids": [], "discover_connections": 1})
     with pytest.raises(ConfigError, match="повторяются"):
         _parse_config({"instance_ids": ["a", "a"]})
     with pytest.raises(ConfigError, match="неизвестные поля config"):

@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import re
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import cast
 
 from serafima_plugin_api import CallContext, JsonObject, ServiceError
@@ -136,6 +137,18 @@ def _issue_urgency(
     if priority.lower() in urgent_priorities or bool(labels & urgent_labels):
         return "urgent", "Критичный приоритет или блокер в Jira"
 
+    raw_due = issue.get("due_date")
+    if isinstance(raw_due, str):
+        try:
+            due = date.fromisoformat(raw_due)
+        except ValueError:
+            due = None
+        today = now.astimezone().date()
+        if due is not None and due <= today:
+            return "urgent", (
+                "Срок задачи сегодня" if due == today else "Срок задачи прошёл"
+            )
+
     if priority.lower() in {"high", "высокий"}:
         return "normal", "Высокий приоритет в Jira"
 
@@ -192,6 +205,7 @@ class JiraService:
         action_gate_rewriter: RewriterCallback | None = None,
         now_fn: Callable[[], datetime] | None = None,
     ) -> None:
+        self._poll_lock = asyncio.Lock()
         self._config = config
         self._client = client
         self._store = store
@@ -514,6 +528,12 @@ class JiraService:
     async def poll_once(
         self, payload: JsonObject, context: CallContext | None
     ) -> JsonObject:
+        async with self._poll_lock:
+            return await self._poll_once(payload, context)
+
+    async def _poll_once(
+        self, payload: JsonObject, context: CallContext | None
+    ) -> JsonObject:
         request_id = validate_poll_input(payload)
         poll_key = f"poll:{request_id}" if request_id is not None else None
         if poll_key is not None:
@@ -521,7 +541,7 @@ class JiraService:
             if cached["found"]:
                 return cast(JsonObject, cached["receipt"])
 
-        _, poll_jql, _ = self._sync_runtime()
+        base_url, poll_jql, _ = self._sync_runtime()
         if not poll_jql:
             result: JsonObject = {"polled": 0, "published": 0, "skipped_done": 0}
             self._store.record_poll(polled=0, published=0, skipped_done=0)
@@ -532,12 +552,16 @@ class JiraService:
         done_set = {item.lower() for item in self._config.done_statuses}
         await self._notify_task("start", context)
         try:
-            issues = await self._client.search(
-                poll_jql, limit=self._config.max_issues_per_poll
+            scope = json.dumps([base_url, poll_jql])
+            offset = self._store.poll_offset(scope)
+            page = await self._client.search_page(
+                poll_jql, limit=self._config.max_issues_per_poll, offset=offset
             )
+            issues = page.issues
             now = datetime.now(UTC)
             published = 0
             skipped_done = 0
+            delivery_error: str | None = None
             active_dedupe_keys: list[str] = []
 
             for issue in issues:
@@ -555,7 +579,7 @@ class JiraService:
                                 context,
                             )
                         except Exception:
-                            pass
+                            delivery_error = "jira_resolve_failed"
                     continue
                 active_dedupe_keys.append(f"jira:{issue_key}")
                 await self._record_issue_memory(
@@ -599,13 +623,10 @@ class JiraService:
                     await self._suggestions_publish(card_payload, context)
                     published += 1
                 except Exception:
-                    pass
+                    delivery_error = "jira_publish_failed"
 
             reconciled: int | None = None
-            if (
-                self._suggestions_reconcile is not None
-                and len(issues) < self._config.max_issues_per_poll
-            ):
+            if self._suggestions_reconcile is not None and page.complete:
                 try:
                     rec_out = await self._suggestions_reconcile(
                         {
@@ -617,8 +638,10 @@ class JiraService:
                     )
                     reconciled = int(cast(int, rec_out.get("closed") or 0))
                 except Exception:
-                    reconciled = 0
+                    delivery_error = "jira_reconcile_failed"
 
+            if delivery_error is None:
+                self._store.save_poll_offset(scope, page.next_offset or 0)
             result = {
                 "polled": len(issues),
                 "published": published,
@@ -626,9 +649,12 @@ class JiraService:
                 **({"reconciled": reconciled} if reconciled is not None else {}),
             }
             self._store.record_poll(
-                polled=len(issues), published=published, skipped_done=skipped_done
+                polled=len(issues),
+                published=published,
+                skipped_done=skipped_done,
+                error=delivery_error,
             )
-            if poll_key is not None:
+            if poll_key is not None and delivery_error is None:
                 self._store.save_receipt(poll_key, result)
             return result
         except ServiceError as exc:
@@ -659,6 +685,7 @@ class JiraService:
             if comment_receipt is None:
                 return {"found": False, "receipt": None}
             return {"found": True, "receipt": comment_receipt}
+        self._action_gate_store.check_unconfirmed_dispatch(request_id)
         poll_cached = self._store.lookup_receipt(f"poll:{request_id}")
         if poll_cached["found"]:
             return poll_cached

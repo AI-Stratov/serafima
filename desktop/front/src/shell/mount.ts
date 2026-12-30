@@ -121,7 +121,12 @@ function mountDeclarative(
     if (!payload || payload['renderer'] !== 'form.v0') {
       return h(Unavailable, {reason: 'view is missing or has no form.v0 renderer'});
     }
-    return h(FormView, {payload: payload as unknown as FormViewPayload, env: options, ctx});
+    return h(FormView, {
+      key: JSON.stringify([ctx.scope_key, ownerKey(owner), content.view_ref.local_id]),
+      payload: payload as unknown as FormViewPayload,
+      env: options,
+      ctx,
+    });
   }
   if (content.type === 'action') {
 

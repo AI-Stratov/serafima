@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal, cast
 
-from serafima_plugin_api import ConfigError
+from serafima_plugin_api import ConfigError, ServiceError
 from serafima_plugin_api.context import JsonObject, JsonValue, canonical_json
 
 from . import _allowed_keys, _exact_keys, _integer
@@ -46,6 +46,10 @@ _TOKEN_RE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._:-]{7,127}\Z")
 _REQUEST_ID_RE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}\Z")
 _PROJECT_KEY_RE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}\Z")
 _ACTION_KIND_RE = re.compile(r"[a-z][a-z0-9_.-]{0,63}\Z")
+
+
+class ActionNotAppliedError(ServiceError):
+    """The transport or provider definitively rejected the action before applying it."""
 
 
 def action_content_hash(

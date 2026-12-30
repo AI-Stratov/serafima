@@ -324,7 +324,7 @@ onUnmounted(() => {
 .memory-tab .tray-btn { justify-self: start; }
 .memory-filters { display: grid; grid-template-columns: 3fr 2fr; gap: var(--space-12); }
 .memory-filters label { min-width: 0; }
-.memory-results { background: var(--glass); border-radius: var(--radius-12); }
+.memory-results { background: var(--tray-background); border-radius: var(--radius-12); }
 .memory-row { display: grid; gap: var(--space-4); width: 100%; padding: var(--space-12); background: transparent; color: var(--ink); border: 0; border-radius: var(--radius-8); text-align: start; font: inherit; cursor: pointer; }
 .memory-row + .memory-row { border-top: 1px solid var(--line); }
 .memory-row:hover { background: var(--tint); }

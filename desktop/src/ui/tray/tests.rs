@@ -7,7 +7,7 @@ use serde_json::json;
 use tauri_plugin_global_shortcut::Shortcut;
 
 use super::hotkey::apply_hotkey_with;
-use super::sources::{gitlab_source_from, optional_source};
+use super::sources::{gitlab_source_from, publishes_query};
 use super::*;
 
 fn temp_dir(name: &str) -> PathBuf {
@@ -15,6 +15,41 @@ fn temp_dir(name: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
+}
+
+#[test]
+fn partial_pref_changes_preserve_unrelated_persisted_values() {
+    let dir = temp_dir("partial-prefs");
+    let original = TrayPrefs {
+        autostart: true,
+        sound_enabled: true,
+        mic_device: Some("USB Mic".into()),
+        theme_palette: "custom:summer".into(),
+        ..Default::default()
+    };
+    save_prefs(&dir, &original).unwrap();
+    let mut prefs = load_prefs(&dir);
+    let apply = |prefs: &mut TrayPrefs, input| {
+        serde_json::from_value::<commands::SavePrefsInput>(input)
+            .unwrap()
+            .apply_to(prefs, true);
+        save_prefs(&dir, prefs).unwrap();
+        assert_eq!(load_prefs(&dir), *prefs);
+    };
+    apply(&mut prefs, json!({"theme": "dark"}));
+    assert_eq!(
+        prefs,
+        TrayPrefs {
+            theme: "dark".into(),
+            ..original
+        }
+    );
+    apply(&mut prefs, json!({"mic_device": null, "autostart": false}));
+    assert_eq!(prefs.mic_device, None);
+    assert!(!prefs.autostart);
+    apply(&mut prefs, json!({"mic_device": "  USB Mic  "}));
+    assert_eq!(prefs.mic_device.as_deref(), Some("USB Mic"));
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -68,24 +103,43 @@ fn prefs_roundtrip_and_sanitization() {
     let defaults = load_prefs(&dir);
     assert_eq!(defaults.hotkey, default_hotkey());
     assert_eq!(defaults.theme, "auto");
+    assert_eq!(defaults.theme_surface, "auto");
+    assert_eq!(defaults.theme_material, prefs::PanelMaterial::Glass);
+    assert_eq!(defaults.theme_palette, "default");
     assert!(!defaults.widget_enabled);
+    assert_eq!(defaults.widget_size, prefs::WidgetSize::Card);
 
     let custom = TrayPrefs {
         hotkey: "CommandOrControl+Alt+S".into(),
         sound_enabled: true,
         autostart: true,
         theme: "dark".into(),
+        theme_surface: "omarchy".into(),
+        theme_material: prefs::PanelMaterial::Matte,
+        theme_palette: "custom:my-theme".into(),
         quiet_until: Some("2026-11-27T10:00:00Z".into()),
         widget_enabled: true,
+        widget_size: prefs::WidgetSize::Square,
         mic_device: Some("MacBook Pro Microphone".into()),
     };
     save_prefs(&dir, &custom).unwrap();
     assert_eq!(load_prefs(&dir), custom);
 
-    std::fs::write(prefs_path(&dir), r#"{"hotkey":"","theme":"neon"}"#).unwrap();
+    std::fs::write(
+        prefs_path(&dir),
+        r#"{"hotkey":"","theme":"neon","theme_surface":"beos","theme_palette":"custom:../bad"}"#,
+    )
+    .unwrap();
     let sanitized = load_prefs(&dir);
     assert_eq!(sanitized.hotkey, default_hotkey());
     assert_eq!(sanitized.theme, "auto");
+    assert_eq!(sanitized.theme_surface, "auto");
+    assert_eq!(sanitized.theme_palette, "default");
+    assert_eq!(sanitized.widget_size, prefs::WidgetSize::Card);
+    std::fs::write(prefs_path(&dir), r#"{"theme":"dark","widget_size":"future"}"#).unwrap();
+    let unknown_format = load_prefs(&dir);
+    assert_eq!(unknown_format.widget_size, prefs::WidgetSize::Card);
+    assert_eq!(unknown_format.theme, "dark");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -331,25 +385,19 @@ fn build_action_gate_request_matches_wire_contract_and_omits_nulls() {
     assert_eq!(sentry_empty.unwrap_err().code, "bad_request");
 }
 
-#[tokio::test]
-async fn optional_source_skips_absent_instances_and_preserves_failure() {
-    let failed = || async { Err::<(), _>(crate::ui::UiError::new("disconnected", "Нет связи")) };
-    let mut polled = false;
-    let skipped = optional_source(&[], "telegram", async {
-        polled = true;
-        Ok(())
-    })
-    .await;
-    assert!(skipped.is_none());
-    assert!(!polled);
-    assert_eq!(
-        optional_source(&["telegram".into()], "telegram", failed())
-            .await
-            .unwrap()
-            .unwrap_err()
-            .code,
-        "disconnected"
-    );
+#[test]
+fn managed_status_requires_a_published_connection_or_an_older_profile_entry() {
+    let mut catalog = crate::ui::bindings::CatalogState {
+        value: json!({"ui_queries":[{"instance_id":"jira","local_id":"connection"}]}),
+        revision: "r1".into(),
+        instance_ids: vec!["jira".into(), "gitlab".into()],
+    };
+    assert!(publishes_query(&catalog, "jira", "connection"));
+    assert!(!publishes_query(&catalog, "gitlab", "connection"));
+    assert!(!publishes_query(&catalog, "jira", "watch_status"));
+    catalog.value = json!({});
+    assert!(publishes_query(&catalog, "gitlab", "connection"));
+    assert!(!publishes_query(&catalog, "telegram", "connection"));
 }
 
 #[test]

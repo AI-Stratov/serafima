@@ -1,7 +1,8 @@
 //! Persistent local tray preferences, URL guard, and urgent-card deduplication.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -10,6 +11,64 @@ use crate::ui::UiError;
 
 const PREFS_FILE: &str = "tray-prefs.json";
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PanelMaterial {
+    Matte,
+    #[default]
+    #[serde(other)]
+    Glass,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WidgetSize {
+    Strip,
+    #[default]
+    Card,
+    Square,
+    Overview,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WidgetFormat {
+    width: u32,
+    height: u32,
+    #[cfg(target_os = "macos")]
+    glass_radius: f64,
+    #[cfg(target_os = "macos")]
+    matte_radius: f64,
+}
+
+impl WidgetSize {
+    fn format(self) -> &'static WidgetFormat {
+        static FORMATS: LazyLock<HashMap<WidgetSize, WidgetFormat>> = LazyLock::new(|| {
+            serde_json::from_str(include_str!("../../../front/src/tray/widgetFormats.json"))
+                .expect("valid floating widget formats")
+        });
+        &FORMATS[&self]
+    }
+
+    pub(crate) fn dimensions(self) -> (u32, u32) {
+        let format = self.format();
+        (format.width, format.height)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn radius(self, material: PanelMaterial) -> f64 {
+        let format = self.format();
+        match material {
+            PanelMaterial::Glass => format.glass_radius,
+            PanelMaterial::Matte => format.matte_radius,
+        }
+    }
+}
+
+fn read_widget_size<'de, D: serde::Deserializer<'de>>(value: D) -> Result<WidgetSize, D::Error> {
+    Ok(WidgetSize::deserialize(value).unwrap_or_default())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TrayPrefs {
@@ -17,8 +76,13 @@ pub struct TrayPrefs {
     pub sound_enabled: bool,
     pub autostart: bool,
     pub theme: String,
+    pub theme_surface: String,
+    pub theme_material: PanelMaterial,
+    pub theme_palette: String,
     pub quiet_until: Option<String>,
     pub widget_enabled: bool,
+    #[serde(deserialize_with = "read_widget_size")]
+    pub widget_size: WidgetSize,
     pub mic_device: Option<String>,
 }
 
@@ -29,11 +93,50 @@ impl Default for TrayPrefs {
             sound_enabled: false,
             autostart: false,
             theme: "auto".to_string(),
+            theme_surface: "auto".to_string(),
+            theme_material: PanelMaterial::default(),
+            theme_palette: "default".to_string(),
             quiet_until: None,
             widget_enabled: false,
+            widget_size: WidgetSize::default(),
             mic_device: None,
         }
     }
+}
+
+pub fn normalize_theme_appearance(raw: &str) -> String {
+    match raw.trim() {
+        "auto" | "light" | "dark" => raw.trim().to_string(),
+        _ => "auto".to_string(),
+    }
+}
+
+pub fn normalize_theme_surface(raw: &str) -> String {
+    match raw.trim() {
+        "auto" | "macos" | "windows" | "linux" | "omarchy" => raw.trim().to_string(),
+        _ => "auto".to_string(),
+    }
+}
+
+pub fn is_valid_theme_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .chars()
+            .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-' || ch == '_')
+}
+
+pub fn normalize_theme_palette(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed == "default" || trimmed == "omarchy-live" {
+        return trimmed.to_string();
+    }
+    if let Some(id) = trimmed.strip_prefix("custom:")
+        && is_valid_theme_id(id)
+    {
+        return format!("custom:{id}");
+    }
+    "default".to_string()
 }
 
 pub fn default_hotkey() -> &'static str {
@@ -53,9 +156,9 @@ pub fn load_prefs(data_dir: &Path) -> TrayPrefs {
     if prefs.hotkey.trim().is_empty() {
         prefs.hotkey = default_hotkey().to_string();
     }
-    if !matches!(prefs.theme.as_str(), "auto" | "light" | "dark") {
-        prefs.theme = "auto".to_string();
-    }
+    prefs.theme = normalize_theme_appearance(&prefs.theme);
+    prefs.theme_surface = normalize_theme_surface(&prefs.theme_surface);
+    prefs.theme_palette = normalize_theme_palette(&prefs.theme_palette);
     prefs
 }
 

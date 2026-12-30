@@ -1,6 +1,5 @@
 //! Source connection status projections and credential/settings mutations for tray UI.
 
-use std::future::Future;
 use std::sync::atomic::Ordering;
 
 use serde::Deserialize;
@@ -9,6 +8,7 @@ use tauri::{AppHandle, State};
 
 use super::{TrayRuntime, emit_surfaces, play_urgent_sound_if_enabled, update_presence_from_feed};
 use crate::ui::UiError;
+use crate::ui::bindings::CatalogState;
 use crate::ui::controller::Controller;
 use crate::ui::{credential_v2, credentials, journal};
 
@@ -85,6 +85,10 @@ pub(crate) fn gitlab_source_from(conn: Result<Value, UiError>, watch: Result<Val
                     "available": true,
                     "enabled": w.get("enabled").and_then(Value::as_bool).unwrap_or(false),
                     "url": watch_url_from(&w),
+                    "projects": w.get("projects"),
+                    "auto_publish": w.get("auto_publish").and_then(Value::as_bool).unwrap_or(false),
+                    "discover_account": w.get("discover_account").and_then(Value::as_bool).unwrap_or(false),
+                    "awaiting_confirmation": w.get("awaiting_confirmation"),
                     "resource_revision": w.get("resource_revision").and_then(Value::as_str).unwrap_or("gw1"),
                     "account": w.get("account"),
                     "reason_code": w.get("reason_code").and_then(Value::as_str),
@@ -220,72 +224,61 @@ pub(crate) fn voice_source_from(conn: Result<Value, UiError>) -> Value {
     }
 }
 
-pub(super) async fn optional_source<T>(
-    instances: &[String],
-    id: &str,
-    load: impl Future<Output = Result<T, UiError>>,
-) -> Option<Result<T, UiError>> {
-    if instances.iter().any(|instance| instance == id) {
-        Some(load.await)
-    } else {
-        None
+const CONNECTION_QUERY: &str = "connection";
+const WATCH_QUERY: &str = "watch_status";
+
+pub(super) fn publishes_query(catalog: &CatalogState, instance_id: &str, query: &str) -> bool {
+    match catalog.value.get("ui_queries") {
+        None => catalog.instance_ids.iter().any(|id| id == instance_id),
+        Some(rows) => rows.as_array().is_some_and(|rows| {
+            rows.iter()
+                .any(|row| row["instance_id"] == instance_id && row["local_id"] == query)
+        }),
     }
+}
+
+async fn managed_source_status(
+    controller: &Controller,
+    catalog: &CatalogState,
+    instance: &str,
+) -> Option<(String, Value)> {
+    if !publishes_query(catalog, instance, CONNECTION_QUERY) {
+        return None;
+    }
+    let read = controller.direct_query(instance, CONNECTION_QUERY, json!({}));
+    let (key, value) = match instance {
+        "gitlab" => {
+            let (connection, watch) = tokio::join!(read, async {
+                if publishes_query(catalog, instance, WATCH_QUERY) {
+                    controller.direct_query(instance, WATCH_QUERY, json!({})).await
+                } else {
+                    Err(UiError::new("unavailable", "Наблюдение недоступно."))
+                }
+            });
+            (instance, gitlab_source_from(connection, watch))
+        }
+        "jira" => (instance, jira_source_from(read.await)),
+        "confluence" => (instance, confluence_source_from(read.await)),
+        "voice_bridge" => ("voice", voice_source_from(read.await)),
+        "sentry" => (instance, super::work_sources::sentry_source_from(read.await)),
+        "mail_calendar" => (instance, super::work_sources::mail_calendar_source_from(read.await)),
+        super::telegram::INSTANCE => (instance, super::work_sources::telegram_full_source_from(read.await)),
+        _ => return None,
+    };
+    Some((key.to_owned(), value))
 }
 
 #[tauri::command]
 pub async fn ui_tray_sources_status(controller: State<'_, Controller>) -> Result<Value, UiError> {
     let catalog = controller.catalog_get().await?;
-    let instances = &catalog.instance_ids;
-    let (gl_conn, gl_watch, jira_conn, conf_conn, voice_conn, sentry_conn, mail_cal_conn, telegram_conn) = tokio::join!(
-        controller.direct_query("gitlab", "connection", json!({})),
-        controller.direct_query("gitlab", "watch_status", json!({})),
-        controller.direct_query("jira", "connection", json!({})),
-        optional_source(
-            instances,
-            "confluence",
-            controller.direct_query("confluence", "connection", json!({}))
-        ),
-        optional_source(
-            instances,
-            "voice_bridge",
-            controller.direct_query("voice_bridge", "connection", json!({}))
-        ),
-        optional_source(
-            instances,
-            "sentry",
-            controller.direct_query("sentry", "connection", json!({}))
-        ),
-        optional_source(
-            instances,
-            "mail_calendar",
-            controller.direct_query("mail_calendar", "connection", json!({}))
-        ),
-        optional_source(
-            instances,
-            super::telegram::INSTANCE,
-            controller.direct_query(super::telegram::INSTANCE, "connection", json!({}))
-        ),
-    );
-    let mut sources = json!({
-        "gitlab": gitlab_source_from(gl_conn, gl_watch),
-        "jira": jira_source_from(jira_conn),
-    });
-    if let Some(connection) = conf_conn {
-        sources["confluence"] = confluence_source_from(connection);
-    }
-    if let Some(connection) = voice_conn {
-        sources["voice"] = voice_source_from(connection);
-    }
-    if let Some(connection) = sentry_conn {
-        sources["sentry"] = super::work_sources::sentry_source_from(connection);
-    }
-    if let Some(connection) = mail_cal_conn {
-        sources["mail_calendar"] = super::work_sources::mail_calendar_source_from(connection);
-    }
-    if let Some(connection) = telegram_conn {
-        sources["telegram"] = super::work_sources::telegram_full_source_from(connection);
-    }
-    Ok(sources)
+    let entries = futures_util::future::join_all(
+        catalog
+            .instance_ids
+            .iter()
+            .map(|id| managed_source_status(&controller, &catalog, id)),
+    )
+    .await;
+    Ok(Value::Object(entries.into_iter().flatten().collect()))
 }
 
 #[tauri::command]
@@ -345,30 +338,48 @@ pub async fn ui_tray_gitlab_check(controller: State<'_, Controller>) -> Result<V
     controller.direct_query("gitlab", "connection_check", json!({})).await
 }
 
+#[derive(serde::Deserialize, serde::Serialize)]
+pub struct GitLabWatchScope {
+    urls: Vec<String>,
+    discover_account: bool,
+    auto_publish: bool,
+}
+
+#[tauri::command]
+pub async fn ui_tray_gitlab_confirm(
+    controller: State<'_, Controller>,
+    inbox_id: String,
+    expected_revision: String,
+) -> Result<Value, UiError> {
+    controller
+        .direct_command_with_revision(
+            "gitlab",
+            "watch_confirm",
+            json!({"inbox_id": inbox_id}),
+            &expected_revision,
+        )
+        .await
+}
+
 #[tauri::command]
 pub async fn ui_tray_gitlab_watch(
     controller: State<'_, Controller>,
     enabled: bool,
     url: Option<String>,
+    scope: Option<GitLabWatchScope>,
     expected_revision: String,
 ) -> Result<Value, UiError> {
-    let url_value = if enabled {
-        match url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            Some(clean) => Value::String(clean.to_string()),
-            None => {
-                return Err(UiError::new("bad_request", "Укажи URL проекта GitLab для наблюдения"));
-            }
-        }
-    } else {
-        Value::Null
+    let (command, input) = match scope {
+        Some(scope) => (
+            "watch_configure_scope",
+            json!({
+                "enabled": enabled, "urls": scope.urls, "discover_account": scope.discover_account, "auto_publish": scope.auto_publish,
+            }),
+        ),
+        None => ("watch_configure", json!({"enabled": enabled, "url": url})),
     };
     controller
-        .direct_command_with_revision(
-            "gitlab",
-            "watch_configure",
-            json!({ "enabled": enabled, "url": url_value }),
-            &expected_revision,
-        )
+        .direct_command_with_revision("gitlab", command, input, &expected_revision)
         .await?;
     let (gl_conn, gl_watch) = tokio::join!(
         controller.direct_query("gitlab", "connection", json!({})),

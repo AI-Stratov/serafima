@@ -136,7 +136,7 @@ describe('tray snapshot order and recovery', () => {
     await controller.removeGitLab();
     read.resolve(initial);
     await late;
-    expect(controller.state.sources?.gitlab.resource_revision).toBe('g3');
+    expect(controller.state.sources?.gitlab?.resource_revision).toBe('g3');
     expect(controller.state.sourcesLoad.kind).toBe('ready');
     controller.dispose();
   });

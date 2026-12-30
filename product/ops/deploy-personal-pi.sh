@@ -54,7 +54,11 @@ if (( ${#DIRTY_REPOS[@]} > 0 )) && [[ "${ALLOW_DIRTY}" -ne 1 ]]; then
   exit 1
 fi
 
-MONO_SHA="$(git -C "${ROOT}" rev-parse --short HEAD 2>/dev/null || echo 'nogit')"
+if [[ ! -e "${ROOT}/.git" && -f "${ROOT}/product/SOURCE_TREE" ]]; then
+  MONO_SHA="$(cut -c1-12 "${ROOT}/product/SOURCE_TREE")"
+else
+  MONO_SHA="$(git -C "${ROOT}" rev-parse --short HEAD 2>/dev/null || echo 'nogit')"
+fi
 if [[ "${MONO_DIRTY}" -eq 1 ]]; then
   MONO_SHA="${MONO_SHA}-dirty"
 fi
@@ -179,6 +183,10 @@ trap rollback_src ERR
 sudo mkdir -p "${APP_ROOT}" "${STATE_ROOT}/host-data" "${STATE_ROOT}/gitlab-conn" "${STATE_ROOT}/jira-conn" "${STATE_ROOT}/confluence-conn" "${STATE_ROOT}/voice-conn" "${STATE_ROOT}/sentry-conn" "${STATE_ROOT}/mail-calendar-conn" "${STATE_ROOT}/telegram-conn" "${STATE_ROOT}/knowledge"
 sudo rm -rf "${SRC_NEXT}" "${SRC_PREV}"
 sudo mv "${STAGE}" "${SRC_NEXT}"
+if [[ -d "${SRC_DIR}/overlay" && ! -e "${SRC_NEXT}/overlay" ]]; then
+  sudo cp -a "${SRC_DIR}/overlay" "${SRC_NEXT}/overlay"
+  RELEASE_LABEL="${RELEASE_LABEL%)}; existing overlay)"
+fi
 sudo chown -R root:serafima "${SRC_NEXT}"
 sudo chmod -R a+rX "${SRC_NEXT}"
 
@@ -232,6 +240,7 @@ if ! sudo "${VENV_DIR}/bin/python" -c "import poetry.core" >/dev/null 2>&1; then
 fi
 
 reinstall_editable_pkgs "${SRC_DIR}"
+sudo "${VENV_DIR}/bin/pip" install --quiet --no-build-isolation --editable "${SRC_DIR}/plugins/integration-telegram[telethon]"
 sudo chmod -R a+rX "${VENV_DIR}"
 
 sudo mkdir -p "${ENV_DIR}"

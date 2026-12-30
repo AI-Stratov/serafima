@@ -22,7 +22,7 @@ import {
   type TrayStoreState,
 } from './state';
 import {
-  configureGitLabWatchSource,
+  gitLabWatchActions,
   pollJiraNowSource,
   removeConfluenceTokenSource,
   removeGitLabSource,
@@ -52,13 +52,14 @@ import type {
   SuggestionCard,
   TelegramSaveInput,
   TelegramSourceStatus,
-  ThemePreference,
+  ThemeCatalogResponse,
   TrayFeedResponse,
   TrayFeedbackVerdict,
   TrayPrefs,
   TrayTransport,
   VoiceSourceStatus,
 } from './types';
+import {isSettingsTab} from './settingsSections';
 
 export {
   anySourceConfigured,
@@ -78,11 +79,14 @@ export class TrayController {
   private readonly transport: TrayTransport;
   private onChange: (() => void) | undefined;
   private onOpened: (() => void) | undefined;
+  private onFocusCard: ((id: string) => void) | undefined;
   private unsubscribe: (() => void) | null = null;
   private subscribing: Promise<void> | null = null;
   private readonly prompt: PromptRequest;
   private feedSeq = 0;
   private sourcesSeq = 0;
+  private themeCatalogSeq = 0;
+  private prefsSeq = 0;
   private feedPresence: string | undefined;
   private noticeTimer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
@@ -106,13 +110,16 @@ export class TrayController {
     }
   }
 
-  setCallbacks(callbacks: {onChange?: () => void; onOpened?: () => void}): void {
+  get connections() { return this.transport.connections; }
+
+  setCallbacks(callbacks: {onChange?: () => void; onOpened?: () => void; onFocusCard?: (id: string) => void}): void {
     if (callbacks.onChange) {
       this.onChange = callbacks.onChange;
     }
     if (callbacks.onOpened) {
       this.onOpened = callbacks.onOpened;
     }
+    if (callbacks.onFocusCard) this.onFocusCard = callbacks.onFocusCard;
   }
 
   private notify(): void {
@@ -172,10 +179,10 @@ export class TrayController {
     if (this.disposed) {
       return;
     }
-    await Promise.all([this.refreshFeed(), this.loadSources()]);
+    await Promise.all([this.refreshFeed(), this.loadSources(), this.loadThemes()]);
   }
 
-  async initSettings(initialTab: SettingsTab = 'sources'): Promise<void> {
+  async initSettings(initialTab: SettingsTab = 'general'): Promise<void> {
     this.state.settingsTab = initialTab;
     await this.subscribeEvents();
     if (this.disposed) return;
@@ -188,6 +195,7 @@ export class TrayController {
       this.loadRules(),
       this.loadMicDevices(),
       this.loadDiagnostics(),
+      this.loadThemes(),
     ]);
   }
 
@@ -205,12 +213,15 @@ export class TrayController {
 
   async refreshState(): Promise<void> {
     const feedSeq = this.feedSeq;
+    const prefsSeq = this.prefsSeq;
     try {
       const runtime = await this.transport.getState();
       if (this.disposed) return;
       this.state.serverId = runtime.server_id;
       this.state.appVersion = runtime.app_version ?? '';
-      this.state.prefs = {...runtime.prefs, quiet_until: this.state.quietUntil};
+      if (prefsSeq === this.prefsSeq) {
+        this.state.prefs = {...runtime.prefs, quiet_until: this.state.quietUntil};
+      }
       if (feedSeq === this.feedSeq) {
         this.state.presence = this.state.activePrompt ? 'thinking' : runtime.presence;
         this.state.connected = runtime.connected;
@@ -299,6 +310,7 @@ export class TrayController {
     this.state.connected = true;
     this.feedPresence = feed.presence_state;
     this.state.cards = feed.cards ?? [];
+    this.state.totalOpen = feed.total_open ?? this.state.cards.length;
     this.state.activeTasks = feed.active_tasks ?? [];
     this.state.quietUntil = feed.quiet_until ?? null;
     this.state.prefs.quiet_until = this.state.quietUntil;
@@ -322,8 +334,13 @@ export class TrayController {
   }
 
   prefillFromCard(card: SuggestionCard): void {
+    if (card.source_kind === 'mail' && !/^mail:[0-9a-f]{64}:[0-9]+$/.test(card.dedupe_key ?? '')) {
+      this.state.draft = `Найди письмо по теме «${card.title.replace(/^Письмо:\s*/i, '')}» в подключённом ящике. Покажи найденные варианты для выбора.`;
+      this.notify();
+      return;
+    }
     const promptAction = card.actions?.find(action => action.kind === 'prefill_prompt' && action.prompt);
-    const context = card.source_kind === 'caldav' ? [card.why_now, card.summary].filter(Boolean).join('\n') : '';
+    const context = (card.source_kind === 'calendar' || card.source_kind === 'caldav') ? [card.why_now, card.summary].filter(Boolean).join('\n') : '';
     this.state.draft = promptAction?.prompt ?? [
       `Поясни по «${card.title}»: на что смотреть в первую очередь?`, context,
     ].filter(Boolean).join('\n');
@@ -383,7 +400,9 @@ export class TrayController {
     try {
       const res = await this.transport.sendFeedback(suggestionId, verdict, note);
       if ((verdict === 'noise' || verdict === 'wrong') && res.rule_id) {
-        this.setNotice('Правило-исключение сохранено (выключено по умолчанию)');
+        this.setNotice('Правило сохранено. Включить его можно в «Настройки → Общее → Правила показа».');
+      } else if (verdict === 'useful') {
+        this.setNotice('Отметка «Пригодилось» сохранена');
       } else {
         this.setNotice('Отзыв сохранён');
       }
@@ -414,7 +433,7 @@ export class TrayController {
     }
   }
 
-  async openSettings(tab: SettingsTab = 'sources'): Promise<void> {
+  async openSettings(tab: SettingsTab = 'general'): Promise<void> {
     this.state.settingsTab = tab;
     if (this.transport.openSettings) {
       await this.transport.openSettings(tab);
@@ -590,9 +609,9 @@ export class TrayController {
     return await this.transport.checkGitLab();
   }
 
-  async configureGitLabWatch(input: {enabled: boolean; url: string | null}): Promise<GitLabSourceStatus> {
-    return await configureGitLabWatchSource(this.sourcesHost(), input);
-  }
+  private readonly watchActions = gitLabWatchActions(() => this.sourcesHost());
+  readonly confirmGitLabReview = this.watchActions.confirm;
+  readonly configureGitLabWatch = this.watchActions.configure;
 
   async saveJira(input: {
     base_url: string;
@@ -698,17 +717,15 @@ export class TrayController {
     await cancelActionDraftAction(this.actionGateHost());
   }
 
-  async savePrefs(next: {
-    hotkey: string;
-    sound_enabled: boolean;
-    autostart: boolean;
-    theme: ThemePreference;
-    widget_enabled?: boolean;
-    mic_device?: string | null;
-  }): Promise<boolean> {
+  async savePrefs(next: Parameters<TrayTransport['savePrefs']>[0]): Promise<boolean> {
     try {
+      const prefsSeq = this.prefsSeq;
       const res = await this.transport.savePrefs(next);
-      this.state.prefs = res.prefs;
+      if (this.disposed) return false;
+      if (prefsSeq === this.prefsSeq) {
+        ++this.prefsSeq;
+        this.state.prefs = res.prefs;
+      }
       this.state.hotkey = res.hotkey;
       this.state.autostartEnabled = res.autostart_enabled;
       this.setNotice(res.hotkey.conflict ? null : 'Настройки сохранены');
@@ -722,12 +739,86 @@ export class TrayController {
     }
   }
 
+  async loadThemes(refresh = false): Promise<void> {
+    if (!this.transport.listThemes) return;
+    const seq = ++this.themeCatalogSeq;
+    try {
+      const catalog = await this.transport.listThemes(refresh);
+      if (this.disposed || seq !== this.themeCatalogSeq) return;
+      this.state.themeCatalog = catalog;
+      this.notify();
+    } catch (err) {
+      if (this.disposed || seq !== this.themeCatalogSeq) return;
+      this.state.error = formatError(err);
+      this.notify();
+    }
+  }
+
+  async importTheme(rawJson: string): Promise<boolean> {
+    if (!this.transport.importTheme) return false;
+    const prefsSeq = this.prefsSeq;
+    try {
+      const imported = await this.transport.importTheme(rawJson);
+      if (this.disposed) return false;
+      if (prefsSeq === this.prefsSeq) {
+        ++this.prefsSeq;
+        this.state.prefs = {...this.state.prefs, theme_palette: `custom:${imported.id}`};
+      }
+      this.state.error = null;
+      await this.loadThemes();
+      this.setNotice(`Тема «${imported.name}» добавлена`);
+      this.notify();
+      return true;
+    } catch (err) {
+      this.state.error = formatError(err);
+      this.notify();
+      return false;
+    }
+  }
+
+  async deleteTheme(themeId: string): Promise<boolean> {
+    if (!this.transport.deleteTheme) return false;
+    const seq = ++this.themeCatalogSeq;
+    const prefsSeq = this.prefsSeq;
+    try {
+      const catalog = await this.transport.deleteTheme(themeId);
+      if (this.disposed) return false;
+      if (seq === this.themeCatalogSeq) this.state.themeCatalog = catalog;
+      if (prefsSeq === this.prefsSeq && this.state.prefs.theme_palette === `custom:${themeId}`) {
+        ++this.prefsSeq;
+        this.state.prefs = {...this.state.prefs, theme_palette: 'default'};
+      }
+      this.state.error = null;
+      this.setNotice('Тема удалена');
+      this.notify();
+      return true;
+    } catch (err) {
+      this.state.error = formatError(err);
+      this.notify();
+      return false;
+    }
+  }
+
+  async openThemesDir(): Promise<void> {
+    if (!this.transport.openThemesDir) return;
+    try {
+      await this.transport.openThemesDir();
+    } catch (err) {
+      this.state.error = formatError(err);
+      this.notify();
+    }
+  }
+
   async hide(): Promise<void> {
     this.setNotice(null);
     await this.transport.hide();
   }
 
   async handleEvent(name: string, payload: unknown): Promise<void> {
+    if (name === 'tray://focus-card' && typeof payload === 'string' && payload) {
+      this.onFocusCard?.(payload);
+      return;
+    }
     if (name === 'tray://feed' && payload && typeof payload === 'object') {
       this.applyFeed(payload as TrayFeedResponse);
       this.notify();
@@ -737,6 +828,7 @@ export class TrayController {
       const wasConnected = this.state.connected;
       const connected = Boolean((payload as {connected?: boolean}).connected);
       this.state.connected = connected;
+      if (connected !== wasConnected) ++this.state.connectionCatalogRefresh;
       if (!connected) {
         ++this.feedSeq;
         ++this.sourcesSeq;
@@ -750,7 +842,14 @@ export class TrayController {
       return;
     }
     if (name === 'tray://prefs' && payload && typeof payload === 'object') {
+      ++this.prefsSeq;
       this.state.prefs = {...this.state.prefs, ...(payload as Partial<TrayPrefs>)};
+      this.notify();
+      return;
+    }
+    if (name === 'tray://themes' && payload && typeof payload === 'object') {
+      ++this.themeCatalogSeq;
+      this.state.themeCatalog = payload as ThemeCatalogResponse;
       this.notify();
       return;
     }
@@ -760,14 +859,14 @@ export class TrayController {
       return;
     }
     if (name === 'tray://sources-changed') {
+      ++this.state.connectionCatalogRefresh;
       await this.loadSources();
       return;
     }
     if (name === 'tray://settings-tab' && payload && typeof payload === 'object') {
+      ++this.state.connectionCatalogRefresh;
       const tab = (payload as {tab?: string}).tab;
-      if (tab === 'general' || tab === 'sources' || tab === 'memory') {
-        this.state.settingsTab = tab;
-      }
+      this.state.settingsTab = isSettingsTab(tab) ? tab : 'general';
       await Promise.all([this.loadSources(), this.loadRules(), this.loadDiagnostics()]);
       this.notify();
       return;

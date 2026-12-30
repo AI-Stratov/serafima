@@ -86,6 +86,37 @@ def _build_failure_areas(
     }
 
 
+type ExtraPlugin = tuple[str, Provider] | tuple[str, Provider, Mapping[str, str]]
+
+
+def parse_extra_plugin(value: object) -> ExtraPlugin:
+    if not isinstance(value, tuple) or len(value) not in (2, 3):
+        raise ConfigError(
+            "extra_plugins принимает (instance_id, Provider) с необязательным третьим полем bindings"
+        )
+    instance_id, provider = value[:2]
+    if not isinstance(instance_id, str) or not instance_id.strip():
+        raise ConfigError("instance_id в extra_plugins должен быть непустой строкой")
+    if not isinstance(provider, Provider):
+        raise ConfigError(
+            f"Плагин {instance_id} в extra_plugins должен передаваться как Provider"
+        )
+    if len(value) == 2:
+        return instance_id, provider
+    bindings = value[2]
+    if not isinstance(bindings, Mapping) or not all(
+        isinstance(alias, str)
+        and alias.strip()
+        and isinstance(target, str)
+        and target.strip()
+        for alias, target in bindings.items()
+    ):
+        raise ConfigError(
+            f"bindings плагина {instance_id} должны связывать имена зависимостей с экземплярами"
+        )
+    return instance_id, provider, dict(bindings)
+
+
 def build_personal_assistant_profile(
     *,
     model: Provider,
@@ -101,7 +132,7 @@ def build_personal_assistant_profile(
     telegram_config: JsonObject | None = None,
     memory_ledger_config: JsonObject | None = None,
     memory_engine_config: JsonObject | None = None,
-    extra_plugins: Sequence[tuple[str, Provider]] | None = None,
+    extra_plugins: Sequence[ExtraPlugin] | None = None,
     assistant_limits: Mapping[str, int] | None = None,
     agent_limits: Mapping[str, int] | None = None,
     include_procedures: bool = True,
@@ -273,7 +304,7 @@ def build_personal_assistant_profile(
         "suggestions_list": "suggestions",
         "suggestions_call": "suggestions",
     }
-    catalog_instances = ["suggestions", "company_context"]
+    full_ui_instances = ["suggestions", "company_context"]
     if include_memory:
         router_providers.append(
             {
@@ -285,7 +316,7 @@ def build_personal_assistant_profile(
         router_wiring.update(
             {"memory_list": "memory_engine", "memory_call": "memory_engine"}
         )
-        catalog_instances.extend(["memory_ledger", "memory_engine"])
+        full_ui_instances.extend(["memory_ledger", "memory_engine"])
 
     if gitlab_config is not None:
         if isinstance(gitlab_conn_env, str):
@@ -311,7 +342,7 @@ def build_personal_assistant_profile(
                 gitlab_wiring["issue_context"] = "jira"
             if include_memory:
                 gitlab_wiring["memory_append"] = "memory_ledger"
-            catalog_instances.append("gitlab")
+            full_ui_instances.append("gitlab")
         else:
             gitlab_factory = "serafima_gitlab.plugin:create"
             gitlab_wiring = {
@@ -374,7 +405,7 @@ def build_personal_assistant_profile(
             }
         )
         router_wiring.update({"jira_list": "jira", "jira_call": "jira"})
-        catalog_instances.append("jira")
+        full_ui_instances.append("jira")
 
     if confluence_config is not None:
         confluence_factory = (
@@ -406,7 +437,7 @@ def build_personal_assistant_profile(
         router_wiring.update(
             {"confluence_list": "confluence", "confluence_call": "confluence"}
         )
-        catalog_instances.append("confluence")
+        full_ui_instances.append("confluence")
 
     if voice_bridge_config is not None:
         plugins.append(
@@ -425,7 +456,7 @@ def build_personal_assistant_profile(
                 },
             )
         )
-        catalog_instances.append("voice_bridge")
+        full_ui_instances.append("voice_bridge")
 
     if sentry_config is not None:
         sentry_factory = (
@@ -466,7 +497,7 @@ def build_personal_assistant_profile(
             }
         )
         router_wiring.update({"sentry_list": "sentry", "sentry_call": "sentry"})
-        catalog_instances.append("sentry")
+        full_ui_instances.append("sentry")
 
     if mail_calendar_config is not None:
         mail_calendar_factory = (
@@ -511,7 +542,7 @@ def build_personal_assistant_profile(
                 "mail_calendar_call": "mail_calendar",
             }
         )
-        catalog_instances.append("mail_calendar")
+        full_ui_instances.append("mail_calendar")
 
     if telegram_config is not None:
         telegram_factory = (
@@ -544,7 +575,7 @@ def build_personal_assistant_profile(
             }
         )
         router_wiring.update({"telegram_list": "telegram", "telegram_call": "telegram"})
-        catalog_instances.append("telegram")
+        full_ui_instances.append("telegram")
 
     if use_personal_gateway:
         if isinstance(gitlab_conn_env, str):
@@ -623,7 +654,7 @@ def build_personal_assistant_profile(
                 Provider(
                     "serafima-ui-catalog",
                     "serafima_ui_catalog.plugin:create",
-                    {"instance_ids": catalog_instances},
+                    {"instance_ids": full_ui_instances, "discover_connections": True},
                 ),
             ),
             entry(
@@ -653,19 +684,8 @@ def build_personal_assistant_profile(
     extra_isolated_ids: list[str] = []
     if extra_plugins is not None:
         for item in extra_plugins:
-            if not isinstance(item, tuple) or len(item) != 2:
-                raise ConfigError(
-                    "extra_plugins должен содержать пары (instance_id, Provider)"
-                )
-            instance_id, provider = item
-            if not isinstance(instance_id, str) or not instance_id.strip():
-                raise ConfigError(
-                    "instance_id в extra_plugins должен быть непустой строкой"
-                )
-            if not isinstance(provider, Provider):
-                raise ConfigError(
-                    f"Плагин {instance_id} в extra_plugins должен передаваться как Provider"
-                )
+            plugin = parse_extra_plugin(item)
+            instance_id, provider = plugin[0], plugin[1]
             if instance_id in seen_ids:
                 raise ConfigError(
                     f"Дублирующийся id плагина {instance_id} в extra_plugins"
@@ -676,7 +696,9 @@ def build_personal_assistant_profile(
                 )
             seen_ids.add(instance_id)
             extra_isolated_ids.append(instance_id)
-            plugins.append(entry(instance_id, provider))
+            plugins.append(
+                entry(instance_id, provider, plugin[2] if len(plugin) == 3 else None)
+            )
 
     for row in plugins:
         dist = row.get("distribution")

@@ -2,6 +2,7 @@
 import {computed, ref} from 'vue';
 import DOMPurify from 'dompurify';
 import {Marked} from 'marked';
+import TrayIcon from './TrayIcon.vue';
 
 const props = defineProps<{
   prompt: string;
@@ -80,17 +81,22 @@ function onBodyClick(event: MouseEvent): void {
 </script>
 
 <template>
-  <section class="tray-card" aria-label="Ответ Серафимы">
-    <div class="tray-card-head">
-      <span class="tray-card-meta">{{ prompt ? `Запрос: ${prompt}` : 'Ответ Серафимы' }}</span>
-      <button type="button" class="tray-icon-btn" @click="emit('dismiss')">Понятно</button>
+  <section class="tray-sheet tray-reply-card" aria-label="Ответ Серафимы">
+    <div class="tray-sheet-head">
+      <h2 class="tray-sheet-heading">
+        <TrayIcon name="ask" :size="14" />
+        {{ prompt || 'Ответ' }}
+      </h2>
+      <button type="button" class="tray-dock-btn" aria-label="Скрыть ответ" title="Скрыть ответ · Esc" @click="emit('dismiss')">
+        <TrayIcon name="close" :size="13" />
+      </button>
     </div>
     <div
       :class="['tray-reply-body', {'tray-reply-body--clamped': isLong && !expanded}]"
       @click="onBodyClick"
       v-html="renderedHtml"
     />
-    <div v-if="isLong" class="tray-card-actions">
+    <div v-if="isLong" class="tray-sheet-actions">
       <button type="button" class="tray-chip-btn" @click="expanded = !expanded">
         {{ expanded ? 'Свернуть' : 'Показать полностью' }}
       </button>

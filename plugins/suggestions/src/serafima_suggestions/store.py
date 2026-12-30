@@ -65,6 +65,8 @@ class SuggestionsStore:
                 row["name"]
                 for row in conn.execute("PRAGMA table_info(suggestions)").fetchall()
             }
+            if "meeting_json" not in cols:
+                conn.execute("ALTER TABLE suggestions ADD COLUMN meeting_json TEXT")
             if "close_reason" not in cols:
                 conn.execute("ALTER TABLE suggestions ADD COLUMN close_reason TEXT")
             conn.execute(
@@ -117,6 +119,11 @@ class SuggestionsStore:
             "why_now": row["why_now"],
             "evidence_links": json.loads(row["evidence_links_json"]),
             "actions": json.loads(row["actions_json"]),
+            **(
+                {"meeting": json.loads(row["meeting_json"])}
+                if row["meeting_json"]
+                else {}
+            ),
             "state": row["state"],
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
@@ -151,6 +158,9 @@ class SuggestionsStore:
         return receipt
 
     def publish(self, request: PublishRequest) -> tuple[JsonObject, bool]:
+        meeting_json = (
+            json.dumps(request.meeting, ensure_ascii=False) if request.meeting else None
+        )
         conn = self._require()
         with immediate_transaction(conn):
             existing = conn.execute(
@@ -183,7 +193,7 @@ class SuggestionsStore:
                         UPDATE suggestions
                         SET source_kind = ?, project_key = ?, urgency = ?, title = ?,
                             summary = ?, why_now = ?, evidence_links_json = ?, actions_json = ?,
-                            state = ?, close_reason = NULL, updated_at = ?, expires_at = ?
+                            state = ?, close_reason = NULL, updated_at = ?, expires_at = ?, meeting_json = ?
                         WHERE suggestion_id = ?
                         """,
                         (
@@ -200,6 +210,7 @@ class SuggestionsStore:
                             CardState.OPEN.value,
                             now,
                             request.expires_at,
+                            meeting_json,
                             existing["suggestion_id"],
                         ),
                     )
@@ -234,9 +245,9 @@ class SuggestionsStore:
                 INSERT INTO suggestions (
                     suggestion_id, dedupe_key, revision_key, source_kind, project_key,
                     urgency, title, summary, why_now, evidence_links_json, actions_json,
-                    state, created_at, updated_at, expires_at, snoozed_until
+                    state, created_at, updated_at, expires_at, meeting_json, snoozed_until
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
                 """,
                 (
                     suggestion_id,
@@ -254,6 +265,7 @@ class SuggestionsStore:
                     now,
                     now,
                     request.expires_at,
+                    meeting_json,
                 ),
             )
             if is_silent and request.update_quiet_summary:
@@ -319,9 +331,14 @@ class SuggestionsStore:
         open_rows = conn.execute(
             """
             SELECT suggestion_id, dedupe_key FROM suggestions
-            WHERE source_kind = ? AND state = ?
+            WHERE source_kind = ? AND state = ? AND (? IS NULL OR project_key = ?)
             """,
-            (request.source_kind, CardState.OPEN.value),
+            (
+                request.source_kind,
+                CardState.OPEN.value,
+                request.project_key,
+                request.project_key,
+            ),
         ).fetchall()
         stale = [
             row

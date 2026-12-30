@@ -635,7 +635,8 @@ class StackchanServer:
 
         async def _deliver(session: _ClientSession) -> None:
             await session.send_voice(text, wav_bytes)
-            await session.send_event({"type": "spoke", "chars": len(text)})
+            if wav_bytes is not None:
+                await session.send_event({"type": "spoke", "chars": len(text)})
 
         outcomes = await asyncio.gather(
             *(_deliver(session) for session in sessions),
@@ -650,7 +651,7 @@ class StackchanServer:
             else:
                 delivered += 1
         return {
-            "spoken": True,
+            "spoken": delivered > 0 and wav_bytes is not None,
             "clients": delivered,
             "with_audio": wav_bytes is not None,
             "tts_error": tts_error,

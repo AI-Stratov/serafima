@@ -10,7 +10,7 @@ use tauri_plugin_opener::OpenerExt;
 
 use super::hotkey::apply_hotkey;
 use super::icons::TrayPresence;
-use super::prefs::{save_prefs, validate_external_url};
+use super::prefs::{TrayPrefs, WidgetSize, save_prefs, validate_external_url};
 use super::window::{
     hide_popover, hide_settings, hide_widget, set_widget_enabled, show_popover, show_settings, show_widget,
 };
@@ -22,12 +22,57 @@ use crate::ui::controller::Controller;
 
 #[derive(Debug, Deserialize)]
 pub struct SavePrefsInput {
-    pub hotkey: String,
-    pub sound_enabled: bool,
-    pub autostart: bool,
-    pub theme: String,
+    pub hotkey: Option<String>,
+    pub sound_enabled: Option<bool>,
+    pub autostart: Option<bool>,
+    pub theme: Option<String>,
+    pub theme_surface: Option<String>,
+    pub theme_material: Option<super::prefs::PanelMaterial>,
+    pub theme_palette: Option<String>,
     pub widget_enabled: Option<bool>,
-    pub mic_device: Option<String>,
+    pub widget_size: Option<WidgetSize>,
+    #[serde(default, deserialize_with = "read_mic_change")]
+    pub mic_device: Option<Option<String>>,
+}
+
+// Missing keeps the selected device. An explicit null selects the system default.
+fn read_mic_change<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(deserializer).map(Some)
+}
+
+impl SavePrefsInput {
+    pub(super) fn apply_to(self, prefs: &mut TrayPrefs, hotkey_accepted: bool) {
+        if hotkey_accepted && let Some(hotkey) = self.hotkey {
+            prefs.hotkey = hotkey.trim().to_owned();
+        }
+        if let Some(sound) = self.sound_enabled {
+            prefs.sound_enabled = sound;
+        }
+        if let Some(autostart) = self.autostart {
+            prefs.autostart = autostart;
+        }
+        if let Some(theme) = self.theme {
+            prefs.theme = theme;
+        }
+        if let Some(surface) = self.theme_surface {
+            prefs.theme_surface = surface;
+        }
+        if let Some(material) = self.theme_material {
+            prefs.theme_material = material;
+        }
+        if let Some(palette) = self.theme_palette {
+            prefs.theme_palette = palette;
+        }
+        if let Some(enabled) = self.widget_enabled {
+            prefs.widget_enabled = enabled;
+        }
+        if let Some(size) = self.widget_size {
+            prefs.widget_size = size;
+        }
+        if let Some(device) = self.mic_device {
+            prefs.mic_device = device.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        }
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -374,17 +419,29 @@ pub fn ui_tray_save_prefs(
     runtime: State<'_, TrayRuntime>,
     input: SavePrefsInput,
 ) -> Result<Value, UiError> {
-    if !matches!(input.theme.as_str(), "auto" | "light" | "dark") {
+    if let Some(theme) = input.theme.as_deref()
+        && !matches!(theme, "auto" | "light" | "dark")
+    {
         return Err(UiError::new("invalid_theme", "Допустимы темы auto, light, dark"));
+    }
+    if let Some(surface) = input.theme_surface.as_deref()
+        && !matches!(surface, "auto" | "macos" | "windows" | "linux" | "omarchy")
+    {
+        return Err(UiError::new(
+            "invalid_theme_surface",
+            "Допустимы стили поверхности auto, macos, windows, linux, omarchy",
+        ));
+    }
+    let _palette_guard = runtime.theme_access.lock().unwrap();
+    if let Some(palette) = input.theme_palette.as_deref() {
+        super::themes::validate_palette(&runtime.data_dir, palette)?;
     }
 
     let launch = app.autolaunch();
-    if input.autostart != launch.is_enabled().unwrap_or(false) {
-        let toggled = if input.autostart {
-            launch.enable()
-        } else {
-            launch.disable()
-        };
+    if let Some(enabled) = input.autostart
+        && launch.is_enabled().ok() != Some(enabled)
+    {
+        let toggled = if enabled { launch.enable() } else { launch.disable() };
         if let Err(err) = toggled {
             debug_log(&format!("autostart toggle error: {err}"));
             runtime.record_diagnostic("autostart", "autostart_failed", &err.to_string());
@@ -397,42 +454,36 @@ pub fn ui_tray_save_prefs(
 
     let previous_hotkey = runtime.prefs.lock().unwrap().hotkey.clone();
     let current_hotkey = runtime.hotkey.lock().unwrap().clone();
-    let needs_hotkey_apply = input.hotkey.trim() != previous_hotkey
-        || current_hotkey.active.as_deref() != Some(previous_hotkey.as_str())
-        || current_hotkey.conflict.is_some();
-    let hotkey_state = if needs_hotkey_apply {
-        apply_hotkey(&app, &runtime, &input.hotkey)?
-    } else {
-        current_hotkey
+    let hotkey_state = match input.hotkey.as_deref() {
+        Some(requested)
+            if requested.trim() != previous_hotkey
+                || current_hotkey.active.as_deref() != Some(previous_hotkey.as_str())
+                || current_hotkey.conflict.is_some() =>
+        {
+            apply_hotkey(&app, &runtime, requested)?
+        }
+        _ => current_hotkey,
     };
 
-    let saved_hotkey = if hotkey_state.conflict.is_none() {
-        input.hotkey.trim().to_string()
-    } else {
-        previous_hotkey
-    };
-
-    let next_widget_enabled = input
-        .widget_enabled
-        .unwrap_or_else(|| runtime.prefs.lock().unwrap().widget_enabled);
-    let clean_mic = input.mic_device.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-
+    let widget_changed = input.widget_enabled.is_some() || input.widget_size.is_some();
     let updated = {
-        let mut prefs = runtime.prefs.lock().unwrap();
-        prefs.hotkey = saved_hotkey;
-        prefs.sound_enabled = input.sound_enabled;
-        prefs.autostart = input.autostart;
-        prefs.theme = input.theme;
-        prefs.widget_enabled = next_widget_enabled;
-        prefs.mic_device = clean_mic;
+        let mut current = runtime.prefs.lock().unwrap();
+        let mut prefs = current.clone();
+        input.apply_to(&mut prefs, hotkey_state.conflict.is_none());
         save_prefs(&runtime.data_dir, &prefs)?;
-        prefs.clone()
+        *current = prefs.clone();
+        prefs
     };
 
-    if updated.widget_enabled {
-        show_widget(&app);
-    } else {
-        hide_widget(&app);
+    super::window::apply_surface_effects_for_app(&app, &updated);
+    #[cfg(target_os = "macos")]
+    super::themes::sync_widget_appearance(&updated, &super::themes::build_theme_catalog(&runtime.data_dir));
+    if widget_changed {
+        if updated.widget_enabled {
+            show_widget(&app);
+        } else {
+            hide_widget(&app);
+        }
     }
     emit_surfaces(&app, "tray://prefs", json!(updated));
     emit_surfaces(&app, "tray://hotkey", json!(hotkey_state));
@@ -440,13 +491,16 @@ pub fn ui_tray_save_prefs(
     Ok(json!({
         "prefs": updated,
         "hotkey": hotkey_state,
-        "autostart_enabled": launch.is_enabled().unwrap_or(input.autostart),
+        "autostart_enabled": launch.is_enabled().unwrap_or(updated.autostart),
     }))
 }
 
 #[tauri::command]
-pub fn ui_tray_show_popover(app: AppHandle) {
-    show_popover(&app, None);
+pub fn ui_tray_show_popover(app: AppHandle, suggestion_id: Option<String>) {
+    match suggestion_id {
+        Some(id) => super::window::show_card_in_popover(&app, id),
+        None => show_popover(&app, None),
+    }
 }
 
 #[tauri::command]

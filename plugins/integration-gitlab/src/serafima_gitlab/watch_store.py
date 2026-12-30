@@ -18,7 +18,10 @@ from serafima_plugin_api import JsonObject, ServiceError
 from serafima_plugin_api.context import canonical_json
 
 from .infrastructure.state_files import StateFiles
+from .watch_baseline import apply_scan, baseline_key
 from .watch_contracts import (
+    WatchRelation,
+    PublicationState,
     STATES,
     bad,
     canonical_sha256,
@@ -27,10 +30,14 @@ from .watch_contracts import (
     identifier,
     project_ref,
     report_ref,
+    request_id,
+    resource_revision,
     revision,
     sha256,
 )
 
+LEGACY_WATCH_SCHEMA = 1
+WATCH_SCHEMA = 2
 MAX_PENDING = 50
 MAX_ITEMS = 1000
 
@@ -102,6 +109,8 @@ class WatchStore:
                     item.update(
                         status="unknown", reason_code="interrupted", finished_at=now()
                     )
+                    if item.get("publication") == PublicationState.SENDING:
+                        item["publication"] = PublicationState.UNKNOWN
                     interrupted = True
             for claim in self._state["manual_claims"].values():
                 if claim["status"] == "analyzing":
@@ -175,6 +184,10 @@ class WatchStore:
             "inbox_revision": 1,
             "enabled": False,
             "project": None,
+            "projects": [],
+            "discover_account": False,
+            "auto_publish": False,
+            "instance_url": None,
             "account": None,
             "seed_mr_iid": None,
             "baseline_complete": False,
@@ -196,12 +209,25 @@ class WatchStore:
             or set(sealed) != {"owner", "schema", "instance_id", "payload", "sha256"}
             or sealed["owner"] != "gitlab-watch"
             or type(sealed["schema"]) is not int
-            or sealed["schema"] != 1
+            or sealed["schema"] not in {LEGACY_WATCH_SCHEMA, WATCH_SCHEMA}
             or sealed["instance_id"] != self.instance
             or canonical_sha256(sealed["payload"]) != sealed["sha256"]
         ):
             raise WatchStorageError("Watch ledger identity mismatch")
         value = sealed["payload"]
+        scope_fields = {"projects", "discover_account", "auto_publish", "instance_url"}
+        if (
+            sealed["schema"] == LEGACY_WATCH_SCHEMA
+            and isinstance(value, dict)
+            and set(value) == set(self._initial()) - scope_fields
+        ):
+            primary = project_ref(value["project"]) if value["project"] else None
+            value.update(
+                projects=[primary] if primary else [],
+                discover_account=False,
+                auto_publish=False,
+                instance_url=primary["instance_url"] if primary else None,
+            )
         if (
             not isinstance(value, dict)
             or set(value) != set(self._initial())
@@ -234,7 +260,19 @@ class WatchStore:
         ):
             raise WatchStorageError("Watch ledger limits")
         if value["enabled"]:
-            project_ref(value["project"])
+            projects = [project_ref(project) for project in value["projects"]]
+            if (
+                value["project"] != next(iter(projects), None)
+                or type(value["discover_account"]) is not bool
+                or type(value["auto_publish"]) is not bool
+                or (not projects and not value["discover_account"])
+                or not value["instance_url"]
+                or any(
+                    project["instance_url"] != value["instance_url"]
+                    for project in projects
+                )
+            ):
+                raise WatchStorageError("Watch scope malformed")
             account = exact(value["account"], {"user_id", "username"})
             identifier(account["user_id"])
             if not isinstance(account["username"], str):
@@ -272,7 +310,7 @@ class WatchStore:
             raise WatchStorageError("Watch store closed")
         sealed: JsonObject = {
             "owner": "gitlab-watch",
-            "schema": 1,
+            "schema": WATCH_SCHEMA,
             "instance_id": self.instance,
             "payload": value,
             "sha256": canonical_sha256(value),
@@ -303,12 +341,23 @@ class WatchStore:
                         "reason_code",
                         "project",
                         "account",
+                        "projects",
+                        "discover_account",
+                        "auto_publish",
                         "baseline_complete",
                         "seed_mr_iid",
                         "last_scan_at",
                         "next_scan_at",
                     )
                 },
+                "awaiting_confirmation": [
+                    {
+                        k: copy.deepcopy(item[k])
+                        for k in ("inbox_id", "mr_url", "title", "revision_sha256")
+                    }
+                    for item in value["items"].values()
+                    if item["status"] == "awaiting_confirmation"
+                ],
                 "pending_count": sum(
                     v["mode"] == "candidate" for v in value["discoveries"].values()
                 )
@@ -340,6 +389,9 @@ class WatchStore:
         account: JsonObject | None,
         project: JsonObject | None,
         seed: int | None,
+        *,
+        projects: list[JsonObject] | None = None,
+        instance_url: str | None = None,
     ) -> JsonObject:
         body = configure_input(payload)
         saved = self.saved(body)
@@ -359,14 +411,32 @@ class WatchStore:
         if body["enabled"] and account is None:
             raise bad()
         value = copy.deepcopy(current)
+        projects = ([project] if project else []) if projects is None else projects
+        scope = {
+            "projects": projects,
+            "instance_url": instance_url
+            or (project["instance_url"] if project else None),
+            "discover_account": body.get("discover_account", False),
+            "auto_publish": body.get("auto_publish", False),
+        }
+        if "urls" in body and not body["enabled"]:
+            # Pause the current scope. Enabling it verifies the account and projects anew.
+            project, account, seed = (
+                value["project"],
+                value["account"],
+                value["seed_mr_iid"],
+            )
+            scope = {key: value[key] for key in scope}
         changed = (
-            value["enabled"] != body["enabled"]
+            any(value[k] != v for k, v in scope.items())
+            or value["enabled"] != body["enabled"]
             or value["project"] != project
             or value["seed_mr_iid"] != seed
             or value["account"] != account
         )
         if changed:
             value.update(
+                **scope,
                 enabled=body["enabled"],
                 project=project,
                 seed_mr_iid=seed,
@@ -381,7 +451,7 @@ class WatchStore:
                 next_scan_at=None,
             )
             for item in value["items"].values():
-                if item["status"] in {"pending", "analyzing"}:
+                if item["status"] in {"pending", "analyzing", "awaiting_confirmation"}:
                     item.update(
                         status="unknown" if item["status"] == "analyzing" else "stale",
                         reason_code="watch_changed",
@@ -390,14 +460,20 @@ class WatchStore:
                     value["inbox_revision"] += 1
         receipt = {
             "request_id": body["request_id"],
-            "command_id": "watch_configure",
-            "input": {"enabled": body["enabled"], "url": body["url"]},
+            "command_id": (
+                "watch_configure_scope" if "urls" in body else "watch_configure"
+            ),
+            "input": {
+                k: v
+                for k, v in body.items()
+                if k not in {"request_id", "expected_resource_revision"}
+            },
             "before_revision": f"gw{current['revision']}",
             "resource_revision": f"gw{value['revision']}",
             "changed": changed,
             "result": {
                 "enabled": value["enabled"],
-                "project": copy.deepcopy(value["project"]),
+                "project": copy.deepcopy(project),
                 "seed_mr_iid": value["seed_mr_iid"],
             },
         }
@@ -438,99 +514,7 @@ class WatchStore:
         value = copy.deepcopy(self._current())
         if not value["enabled"]:
             return
-        old = value["baseline"]
-        initial = not value["baseline_complete"]
-        if (
-            initial
-            and value["seed_mr_iid"] is not None
-            and not any(row["mr_iid"] == value["seed_mr_iid"] for row in rows)
-        ):
-            seed = value["seed_mr_iid"]
-            project = value["project"]
-            rows = [
-                *rows,
-                {
-                    "mr_iid": seed,
-                    "mr_url": project["instance_url"]
-                    + "/"
-                    + project["path_with_namespace"]
-                    + f"/-/merge_requests/{seed}",
-                    "title": f"MR !{seed}",
-                    "fingerprint": canonical_sha256({"seed": seed}),
-                    "seed_only": True,
-                    "head_sha": None,
-                    "diff_refs": None,
-                    "updated_at": None,
-                },
-            ]
-        baseline = {}
-        for row in rows:
-            iid = str(row["mr_iid"])
-            previous = old.get(iid)
-            pin = None if previous is None else previous.get("full_revision")
-            candidate = (
-                initial
-                and row["mr_iid"] == value["seed_mr_iid"]
-                or not initial
-                and previous is None
-            )
-            if previous is not None:
-                candidate = (
-                    candidate
-                    or previous["head_sha"] is not None
-                    and row["head_sha"] is not None
-                    and previous["head_sha"] != row["head_sha"]
-                    or previous["diff_refs"] is not None
-                    and row["diff_refs"] is not None
-                    and previous["diff_refs"] != row["diff_refs"]
-                )
-            probe = (
-                pin is None
-                or row["head_sha"] is None
-                or previous is not None
-                and previous["updated_at"] != row["updated_at"]
-            )
-            mode = "candidate" if candidate else "baseline" if pin is None else "probe"
-            if candidate or probe:
-                key = canonical_sha256(
-                    {
-                        "project": value["project"],
-                        "iid": row["mr_iid"],
-                        "fingerprint": row["fingerprint"],
-                    }
-                )
-                pending = len(value["discoveries"]) + sum(
-                    x["status"] == "pending" for x in value["items"].values()
-                )
-                if key not in value["discoveries"] and pending >= MAX_PENDING:
-                    removable = (
-                        next(
-                            (
-                                k
-                                for k, v in value["discoveries"].items()
-                                if v["mode"] != "candidate"
-                            ),
-                            None,
-                        )
-                        if candidate
-                        else None
-                    )
-                    if removable is not None:
-                        del value["discoveries"][removable]
-                    else:
-                        if previous is not None:
-                            baseline[iid] = previous
-                        continue
-                if candidate or pending < 40 or key in value["discoveries"]:
-                    value["discoveries"][key] = {
-                        **row,
-                        "mode": mode,
-                        "project": copy.deepcopy(value["project"]),
-                        "watch_revision": value["revision"],
-                    }
-            if not row.get("seed_only"):
-                baseline[iid] = {**row, "full_revision": pin}
-        value.update(baseline=baseline, baseline_complete=True)
+        apply_scan(value, rows, pending_limit=MAX_PENDING, finished_at=now)
         self._save(value)
 
     def discovery(self) -> tuple[str, dict] | None:
@@ -552,15 +536,19 @@ class WatchStore:
             None,
         )
 
-    def resolved(self, key: str, expected: dict, full_revision: JsonObject) -> None:
+    def resolved(
+        self, key: str, expected: dict, full_revision: JsonObject
+    ) -> dict | None:
         value = copy.deepcopy(self._current())
         if value["discoveries"].get(key) != expected:
-            return
+            return None
         full_revision = revision(full_revision)
         item_id = canonical_sha256(
             {"project": expected["project"], "revision": full_revision}
         )
-        baseline = value["baseline"].get(str(expected["mr_iid"]))
+        baseline = value["baseline"].get(
+            baseline_key(value, expected["project"], expected["mr_iid"])
+        )
         previous = baseline["full_revision"] if baseline is not None else None
         if baseline is not None:
             baseline["full_revision"] = full_revision
@@ -569,8 +557,10 @@ class WatchStore:
         ):
             del value["discoveries"][key]
             self._save(value)
-            return
+            return None
+        new_assignment = False
         if item_id not in value["items"]:
+            new_assignment = expected.get("relation") == WatchRelation.ASSIGNED
             if len(value["items"]) >= MAX_ITEMS:
                 raise ServiceError(
                     "unavailable", "Достигнут предел входящих GitLab", {}
@@ -583,7 +573,12 @@ class WatchStore:
                 "title": expected["title"],
                 "revision": full_revision,
                 "revision_sha256": canonical_sha256(full_revision),
-                "status": "pending",
+                "status": (
+                    "awaiting_confirmation"
+                    if expected.get("relation") == WatchRelation.ASSIGNED
+                    else "pending"
+                ),
+                "relation": expected.get("relation", WatchRelation.PROJECT),
                 "reason_code": None,
                 "discovered_at": now(),
                 "finished_at": None,
@@ -592,6 +587,52 @@ class WatchStore:
             value["inbox_revision"] += 1
         del value["discoveries"][key]
         self._save(value)
+        return copy.deepcopy(value["items"][item_id]) if new_assignment else None
+
+    def confirm(self, payload: JsonObject, *, active: bool) -> JsonObject:
+        body = exact(payload, {"inbox_id", "request_id", "expected_resource_revision"})
+        item_id = sha256(body["inbox_id"])
+        rid = request_id(body["request_id"])
+        expected = resource_revision(body["expected_resource_revision"])
+        current = self._current()
+        fingerprint = canonical_sha256(body)
+        previous = current["requests"].get(rid)
+        if previous is not None:
+            if previous["fingerprint"] != fingerprint:
+                raise ServiceError(
+                    "request_id_conflict", "Идентификатор уже использован", {}
+                )
+            return copy.deepcopy(previous["receipt"])
+        if expected != f"gw{current['revision']}":
+            raise ServiceError("stale_revision", "Настройки наблюдения изменились", {})
+        if len(current["requests"]) >= MAX_ITEMS:
+            raise ServiceError(
+                "unavailable", "Достигнут предел запросов наблюдения", {}
+            )
+        value = copy.deepcopy(current)
+        item = value["items"].get(item_id)
+        if (
+            not active
+            or not value["enabled"]
+            or not value["discover_account"]
+            or item is None
+            or item["status"] != "awaiting_confirmation"
+        ):
+            raise bad()
+        item.update(status="pending", approved_by_owner=True)
+        value["inbox_revision"] += 1
+        receipt = {
+            "request_id": rid,
+            "command_id": "watch_confirm",
+            "changed": True,
+            "before_revision": expected,
+            "resource_revision": expected,
+            "input": {"inbox_id": item_id},
+            "result": {"inbox_id": item_id, "status": "pending"},
+        }
+        value["requests"][rid] = {"fingerprint": fingerprint, "receipt": receipt}
+        self._save(value)
+        return copy.deepcopy(receipt)
 
     def discard(self, key: str) -> None:
         value = copy.deepcopy(self._current())
@@ -608,12 +649,36 @@ class WatchStore:
         ):
             return None
         for item in value["items"].values():
-            if item["status"] == "pending" and item["project"] == value["project"]:
+            if item["status"] == "pending":
                 item["status"] = "analyzing"
                 value["inbox_revision"] += 1
                 self._save(value)
                 return copy.deepcopy(item)
         return None
+
+    def reserve_publication(self, item_id: str) -> bool:
+        items = self._current()["items"]
+        target = items[item_id]
+        for prior in items.values():
+            if (
+                prior.get("publication") is not None
+                and prior["revision_sha256"] == target["revision_sha256"]
+                and prior["project"]["instance_url"]
+                == target["project"]["instance_url"]
+            ):
+                return False
+        self.publication(item_id, PublicationState.SENDING)
+        return True
+
+    def publication(
+        self, item_id: str, status: PublicationState, reason: str | None = None
+    ) -> None:
+        value = copy.deepcopy(self._current())
+        value["items"][item_id]["publication"] = status
+        if reason is not None:
+            value["items"][item_id]["publication_reason"] = reason
+        value["inbox_revision"] += 1
+        self._save(value)
 
     def active(self, item_id: str, policy_revision: int) -> bool:
         value = self._current()
@@ -634,7 +699,7 @@ class WatchStore:
         item = value["items"][item_id]
         if item["status"] != "analyzing":
             return
-        if status not in STATES - {"pending", "analyzing"}:
+        if status not in STATES - {"pending", "analyzing", "awaiting_confirmation"}:
             raise WatchStorageError("Invalid final observation")
         item.update(
             status=status, reason_code=reason, report_ref=ref, finished_at=now()

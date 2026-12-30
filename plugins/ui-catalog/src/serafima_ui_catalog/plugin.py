@@ -1,10 +1,10 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import cast
 
 from serafima_plugin_api import (
     CallContext,
-    CompositionSnapshot,
     ConfigError,
     JsonObject,
     PluginEnv,
@@ -16,6 +16,8 @@ from serafima_plugin_sdk import (
     compile_ui_catalog,
     load_contributions,
 )
+from serafima_ui_catalog.connection_forms import Operation
+from serafima_ui_catalog.scope import Publication, project_catalog
 
 _PACKAGE = "serafima_ui_catalog"
 _MANIFEST = "resources/contributions.toml"
@@ -25,17 +27,25 @@ _DOCS_KEYS = {"doc_id", "section_id", "host_epoch", "catalog_revision"}
 
 
 def create(config: JsonObject, env: PluginEnv) -> "UiCatalogPlugin":
+    scope = _parse_config(config)
     return UiCatalogPlugin(
-        _parse_config(config),
+        scope.instance_ids,
         env,
         load_contributions(_PACKAGE, _MANIFEST, owner=env.artifact),
+        discover_connections=scope.discover_connections,
     )
 
 
-def _parse_config(config: JsonObject) -> tuple[str, ...]:
+@dataclass(frozen=True)
+class CatalogConfig:
+    instance_ids: tuple[str, ...]
+    discover_connections: bool
+
+
+def _parse_config(config: JsonObject) -> CatalogConfig:
     if not isinstance(config, dict):
         raise ConfigError("config должен быть объектом")
-    unknown = set(config) - {"instance_ids"}
+    unknown = set(config) - {"instance_ids", "discover_connections"}
     if unknown:
         raise ConfigError(f"неизвестные поля config: {', '.join(sorted(unknown))}")
     if "instance_ids" not in config:
@@ -47,7 +57,10 @@ def _parse_config(config: JsonObject) -> tuple[str, ...]:
         raise ConfigError("instance_ids должен быть массивом непустых строк")
     if len(set(raw)) != len(raw):
         raise ConfigError(f"instance_ids повторяются: {sorted(raw)}")
-    return tuple(raw)
+    discover = config.get("discover_connections", False)
+    if not isinstance(discover, bool):
+        raise ConfigError("discover_connections должен быть логическим значением")
+    return CatalogConfig(tuple(raw), discover)
 
 
 def _check_input(payload: object, keys: set[str]) -> None:
@@ -76,36 +89,56 @@ def _ui_queries(core: UiCatalogCore) -> dict[str, list[JsonObject]]:
     return extra
 
 
-def _scoped_snapshot(
-    snapshot: CompositionSnapshot, instance_ids: tuple[str, ...]
-) -> CompositionSnapshot:
-    scope = set(instance_ids)
-    instances = [
-        raw
-        for raw in cast("list[JsonObject]", snapshot.to_json()["instances"])
-        if cast("str", raw["instance_id"]) in scope
-    ]
-    return CompositionSnapshot(snapshot.host_epoch, snapshot.revision, instances)
+@dataclass(frozen=True)
+class PublishedCatalog:
+    scope: Publication
+    core: UiCatalogCore
+    adapter: CatalogAdapter
 
-
-def _scoped_envelope(payload: object, scope: tuple[str, ...]) -> JsonObject | None:
-
-    if not isinstance(payload, dict):
-        return None
-    instance_id = payload.get("instance_id")
-    if not isinstance(instance_id, str) or instance_id in scope:
-        return None
-    request_id = payload.get("request_id")
-    if not isinstance(request_id, str) or not 0 < len(request_id) <= 128:
-        request_id = None
-    return {
-        "request_id": request_id,
-        "error": {
-            "code": "unavailable",
-            "message": f"экземпляр не найден: {instance_id}",
-            "details": {},
-        },
-    }
+    async def dispatch(
+        self, operation: Operation, payload: JsonObject, context: CallContext | None
+    ) -> JsonObject:
+        call = self.adapter.command if operation == "command" else self.adapter.query
+        if not isinstance(payload, dict):
+            return await call(payload, context)
+        instance = payload.get("instance_id")
+        name = payload.get(f"{operation}_id")
+        values = payload.get("input")
+        try:
+            if isinstance(instance, str) and instance not in self.scope.instance_ids:
+                raise ServiceError(
+                    "unavailable", f"экземпляр не найден: {instance}", {}
+                )
+            forms = (
+                self.scope.forms.get(instance) if isinstance(instance, str) else None
+            )
+            if (
+                forms is None
+                or not isinstance(name, str)
+                or not isinstance(values, dict)
+            ):
+                return await call(payload, context)
+            forms.check_input(operation, name, values)
+            reply = await call(payload, context)
+            if "result" in reply:
+                reply["result"] = forms.public_result(
+                    operation, name, payload, reply["result"]
+                )
+            return reply
+        except ServiceError as error:
+            request_id = payload.get("request_id")
+            return {
+                "request_id": (
+                    request_id
+                    if isinstance(request_id, str) and 0 < len(request_id) <= 128
+                    else None
+                ),
+                "error": {
+                    "code": error.code,
+                    "message": error.message,
+                    "details": error.details,
+                },
+            }
 
 
 class UiCatalogPlugin:
@@ -118,12 +151,14 @@ class UiCatalogPlugin:
         instance_ids: tuple[str, ...],
         env: PluginEnv,
         contributions: tuple = (),
+        *,
+        discover_connections: bool = False,
     ) -> None:
         self._instance_ids = instance_ids
+        self._discover_connections = discover_connections
         self._env = env
         self.contributions = contributions
-        self._core: UiCatalogCore | None = None
-        self._adapter: CatalogAdapter | None = None
+        self._published: PublishedCatalog | None = None
         self.provides: dict[str, object] = {
             "ui.catalog.read.v1": self._read,
             "ui.catalog.query.v1": self._query,
@@ -135,30 +170,23 @@ class UiCatalogPlugin:
         pass
 
     async def close(self) -> None:
-        self._core = None
-        self._adapter = None
+        self._published = None
 
     async def _read(
         self, payload: JsonObject, context: CallContext | None
     ) -> JsonObject:
         _check_input(payload, _READ_KEYS)
-        return self._require_core().to_json()
+        return self._catalog().core.to_json()
 
     async def _query(
         self, payload: JsonObject, context: CallContext | None
     ) -> JsonObject:
-        scoped = _scoped_envelope(payload, self._instance_ids)
-        if scoped is not None:
-            return scoped
-        return await self._require_adapter().query(payload, context)
+        return await self._catalog().dispatch("query", payload, context)
 
     async def _command(
         self, payload: JsonObject, context: CallContext | None
     ) -> JsonObject:
-        scoped = _scoped_envelope(payload, self._instance_ids)
-        if scoped is not None:
-            return scoped
-        return await self._require_adapter().command(payload, context)
+        return await self._catalog().dispatch("command", payload, context)
 
     async def _docs_read(
         self, payload: JsonObject, context: CallContext | None
@@ -170,7 +198,8 @@ class UiCatalogPlugin:
                 raise ServiceError(
                     "bad_request", f"{name} должен быть непустой строкой", {}
                 )
-        core = self._require_core()
+        catalog = self._catalog()
+        core = catalog.core
         if payload["host_epoch"] != core.host_epoch:
             raise ServiceError(
                 "stale_host_epoch", "envelope относится к прежнему host_epoch", {}
@@ -186,27 +215,22 @@ class UiCatalogPlugin:
             raise ServiceError(
                 "unavailable", f"справка вне UI scope: {payload['doc_id']}", {}
             )
-        return await self._require_adapter().docs_read(
+        return await catalog.adapter.docs_read(
             cast("str", payload["doc_id"]), cast("str", payload["section_id"])
         )
 
-    def _build(self) -> None:
+    def _catalog(self) -> PublishedCatalog:
+        if self._published is not None:
+            return self._published
         snapshot = self._env.composition()
-        core = compile_ui_catalog(snapshot, list(self._instance_ids))
-        self._core = core
-
-        self._adapter = CatalogAdapter(
-            _scoped_snapshot(snapshot, self._instance_ids),
-            self._env.call_ref,
-            extra_queries=_ui_queries(core),
+        scope = project_catalog(
+            snapshot,
+            self._instance_ids,
+            discover_connections=self._discover_connections,
         )
-
-    def _require_core(self) -> UiCatalogCore:
-        if self._core is None:
-            self._build()
-        return self._core
-
-    def _require_adapter(self) -> CatalogAdapter:
-        if self._adapter is None:
-            self._build()
-        return self._adapter
+        core = compile_ui_catalog(scope.snapshot, scope.instance_ids)
+        adapter = CatalogAdapter(
+            scope.snapshot, self._env.call_ref, extra_queries=_ui_queries(core)
+        )
+        self._published = PublishedCatalog(scope, core, adapter)
+        return self._published

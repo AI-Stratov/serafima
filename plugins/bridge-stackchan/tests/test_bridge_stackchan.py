@@ -78,6 +78,10 @@ async def test_transcribe_chunked_upload_and_fail_closed_config() -> None:
         status = await disabled_plugin.provides["stackchan.status.v1"]({}, CTX)
         assert status["ws_enabled"] is False
         assert status["stt_configured"] is False
+        delivery = await disabled_plugin.provides["stackchan.speak.v1"](
+            {"request_id": "offline-speech", "text": "Проверка"}, CTX
+        )
+        assert delivery["spoken"] is False and delivery["clients"] == 0
 
         b64 = base64.b64encode(_dummy_wav()).decode("ascii")
         with pytest.raises(ServiceError) as stt_err:

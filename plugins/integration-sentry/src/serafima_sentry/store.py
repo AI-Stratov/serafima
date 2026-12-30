@@ -51,6 +51,11 @@ class SentryStore:
                 )
                 """
             )
+            columns = {
+                row["name"] for row in conn.execute("PRAGMA table_info(seen_issues)")
+            }
+            if "first_signal" not in columns:
+                conn.execute("ALTER TABLE seen_issues ADD COLUMN first_signal TEXT")
             self._receipts.ensure_schema(conn, clear_stale_pending=True)
         self._conn = conn
 
@@ -63,6 +68,26 @@ class SentryStore:
         if self._conn is None:
             raise ServiceError("sentry_unavailable", "Хранилище Sentry не открыто", {})
         return self._conn
+
+    def poll_cursor(self, scope: str) -> str | None:
+        row = (
+            self._require()
+            .execute("SELECT value FROM poll_meta WHERE key = ?", (scope,))
+            .fetchone()
+        )
+        return str(row["value"]) if row is not None else None
+
+    def save_poll_cursors(self, cursors: dict[str, str | None]) -> None:
+        conn = self._require()
+        with immediate_transaction(conn):
+            for scope, cursor in cursors.items():
+                if cursor is None:
+                    conn.execute("DELETE FROM poll_meta WHERE key = ?", (scope,))
+                else:
+                    conn.execute(
+                        "INSERT OR REPLACE INTO poll_meta(key, value) VALUES (?, ?)",
+                        (scope, cursor),
+                    )
 
     def record_poll(
         self,
@@ -116,7 +141,7 @@ class SentryStore:
         row = conn.execute(
             """
             SELECT issue_id, status, level, count, last_seen,
-                   fingerprint, revision_key, is_unhandled, updated_at
+                   fingerprint, revision_key, is_unhandled, first_signal, updated_at
             FROM seen_issues WHERE issue_id = ?
             """,
             (issue_id,),
@@ -130,6 +155,7 @@ class SentryStore:
             "count": int(row["count"]),
             "last_seen": cast(str, row["last_seen"]),
             "fingerprint": cast(str, row["fingerprint"]),
+            "first_signal": cast(str | None, row["first_signal"]),
             "revision_key": cast(str, row["revision_key"]),
             "is_unhandled": bool(row["is_unhandled"]),
             "updated_at": cast(str, row["updated_at"]),
@@ -146,6 +172,7 @@ class SentryStore:
         fingerprint: str,
         revision_key: str,
         is_unhandled: bool,
+        first_signal: str = "observed",
     ) -> None:
         conn = self._require()
         now_iso = datetime.now(UTC).isoformat()
@@ -154,8 +181,8 @@ class SentryStore:
                 """
                 INSERT INTO seen_issues (
                     issue_id, status, level, count, last_seen,
-                    fingerprint, revision_key, is_unhandled, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    fingerprint, revision_key, is_unhandled, updated_at, first_signal
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(issue_id) DO UPDATE SET
                     status = excluded.status,
                     level = excluded.level,
@@ -164,6 +191,7 @@ class SentryStore:
                     fingerprint = excluded.fingerprint,
                     revision_key = excluded.revision_key,
                     is_unhandled = excluded.is_unhandled,
+                    first_signal = excluded.first_signal,
                     updated_at = excluded.updated_at
                 """,
                 (
@@ -176,6 +204,7 @@ class SentryStore:
                     revision_key,
                     int(is_unhandled),
                     now_iso,
+                    first_signal,
                 ),
             )
 

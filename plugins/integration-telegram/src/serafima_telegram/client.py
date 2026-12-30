@@ -30,6 +30,8 @@ class TelegramMessage:
     chat_username: str | None = None
     mentioned: bool = False
     message_url: str | None = None
+    private_incoming: bool = False
+    outgoing: bool = False
 
 
 @runtime_checkable
@@ -170,6 +172,9 @@ def _convert_telethon_message(
         chat_username=chat_username,
         mentioned=mentioned,
         message_url=url,
+        private_incoming=bool(getattr(msg, "is_private", False))
+        and not bool(getattr(msg, "out", False)),
+        outgoing=bool(getattr(msg, "out", False)),
     )
 
 
@@ -344,7 +349,9 @@ class TelethonReadOnlyClient:
             else None
         )
         items: list[TelegramMessage] = []
-        async for msg in client.iter_messages(entity, min_id=min_id, limit=limit):
+        async for msg in client.iter_messages(
+            entity, min_id=min_id, limit=limit, reverse=min_id > 0
+        ):
             converted = _convert_telethon_message(
                 msg,
                 fallback_chat_id=normalized,

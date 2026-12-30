@@ -3,9 +3,11 @@
 use std::sync::atomic::Ordering;
 
 use serde_json::json;
-use tauri::{AppHandle, Emitter, LogicalPosition, Manager, Monitor, WebviewWindow};
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use tauri::window::{Effect, EffectState, EffectsBuilder};
+use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Monitor, WebviewWindow};
 
-use super::prefs::{TrayPrefs, save_prefs};
+use super::prefs::{TrayPrefs, WidgetSize, save_prefs};
 use super::surface;
 use super::{TrayRuntime, debug_log, emit_surfaces, now_millis};
 use crate::ui::UiError;
@@ -17,8 +19,6 @@ const POPOVER_WIDTH: i32 = 404;
 const POPOVER_HEIGHT: i32 = 540;
 const SETTINGS_WIDTH: i32 = 520;
 const SETTINGS_HEIGHT: i32 = 640;
-const WIDGET_WIDTH: i32 = 280;
-const WIDGET_HEIGHT: i32 = 108;
 const BLUR_GUARD_MS: u64 = 280;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -226,6 +226,7 @@ fn position_popover(window: &WebviewWindow, app: &AppHandle, anchor: Option<Tray
 
 enum PopoverAction {
     Show,
+    ShowCard(String),
     Hide,
     Toggle,
 }
@@ -237,7 +238,7 @@ fn update_popover(app: &AppHandle, action: PopoverAction, anchor: Option<TrayAnc
             return;
         };
         let runtime = handle.state::<TrayRuntime>();
-        let show = match action {
+        let show = match &action {
             PopoverAction::Toggle => match window.is_visible() {
                 Ok(visible) => !visible,
                 Err(err) => {
@@ -245,7 +246,7 @@ fn update_popover(app: &AppHandle, action: PopoverAction, anchor: Option<TrayAnc
                     return;
                 }
             },
-            PopoverAction::Show => true,
+            PopoverAction::Show | PopoverAction::ShowCard(_) => true,
             PopoverAction::Hide => false,
         };
         if !show {
@@ -270,6 +271,9 @@ fn update_popover(app: &AppHandle, action: PopoverAction, anchor: Option<TrayAnc
         runtime.last_shown_ms.store(now_millis(), Ordering::Relaxed);
         surface::set_visible(&handle, &runtime, POPOVER_LABEL, true);
         let _ = handle.emit_to(POPOVER_LABEL, "tray://opened", json!({ "ts": now_millis() }));
+        if let PopoverAction::ShowCard(id) = action {
+            let _ = handle.emit_to(POPOVER_LABEL, "tray://focus-card", id);
+        }
     });
     if let Err(err) = dispatch {
         debug_log(&format!("popover dispatch: {err}"));
@@ -278,6 +282,10 @@ fn update_popover(app: &AppHandle, action: PopoverAction, anchor: Option<TrayAnc
 
 pub fn show_popover(app: &AppHandle, anchor: Option<TrayAnchor>) {
     update_popover(app, PopoverAction::Show, anchor);
+}
+
+pub(crate) fn show_card_in_popover(app: &AppHandle, id: String) {
+    update_popover(app, PopoverAction::ShowCard(id), None);
 }
 
 pub fn hide_popover(app: &AppHandle) {
@@ -303,7 +311,7 @@ fn position_settings_default(window: &WebviewWindow, app: &AppHandle) {
 }
 
 pub fn show_settings(app: &AppHandle, tab: Option<&str>) {
-    let tab_owned = tab.map(str::to_string);
+    let tab = tab.unwrap_or("general").to_owned();
     let handle = app.clone();
     let dispatch = app.run_on_main_thread(move || {
         let Some(window) = handle.get_webview_window(SETTINGS_LABEL) else {
@@ -318,11 +326,7 @@ pub fn show_settings(app: &AppHandle, tab: Option<&str>) {
         let _ = window.show();
         activate_macos_window(&window, false);
         let _ = window.set_focus();
-        let payload = match tab_owned.as_deref() {
-            Some("general" | "memory") => json!({ "tab": tab_owned }),
-            _ => json!({ "tab": "sources" }),
-        };
-        let _ = handle.emit_to(SETTINGS_LABEL, "tray://settings-tab", payload);
+        let _ = handle.emit_to(SETTINGS_LABEL, "tray://settings-tab", json!({ "tab": tab }));
     });
     if let Err(err) = dispatch {
         debug_log(&format!("show_settings run_on_main_thread err={err:?}"));
@@ -338,23 +342,39 @@ pub fn hide_settings(app: &AppHandle) {
     });
 }
 
-fn position_widget_default(window: &WebviewWindow, app: &AppHandle) {
-    if let Some(monitor) = window
-        .current_monitor()
-        .ok()
-        .flatten()
-        .or_else(|| app.primary_monitor().ok().flatten())
-    {
-        let scale = monitor.scale_factor().max(1.0);
-        let area = monitor.work_area();
-        let mx = (area.position.x as f64 / scale).round() as i32;
-        let my = (area.position.y as f64 / scale).round() as i32;
-        let mw = (area.size.width as f64 / scale).round() as i32;
-        let mh = (area.size.height as f64 / scale).round() as i32;
-        let x = (mx + mw - WIDGET_WIDTH - 20).max(mx + 12);
-        let y = (my + mh - WIDGET_HEIGHT - 20).max(my + 12);
-        let _ = window.set_position(LogicalPosition::new(x as f64, y as f64));
-    }
+fn place_widget(window: &WebviewWindow, app: &AppHandle, format: WidgetSize, first_show: bool) {
+    let (width, height) = format.dimensions();
+    let monitor = if first_show {
+        find_active_monitor(window, app)
+    } else {
+        window
+            .current_monitor()
+            .ok()
+            .flatten()
+            .or_else(|| app.primary_monitor().ok().flatten())
+    };
+    let previous = (!first_show).then(|| window.outer_position().ok()).flatten();
+    let _ = window.set_size(LogicalSize::new(width, height));
+    let Some(monitor) = monitor else { return };
+    let scale = monitor.scale_factor();
+    let work = monitor.work_area();
+    let start = work.position.to_logical::<f64>(scale);
+    let area = work.size.to_logical::<f64>(scale);
+    let origin = previous.map(|pos| pos.to_logical::<f64>(scale)).unwrap_or_else(|| {
+        let screen = monitor.position().to_logical::<f64>(scale);
+        let size = monitor.size().to_logical::<f64>(scale);
+        LogicalPosition::new(
+            screen.x + (size.width * 0.033).clamp(20.0, 56.0),
+            screen.y + (size.height * 0.09).clamp(64.0, 100.0),
+        )
+    });
+    let x = origin
+        .x
+        .clamp(start.x, start.x + (area.width - f64::from(width)).max(0.0));
+    let y = origin
+        .y
+        .clamp(start.y, start.y + (area.height - f64::from(height)).max(0.0));
+    let _ = window.set_position(LogicalPosition::new(x, y));
 }
 
 pub fn show_widget(app: &AppHandle) {
@@ -365,9 +385,9 @@ pub fn show_widget(app: &AppHandle) {
         };
         let _ = window.set_visible_on_all_workspaces(true);
         let runtime = handle.state::<TrayRuntime>();
-        if !runtime.widget_positioned.swap(true, Ordering::Relaxed) {
-            position_widget_default(&window, &handle);
-        }
+        let format = runtime.prefs.lock().unwrap().widget_size;
+        let first_show = !runtime.widget_positioned.swap(true, Ordering::Relaxed);
+        place_widget(&window, &handle, format, first_show);
         if window.show().is_ok() {
             surface::set_visible(&handle, &runtime, WIDGET_LABEL, true);
         }
@@ -399,4 +419,67 @@ pub(crate) fn set_widget_enabled(app: &AppHandle, runtime: &TrayRuntime, enabled
     }
     emit_surfaces(app, "tray://prefs", json!(updated));
     Ok(updated)
+}
+
+fn resolved_surface_name(surface: &str) -> &str {
+    match surface.trim() {
+        "macos" | "windows" | "linux" | "omarchy" => surface.trim(),
+        _ => super::themes::host_os_name(),
+    }
+}
+
+pub(crate) fn apply_window_surface_effects(window: &WebviewWindow, prefs: &TrayPrefs) {
+    let target = resolved_surface_name(&prefs.theme_surface);
+    #[cfg(target_os = "macos")]
+    {
+        use super::prefs::PanelMaterial;
+        if window.label() == POPOVER_LABEL {
+            let _ = window.set_theme(match prefs.theme.as_str() {
+                "light" => Some(tauri::Theme::Light),
+                "dark" => Some(tauri::Theme::Dark),
+                _ => None,
+            });
+        }
+        if target == "macos" {
+            let glass = prefs.theme_material == PanelMaterial::Glass;
+            let radius = match (window.label(), glass) {
+                (WIDGET_LABEL, _) => prefs.widget_size.radius(prefs.theme_material),
+                (SETTINGS_LABEL, true) => 23.0,
+                (_, true) => 24.0,
+                (_, false) => 18.0,
+            };
+            let effects = EffectsBuilder::new()
+                .effect(if glass { Effect::Popover } else { Effect::HudWindow })
+                .state(EffectState::Active)
+                .radius(radius)
+                .build();
+            let _ = window.set_effects(Some(effects));
+            return;
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if target == "windows" {
+            let effects = EffectsBuilder::new()
+                .effect(Effect::Acrylic)
+                .state(EffectState::Active)
+                .build();
+            let _ = window.set_effects(Some(effects));
+            return;
+        }
+    }
+    let _ = target;
+    let _ = window.set_effects(None::<tauri::utils::config::WindowEffectsConfig>);
+}
+
+pub(crate) fn apply_surface_effects_for_app(app: &AppHandle, prefs: &TrayPrefs) {
+    let prefs = prefs.clone();
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        for label in [POPOVER_LABEL, WIDGET_LABEL, SETTINGS_LABEL] {
+            if let Some(window) = handle.get_webview_window(label) {
+                apply_window_surface_effects(&window, &prefs);
+            }
+        }
+    });
 }

@@ -1,18 +1,27 @@
 <script setup lang="ts">
-import {computed, reactive, ref, watch} from 'vue';
+import {computed, nextTick, reactive, ref, watch} from 'vue';
 import SourceConnectionCard from './SourceConnectionCard.vue';
+import ConnectionList from './connections/ConnectionList.vue';
+import type {ConnectionTransport} from './connections/types';
 import TelegramChats from './sources/TelegramChats.vue';
+import GitLabWatchSettings from './sources/GitLabWatchSettings.vue';
 import WorkSourcesSettings from './WorkSourcesSettings.vue';
 import MemoryTab from './memory/MemoryTab.vue';
 import TrayGeneralSettings from './TrayGeneralSettings.vue';
+import TrayRulesSettings from './TrayRulesSettings.vue';
+import TrayIcon from './TrayIcon.vue';
+import {settingsSections as sections} from './settingsSections';
 import type {
   ContextRule,
+  GitLabWatchInput,
   DiagnosticEntry,
   HotkeyState,
+  RuleUpsertInput,
   SettingsTab,
   SourcesStatus,
   TelegramSaveInput,
   TelegramSourceStatus,
+  ThemeCatalogResponse,
   TrayTransport,
   TrayPrefs,
   WorkSourcesActions,
@@ -26,6 +35,11 @@ const DEFAULT_STACKCHAN_PORT = 8788;
 const props = defineProps<{
   tab: SettingsTab;
   prefs: TrayPrefs;
+  themeCatalog?: ThemeCatalogResponse | null;
+  refreshThemes?: () => Promise<void>;
+  importTheme?: (rawJson: string) => Promise<boolean>;
+  deleteTheme?: (themeId: string) => Promise<boolean>;
+  openThemesDir?: () => Promise<void>;
   hotkey: HotkeyState;
   autostartEnabled: boolean;
   quietUntil: string | null;
@@ -33,12 +47,15 @@ const props = defineProps<{
   savePrefs: (prefs: Parameters<TrayTransport['savePrefs']>[0]) => Promise<boolean>;
   toggleRule: (ruleId: string, enabled: boolean) => Promise<void>;
   sources: SourcesStatus | null;
+  connections?: ConnectionTransport;
+  connectionRefresh?: number;
   workSources?: WorkSourcesActions;
   saveTelegram?: (input: TelegramSaveInput) => Promise<TelegramSourceStatus>;
   saveGitLab: (input: {base_url: string; token: string}) => Promise<unknown>;
   removeGitLab: () => Promise<unknown>;
   checkGitLab: () => Promise<Record<string, unknown>>;
-  configureGitLabWatch: (input: {enabled: boolean; url: string | null}) => Promise<unknown>;
+  confirmGitLabReview?: (inboxId: string) => Promise<void>;
+  configureGitLabWatch: (input: GitLabWatchInput) => Promise<unknown>;
   saveJira: (input: {
     base_url: string;
     poll_jql: string;
@@ -71,11 +88,7 @@ const props = defineProps<{
   }) => Promise<unknown>;
   removeVoiceToken?: () => Promise<unknown>;
   checkVoice?: () => Promise<Record<string, unknown>>;
-  addRule: (input: {
-    scope_kind: 'global' | 'project';
-    project_key?: string | null;
-    text: string;
-  }) => Promise<unknown>;
+  addRule: (input: RuleUpsertInput) => Promise<unknown>;
   micDevices?: string[];
   appVersion?: string;
   diagnostics?: DiagnosticEntry[];
@@ -88,6 +101,19 @@ const emit = defineEmits<{
   setQuiet: [minutes: number | null];
   clearDiagnostics: [];
 }>();
+
+async function moveTab(event: KeyboardEvent): Promise<void> {
+  const index = sections.findIndex(section => section.key === props.tab);
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? sections.length - 1
+    : event.key === 'ArrowRight' ? (index + 1) % sections.length
+    : event.key === 'ArrowLeft' ? (index + sections.length - 1) % sections.length : -1;
+  const section = sections[next];
+  if (!section) return;
+  event.preventDefault();
+  emit('changeTab', section.key);
+  await nextTick();
+  document.getElementById('settings-tab-' + section.key)?.focus();
+}
 
 const sourceErrors = computed(() => {
   const sources = props.sources;
@@ -115,8 +141,6 @@ const voiceDirty = ref(false);
 const gitlabForm = reactive({
   baseUrl: props.sources?.gitlab?.instance_url ?? '',
   token: '',
-  watchEnabled: props.sources?.gitlab?.watch?.enabled ?? false,
-  watchUrl: props.sources?.gitlab?.watch?.url ?? '',
 });
 
 const jiraForm = reactive({
@@ -158,8 +182,6 @@ watch(
     }
     if (!gitlabDirty.value) {
       gitlabForm.baseUrl = next.gitlab?.instance_url ?? '';
-      gitlabForm.watchEnabled = Boolean(next.gitlab?.watch?.enabled);
-      gitlabForm.watchUrl = next.gitlab?.watch?.url ?? '';
     }
     if (!jiraDirty.value) {
       jiraForm.baseUrl = next.jira?.base_url ?? '';
@@ -214,33 +236,6 @@ function onRemoveGitLab(): Promise<void> {
     await props.removeGitLab();
     gitlabForm.token = '';
     return 'Токен GitLab удалён';
-  });
-}
-
-function watchReasonLabel(code: string): string {
-  switch (code) {
-    case 'account_changed': return 'Аккаунт GitLab изменился. Проверь подключение и включи наблюдение снова.';
-    case 'not_configured': return 'Для наблюдения нужен токен GitLab.';
-    case 'rate_limited': return 'GitLab ограничил частоту запросов. Наблюдение продолжится позже.';
-    case 'gitlab_timeout': return 'GitLab не ответил при проверке новых запросов на слияние.';
-    case 'watch_item_capacity': return 'Очередь наблюдения заполнена. Новые запросы появятся после обработки текущих.';
-    default: return 'Не удалось обновить наблюдение. Проверь подключение к GitLab.';
-  }
-}
-
-function onSaveWatch(): Promise<void> {
-  return gitlabStatus.run(async () => {
-    await props.configureGitLabWatch({
-      enabled: gitlabForm.watchEnabled,
-      url: gitlabForm.watchEnabled ? gitlabForm.watchUrl.trim() || null : null,
-    });
-    gitlabDirty.value = false;
-    if (gitlabForm.watchEnabled) {
-      return 'Наблюдение за запросами на слияние включено';
-    }
-    return gitlabForm.watchUrl.trim()
-      ? 'Наблюдение выключено - поставь галочку выше, чтобы включить'
-      : 'Наблюдение выключено';
   });
 }
 
@@ -395,38 +390,24 @@ function onRemoveVoiceToken(): Promise<void> {
 
 <template>
   <section class="tray-settings" aria-label="Настройки">
-    <div class="tray-tabs" role="tablist">
+    <div class="tray-tabs" role="tablist" aria-label="Разделы настроек" @keydown="moveTab">
       <button
-        type="button"
-        role="tab"
-        :aria-selected="tab === 'sources'"
-        :class="['tray-tab', {'tray-tab--active': tab === 'sources'}]"
-        @click="emit('changeTab', 'sources')"
+        v-for="section in sections" :key="section.key" :id="'settings-tab-' + section.key"
+        type="button" role="tab" aria-controls="settings-panel"
+        :aria-selected="tab === section.key" :tabindex="tab === section.key ? 0 : -1"
+        :class="['tray-tab', {'tray-tab--active': tab === section.key}]"
+        @click="emit('changeTab', section.key)"
       >
-        Источники
-      </button>
-      <button
-        type="button"
-        role="tab"
-        :aria-selected="tab === 'general'"
-        :class="['tray-tab', {'tray-tab--active': tab === 'general'}]"
-        @click="emit('changeTab', 'general')"
-      >
-        Общее
-      </button>
-      <button
-        type="button"
-        role="tab"
-        :aria-selected="tab === 'memory'"
-        :class="['tray-tab', {'tray-tab--active': tab === 'memory'}]"
-        @click="emit('changeTab', 'memory')"
-      >
-        Память
+        <TrayIcon :name="section.icon" :size="16" />
+        {{ section.label }}
       </button>
     </div>
-
-    <template v-if="tab === 'sources' && sources">
+    <section id="settings-panel" role="tabpanel" class="settings-pane" :aria-labelledby="'settings-tab-' + tab">
+      <slot name="status" />
+    <ConnectionList v-if="tab === 'sources'" :transport="connections" :refresh="connectionRefresh ?? 0"
+      :connected="connected" :server-id="serverId" :native-sources="Object.keys(sources ?? {})" v-slot="{source}">
       <SourceConnectionCard
+        v-if="source === 'gitlab' && sources?.gitlab"
         title="GitLab"
         :connected="Boolean(sources?.gitlab?.configured)"
         :load-error="sourceErrors.gitlab"
@@ -483,37 +464,15 @@ function onRemoveVoiceToken(): Promise<void> {
         </template>
 
         <template #extra>
-          <p v-if="sources.gitlab.watch.reason_code" class="tray-card-meta" role="status">
-            {{ watchReasonLabel(sources.gitlab.watch.reason_code) }}
-          </p>
-          <label class="tray-settings-check">
-            <span>Следить за входящими запросами на слияние</span>
-            <input v-model="gitlabForm.watchEnabled" type="checkbox" @change="gitlabDirty = true">
-          </label>
-          <label class="tray-settings-row">
-            <span>Ссылка на проект или запрос на слияние</span>
-            <input
-              v-model="gitlabForm.watchUrl"
-              type="url"
-              class="tray-input"
-              placeholder="https://gitlab.company.ru/team/service"
-              @input="gitlabDirty = true"
-            >
-          </label>
-          <div class="tray-card-actions">
-            <button
-              type="button"
-              class="tray-chip-btn"
-              :disabled="gitlabStatus.state.busy || !sources.gitlab.watch.available || !sources.gitlab.configured"
-              @click="onSaveWatch"
-            >
-              Сохранить наблюдение
-            </button>
-          </div>
+          <GitLabWatchSettings
+            :state="sources.gitlab.watch" :configured="Boolean(sources.gitlab.configured)" :feedback="gitlabStatus"
+            :configure="configureGitLabWatch" :confirm="confirmGitLabReview"
+          />
         </template>
       </SourceConnectionCard>
 
       <SourceConnectionCard
+        v-if="source === 'jira' && sources?.jira"
         title="Jira Server / Data Center"
         :connected="Boolean(sources?.jira?.configured)"
         :load-error="sourceErrors.jira"
@@ -619,7 +578,7 @@ function onRemoveVoiceToken(): Promise<void> {
       </SourceConnectionCard>
 
       <SourceConnectionCard
-        v-if="sources?.confluence"
+        v-if="source === 'confluence' && sources?.confluence"
         title="Confluence"
         :connected="Boolean(sources?.confluence?.configured)"
         :load-error="sourceErrors.confluence"
@@ -708,7 +667,7 @@ function onRemoveVoiceToken(): Promise<void> {
       </SourceConnectionCard>
 
       <TelegramChats
-        v-if="sources.telegram && saveTelegram && !workSources"
+        v-if="source === 'telegram' && sources?.telegram && saveTelegram && !workSources"
         :key="serverId"
         :source="'error' in sources.telegram ? null : sources.telegram"
         :load-error="sourceErrors.telegram"
@@ -716,14 +675,15 @@ function onRemoveVoiceToken(): Promise<void> {
       />
 
       <WorkSourcesSettings
-        v-if="workSources"
+        v-if="workSources && sources && (source === 'sentry' || source === 'mail_calendar' || source === 'telegram')"
+        :section="source"
         :sources="sources"
         :actions="workSources"
         :server-id="serverId"
       />
 
       <SourceConnectionCard
-        v-if="sources?.voice"
+        v-if="source === 'voice' && sources?.voice"
         title="Голос и Стакчан"
         :connected="Boolean(sources?.voice?.stt_configured)"
         connected-label="Распознавание настроено"
@@ -840,17 +800,22 @@ function onRemoveVoiceToken(): Promise<void> {
           </button>
         </template>
       </SourceConnectionCard>
-    </template>
+    </ConnectionList>
 
     <MemoryTab v-else-if="tab === 'memory'" :key="serverId" :server-id="serverId ?? ''" />
+    <KeepAlive>
     <TrayGeneralSettings
-      v-else-if="tab === 'general'"
+      v-if="tab === 'general' || tab === 'voice'"
+      :section="tab"
       :prefs="prefs"
+      :theme-catalog="themeCatalog"
+      :refresh-themes="refreshThemes"
+      :import-theme="importTheme"
+      :delete-theme="deleteTheme"
+      :open-themes-dir="openThemesDir"
       :hotkey="hotkey"
       :autostart-enabled="autostartEnabled"
       :quiet-until="quietUntil"
-      :rules="rules"
-      :add-rule="addRule"
       :mic-devices="micDevices"
       :app-version="appVersion"
       :diagnostics="diagnostics"
@@ -858,8 +823,10 @@ function onRemoveVoiceToken(): Promise<void> {
       :connected="connected"
       :save-prefs="savePrefs"
       @set-quiet="mins => emit('setQuiet', mins)"
-      :toggle-rule="toggleRule"
       @clear-diagnostics="emit('clearDiagnostics')"
     />
+    <TrayRulesSettings v-else-if="tab === 'rules'" :key="serverId" :rules="rules" :add-rule="addRule" :toggle-rule="toggleRule" />
+    </KeepAlive>
+    </section>
   </section>
 </template>

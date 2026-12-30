@@ -1,7 +1,7 @@
 import {onUnmounted, reactive} from 'vue';
 import {formatError} from './errors';
 
-const FEEDBACK_TTL_MS = 4_000;
+export const FEEDBACK_TTL_MS = 4_000;
 
 export interface ActionFeedbackState {
   busy: boolean;

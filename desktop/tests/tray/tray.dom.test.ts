@@ -178,6 +178,7 @@ describe('tray DOM components', () => {
       saveGitLab: vi.fn(),
       removeGitLab: vi.fn(),
       checkGitLab: vi.fn(),
+      confirmGitLabReview: vi.fn(),
       configureGitLabWatch: vi.fn(),
       saveJira: vi.fn(),
       removeJiraToken: vi.fn(),
@@ -308,6 +309,7 @@ describe('tray DOM components', () => {
       saveGitLab: vi.fn(),
       removeGitLab: vi.fn(),
       checkGitLab: vi.fn(),
+      confirmGitLabReview: vi.fn(),
       configureGitLabWatch: vi.fn(),
       saveJira: vi.fn(),
       removeJiraToken: vi.fn(),
@@ -342,7 +344,8 @@ describe('tray DOM components', () => {
     const wrapper = mount(SettingsWindow, {props: {controller, initialTab: 'general'}});
     await flushPromises();
 
-    expect(wrapper.text()).toContain('Настройки Серафимы');
+    expect(wrapper.get('header .tray-title').text()).toBe('Настройки');
+    expect(wrapper.get('main').attributes('aria-label')).toBe('Настройки Серафимы');
     const diagBtn = wrapper.findAll('button').find(b => b.text().includes('Диагностика связи'));
     expect(diagBtn).toBeDefined();
     await diagBtn!.trigger('click');
@@ -388,9 +391,45 @@ describe('tray DOM components', () => {
     };
     const wrapper = mount(WidgetView);
     await flushPromises();
-    expect(wrapper.text()).toContain('[Jira] SIG-1');
-    await wrapper.find('.tray-widget-body').trigger('click');
-    expect(invoked.some(item => item.cmd === 'ui_tray_show_popover')).toBe(true);
+    expect(wrapper.get('.floating-source').text()).toBe('Jira');
+    expect(wrapper.get('.floating-title').text()).toBe('SIG-1');
+    const hit = wrapper.get('.tray-widget-body');
+    await hit.trigger('pointerdown', {button: 0, pointerId: 7, clientX: 10, clientY: 10});
+    await hit.trigger('pointermove', {pointerId: 7, clientX: 24, clientY: 10});
+    await hit.trigger('pointerup', {pointerId: 7});
+    await hit.trigger('click', {detail: 1});
+    expect(invoked.some(item => item.cmd === 'plugin:window|start_dragging')).toBe(true);
+    expect(invoked.some(item => item.cmd === 'ui_tray_show_popover')).toBe(false);
+    await hit.trigger('pointerdown', {button: 0, pointerId: 8, clientX: 10, clientY: 10});
+    await hit.trigger('pointerup', {pointerId: 8});
+    await hit.trigger('click', {detail: 1});
+    expect(invoked).toContainEqual({cmd: 'ui_tray_show_popover', args: {suggestionId: 'c1'}});
+    for (const size of ['strip', 'square', 'overview']) {
+      listeners.get('tray://prefs')!({payload: {widget_size: size}});
+      await nextTick();
+      expect(wrapper.attributes('data-size')).toBe(size);
+    }
+    await wrapper.get('.floating-row').trigger('click');
+    expect(invoked.filter(item => item.cmd === 'ui_tray_show_popover')).toHaveLength(2);
+    const cards = [
+      {suggestion_id: 'c1', source_kind: 'jira', title: 'SIG-1: Первая задача', why_now: 'без движения'},
+      {suggestion_id: 'c2', source_kind: 'jira', title: 'SIG-2: Вторая задача', why_now: 'без движения'},
+    ];
+    listeners.get('tray://feed')!({payload: {presence_state: 'idle', cards, total_open: 2}});
+    await nextTick();
+    expect(wrapper.get('.floating-agenda-head .floating-age').text()).toBe('Всё спокойно');
+    expect(wrapper.get('.floating-row-copy strong').text()).toBe('Без движения');
+    listeners.get('tray://prefs')!({payload: {widget_size: 'square'}});
+    await nextTick();
+    expect(wrapper.get('.floating-title').text()).toBe('Всё спокойно');
+    expect(wrapper.get('.floating-summary').text()).toBe('Карточки доступны в панели.');
+    listeners.get('tray://feed')!({payload: {presence_state: 'attention', cards, total_open: 2}});
+    await nextTick();
+    expect(wrapper.get('.floating-title').text()).toBe('Первая задача');
+    listeners.get('tray://connection')!({payload: {connected: false}});
+    await nextTick();
+    expect(wrapper.find('.floating-row').exists()).toBe(false);
+    expect(wrapper.get('.floating-title').text()).toBe('Нет связи');
     wrapper.unmount();
     delete (window as unknown as {__TAURI__?: unknown}).__TAURI__;
   });
@@ -419,7 +458,8 @@ describe('tray DOM components', () => {
         saveGitLab: vi.fn(),
         removeGitLab: vi.fn(),
         checkGitLab: vi.fn(),
-        configureGitLabWatch: vi.fn(),
+        confirmGitLabReview: vi.fn(),
+      configureGitLabWatch: vi.fn(),
         saveJira: vi.fn(),
         removeJiraToken: vi.fn(),
         checkJira: vi.fn(),
@@ -511,7 +551,8 @@ describe('tray DOM components', () => {
         saveGitLab: vi.fn(),
         removeGitLab: vi.fn(),
         checkGitLab: vi.fn(),
-        configureGitLabWatch: vi.fn(),
+        confirmGitLabReview: vi.fn(),
+      configureGitLabWatch: vi.fn(),
         saveJira: vi.fn(),
         removeJiraToken: vi.fn(),
         checkJira: vi.fn(),

@@ -1,3 +1,6 @@
+import type {ConnectionTransport} from './connections/types';
+import type {SettingsTab} from './settingsSections';
+import type widgetFormats from './widgetFormats.json';
 import type {
   MailCalendarSourceStatus,
   SentrySourceStatus,
@@ -8,9 +11,11 @@ import type {
 export * from './workSourcesTypes';
 
 export type TrayPresence = 'idle' | 'thinking' | 'attention' | 'degraded' | 'offline';
+export type WidgetSize = keyof typeof widgetFormats;
 export type ThemePreference = 'auto' | 'light' | 'dark';
+export type PanelMaterial = 'glass' | 'matte';
 export type TrayFeedbackVerdict = 'useful' | 'noise' | 'wrong';
-export type SettingsTab = 'sources' | 'general' | 'memory';
+export type {SettingsTab} from './settingsSections';
 
 export type ActionGateOperation = 'preview' | 'rewrite' | 'confirm' | 'cancel';
 export type ActionGateStatus = 'preview' | 'escalated' | 'executed' | 'cancelled';
@@ -106,9 +111,81 @@ export interface TrayPrefs {
   sound_enabled: boolean;
   autostart: boolean;
   theme: ThemePreference;
+  theme_material?: PanelMaterial;
+  theme_surface?: ThemeSurface;
+  theme_palette?: ThemePaletteId | string;
   quiet_until: string | null;
   widget_enabled?: boolean;
+  widget_size?: WidgetSize;
   mic_device?: string | null;
+}
+
+export type ThemeSurface = 'auto' | 'macos' | 'windows' | 'linux' | 'omarchy';
+export type ThemePaletteId = 'default' | 'omarchy-live' | `custom:${string}`;
+
+export interface ThemeModeTokens {
+  glass?: string | null;
+  widget_glass?: string | null;
+  solid?: string | null;
+  ink?: string | null;
+  sub?: string | null;
+  meta?: string | null;
+  hair?: string | null;
+  soft_line?: string | null;
+  wash?: string | null;
+  hover?: string | null;
+  selected?: string | null;
+  paper?: string | null;
+  base?: string | null;
+  dock?: string | null;
+  key?: string | null;
+  rim?: string | null;
+  card_edge?: string | null;
+  cta?: string | null;
+  on_cta?: string | null;
+  link?: string | null;
+  amber?: string | null;
+  focus?: string | null;
+  gitlab?: string | null;
+  jira?: string | null;
+  calendar?: string | null;
+  sentry?: string | null;
+  telegram?: string | null;
+  confluence?: string | null;
+  mail?: string | null;
+  danger?: string | null;
+  orb_light?: string | null;
+  orb_mid?: string | null;
+  orb_deep?: string | null;
+  orb_line?: string | null;
+  shadow?: string | null;
+}
+
+export interface CustomThemePack {
+  id: string;
+  name: string;
+  description?: string | null;
+  font_sans?: string | null;
+  font_mono?: string | null;
+  light: ThemeModeTokens;
+  dark: ThemeModeTokens;
+  readonly: boolean;
+  preview_swatches: string[];
+}
+
+export interface OmarchyThemeSnapshot {
+  theme_name?: string | null;
+  detected: boolean;
+  appearance: 'light' | 'dark';
+  tokens: ThemeModeTokens;
+  preview_swatches: string[];
+}
+
+export interface ThemeCatalogResponse {
+  host_os: 'macos' | 'windows' | 'linux';
+  themes_dir: string;
+  custom_themes: CustomThemePack[];
+  omarchy: OmarchyThemeSnapshot;
 }
 
 export interface HotkeyState {
@@ -128,6 +205,8 @@ export interface TrayRuntimeState {
 }
 
 export interface SuggestionCard {
+  dedupe_key?: string;
+  meeting?: {starts_at: string; attendees: string[]};
   suggestion_id: string;
   title: string;
   summary: string;
@@ -150,7 +229,17 @@ export interface TrayFeedResponse {
   cards: SuggestionCard[];
 }
 
+export interface GitLabWatchInput {
+  enabled: boolean;
+  url: string | null;
+  scope?: {urls: string[]; discover_account: boolean; auto_publish: boolean};
+}
+
 export interface GitLabWatchState {
+  projects?: Array<{instance_url: string; path_with_namespace: string}> | null;
+  auto_publish?: boolean;
+  discover_account?: boolean;
+  awaiting_confirmation?: Array<{inbox_id: string; title: string; mr_url: string; revision_sha256: string}> | null;
   available: boolean;
   enabled?: boolean;
   url?: string | null;
@@ -238,8 +327,8 @@ export interface TelegramSourceStatus extends TelegramSaveInput {
 
 export interface SourcesStatus {
   telegram?: TelegramFullSourceStatus | {error: {code: string; message: string}};
-  gitlab: GitLabSourceStatus;
-  jira: JiraSourceStatus;
+  gitlab?: GitLabSourceStatus;
+  jira?: JiraSourceStatus;
   confluence?: ConfluenceSourceStatus;
   voice?: VoiceSourceStatus;
   sentry?: SentrySourceStatus;
@@ -286,6 +375,7 @@ export interface TextTurnRecord {
 }
 
 export interface TrayTransport extends WorkSourcesTransportSlice {
+  connections?: ConnectionTransport;
   getState(): Promise<TrayRuntimeState>;
   getFeed(): Promise<TrayFeedResponse>;
   getSources(): Promise<SourcesStatus>;
@@ -297,11 +387,8 @@ export interface TrayTransport extends WorkSourcesTransportSlice {
   }): Promise<GitLabSourceStatus>;
   removeGitLab(expected_revision: string): Promise<GitLabSourceStatus>;
   checkGitLab(): Promise<Record<string, unknown>>;
-  configureGitLabWatch(input: {
-    enabled: boolean;
-    url: string | null;
-    expected_revision: string;
-  }): Promise<GitLabSourceStatus>;
+  configureGitLabWatch(input: GitLabWatchInput & {expected_revision: string}): Promise<GitLabSourceStatus>;
+  confirmGitLabReview(inboxId: string, expectedRevision: string): Promise<unknown>;
   saveJira(input: {
     base_url: string;
     poll_jql: string;
@@ -371,15 +458,16 @@ export interface TrayTransport extends WorkSourcesTransportSlice {
   toggleRule(ruleId: string, enabled: boolean): Promise<ContextRule>;
   upsertRule(input: RuleUpsertInput): Promise<ContextRule>;
   savePrefs(
-    prefs: Pick<TrayPrefs, 'hotkey' | 'sound_enabled' | 'autostart' | 'theme'> & {
-      widget_enabled?: boolean;
-      mic_device?: string | null;
-    },
+    prefs: Partial<Omit<TrayPrefs, 'quiet_until'>>,
   ): Promise<{
     prefs: TrayPrefs;
     hotkey: HotkeyState;
     autostart_enabled: boolean;
   }>;
+  listThemes?: (refresh?: boolean) => Promise<ThemeCatalogResponse>;
+  importTheme?: (rawJson: string) => Promise<CustomThemePack>;
+  deleteTheme?: (themeId: string) => Promise<ThemeCatalogResponse>;
+  openThemesDir?: () => Promise<void>;
   micDevices?: () => Promise<string[]>;
   micStart?: () => Promise<number | null>;
   micCancel?: (session: number) => Promise<void>;

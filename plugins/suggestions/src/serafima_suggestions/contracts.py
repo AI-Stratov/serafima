@@ -96,6 +96,7 @@ class PublishRequest:
     actions: tuple[JsonObject, ...]
     project_key: str | None
     expires_at: str | None
+    meeting: JsonObject | None = None
     update_quiet_summary: bool = True
 
 
@@ -147,6 +148,7 @@ class ReconcileSourceRequest:
     active_dedupe_keys: frozenset[str]
     state: CardState
     dedupe_prefix: str | None = None
+    project_key: str | None = None
 
 
 def _bad_request(message: str) -> ServiceError:
@@ -292,6 +294,20 @@ def parse_config(raw: object) -> SuggestionsConfig:
     return SuggestionsConfig(default_feed_limit=limit, active_task_ttl_seconds=task_ttl)
 
 
+def _validate_meeting(raw: object) -> JsonObject | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or set(raw) != {"starts_at", "attendees"}:
+        raise _bad_request("meeting должен содержать starts_at и attendees")
+    names = raw["attendees"]
+    if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+        raise _bad_request("meeting.attendees должен быть списком имён")
+    return {
+        "starts_at": _parse_iso_datetime(raw["starts_at"], "meeting.starts_at"),
+        "attendees": names,
+    }
+
+
 def validate_publish_input(payload: object) -> PublishRequest:
     if not isinstance(payload, dict):
         raise _bad_request("input должен быть объектом")
@@ -307,6 +323,7 @@ def validate_publish_input(payload: object) -> PublishRequest:
         "actions",
         "project_key",
         "expires_at",
+        "meeting",
         "update_quiet_summary",
     }
     unknown = set(payload) - allowed
@@ -358,6 +375,7 @@ def validate_publish_input(payload: object) -> PublishRequest:
         actions=_validate_actions(payload.get("actions")),
         project_key=project_key,
         expires_at=expires_at,
+        meeting=_validate_meeting(payload.get("meeting")),
         update_quiet_summary=update_quiet_summary,
     )
 
@@ -544,6 +562,7 @@ def validate_reconcile_source_input(payload: object) -> ReconcileSourceRequest:
         "active_dedupe_keys",
         "state",
         "dedupe_prefix",
+        "project_key",
     }
     if unknown:
         raise _bad_request(f"неизвестные поля input: {', '.join(sorted(unknown))}")
@@ -577,4 +596,9 @@ def validate_reconcile_source_input(payload: object) -> ReconcileSourceRequest:
         active_dedupe_keys=frozenset(keys),
         state=CardState(raw_state),
         dedupe_prefix=dedupe_prefix,
+        project_key=(
+            _nonempty_str(payload["project_key"], "project_key", 128)
+            if "project_key" in payload
+            else None
+        ),
     )
