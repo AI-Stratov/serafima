@@ -30,17 +30,12 @@ async def _run_async() -> dict[str, Any]:
 
         critic_calls = 0
 
-        class _StaticContextResolver:
-            async def resolve(
-                self, payload: JsonObject, context: CallContext | None = None
-            ) -> JsonObject:
-                _ = payload, context
-                return {
-                    "blocks": [
-                        {"text": "Не публиковать секреты.", "source_ref": "policy"}
-                    ],
-                    "applied_rule_ids": ["policy-1"],
-                }
+        from evals._common import StaticContextResolver
+
+        resolver = StaticContextResolver(
+            blocks=[{"text": "Не публиковать секреты.", "source_ref": "policy"}],
+            applied_rule_ids=["policy-1"],
+        )
 
         async def rule_critic(
             spec: ActionSpec,
@@ -66,7 +61,7 @@ async def _run_async() -> dict[str, Any]:
         auto_engine = ActionGateEngine(
             store,
             auto_policy,
-            context_resolver=_StaticContextResolver(),
+            context_resolver=resolver,
             critic=rule_critic,
         )
         confirm_engine = ActionGateEngine(store, confirm_policy, critic=rule_critic)

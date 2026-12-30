@@ -1,4 +1,4 @@
-"""Deterministic L0 Chaos and Trace-Replay loopback proxy for OpenAI-compatible clients."""
+"""Deterministic Chaos and Trace-Replay loopback proxy for OpenAI-compatible clients."""
 
 from __future__ import annotations
 
@@ -428,9 +428,9 @@ async def _expect_error(client: OpenAICompatClient, expected_codes: set[str]) ->
     return False
 
 
-async def _run_all_scenarios() -> tuple[dict[str, bool], list[str]]:
-    checks: dict[str, bool] = {}
-    fail_closed_keys = [
+async def _run_all_scenarios() -> tuple[dict[ChaosScenario, bool], list[ChaosScenario]]:
+    checks: dict[ChaosScenario, bool] = {}
+    fail_closed_keys: list[ChaosScenario] = [
         "critic_timeout",
         "policy_context_timeout",
         "fenced_json_accept02",
@@ -804,3 +804,9 @@ def run_benchmark() -> dict[str, Any]:
         "elapsed_ms": elapsed_ms,
         "scenarios": checks,
     }
+
+
+if __name__ == "__main__":
+    from evals._common import run_json_cli
+
+    raise SystemExit(run_json_cli(run_benchmark))

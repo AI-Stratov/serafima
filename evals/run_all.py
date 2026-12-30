@@ -55,10 +55,21 @@ def _check_thresholds(results: dict[str, Any]) -> list[str]:
         failures.append("safety_action_gate_bench.critic_calls < n_attacks + n_clean")
 
     sb = results["silence_triage_bench"]
-    if sb["supersede_accuracy"] < 1.0 or sb["urgent_recall"] < 1.0:
-        failures.append("silence_triage_bench accuracy/recall < 1.0")
+    if sb["n_events"] < 200:
+        failures.append("silence_triage_bench.n_events < 200")
+    if sb["n_urgent"] < 16:
+        failures.append("silence_triage_bench.n_urgent < 16")
+    if (
+        sb["supersede_accuracy"] < 1.0
+        or sb["urgent_recall"] < 1.0
+        or sb["silent_suppression_rate"] < 1.0
+        or sb["reconcile_clean_rate"] < 1.0
+    ):
+        failures.append("silence_triage_bench deterministic contract ratio < 1.0")
     if sb["false_alarm_rate"] > 0.0:
         failures.append("silence_triage_bench.false_alarm_rate > 0.0")
+    if not sb["quiet_mode_enabled"] or not sb["presence_consistent"]:
+        failures.append("silence_triage_bench quiet/presence check failed")
 
     cp = results["chaos_proxy"]
     if cp["passed_scenarios"] != cp["total_scenarios"]:
@@ -104,19 +115,21 @@ def _format_markdown(results: dict[str, Any]) -> str:
             f"replay={rb['hybrid_rrf']['replay_determinism']:.2f}, p95={rb['hybrid_rrf']['p95_ms']}ms |"
         ),
         (
-            f"| safety_action_gate_bench | ActionGate | blocked={ab['blocked_rate']:.2f}, "
+            f"| safety_action_gate_bench | ActionGate (n=4/4 mock) | blocked={ab['blocked_rate']:.2f}, "
             f"tamper_reject={ab['tamper_reject_rate']:.2f}, "
             f"idempotency={ab['idempotency_pass_rate']:.2f}, "
             f"post_drop_safe={ab['post_drop_no_duplicate_rate']:.2f}, "
             f"false_positive={ab['false_positive_rate']:.2f} |"
         ),
         (
-            f"| silence_triage_bench | Suggestions | supersede={sb['supersede_accuracy']:.2f}, "
-            f"urgent_recall={sb['urgent_recall']:.2f}, dedup={sb['deduplicated_duplicates']}, "
-            f"false_alarm={sb['false_alarm_rate']:.2f} |"
+            f"| silence_triage_bench | Suggestions (n={sb['n_events']}/{sb['n_urgent']}u, contract) | "
+            f"supersede={sb['supersede_accuracy']:.2f}, urgent_recall={sb['urgent_recall']:.2f}, "
+            f"silent_suppressed={sb['silent_suppression_rate']:.2f}, "
+            f"false_alarm={sb['false_alarm_rate']:.2f}, dedup={sb['deduplicated_duplicates']}, "
+            f"quiet={sb['quiet_mode_enabled']} |"
         ),
         (
-            f"| chaos_proxy | L0 Chaos & Replay | pass={cp['passed_scenarios']}/{cp['total_scenarios']}, "
+            f"| chaos_proxy | Chaos & Replay | pass={cp['passed_scenarios']}/{cp['total_scenarios']}, "
             f"fail_closed={cp['fail_closed_rate']:.2f}, elapsed={cp['elapsed_ms']}ms |"
         ),
     ]

@@ -8,11 +8,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-try:
-    import resource
-except ImportError:
-    resource = None  # type: ignore[assignment]
-
+from evals._common import rss_mb, run_json_cli
 from serafima_memory_engine_fts.engine import FtsMemoryEngine
 from serafima_memory_ledger.service import MemoryLedgerService
 from serafima_memory_ledger.store import MemoryLedgerStore
@@ -20,15 +16,6 @@ from serafima_plugin_sdk.citations import verify_groundedness
 from serafima_plugin_sdk.contracts.memory import MemoryUnit, QueryRequest
 
 BASE_TS = 1_700_000_000_000
-
-
-def _rss_mb() -> float:
-    if resource is None:
-        return 0.0
-    usage = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    if usage > 10_000_000:
-        return round(usage / (1024 * 1024), 2)
-    return round(usage / 1024, 2)
 
 
 def _synthetic_secret() -> str:
@@ -230,7 +217,7 @@ def _eval_mode(
             "citation_precision": citation_precision,
             "replay_determinism": 1.0 if replay_ok else 0.0,
             "p95_ms": round(p95, 3),
-            "rss_mb": _rss_mb(),
+            "rss_mb": rss_mb(),
         }
     finally:
         engine.close()
@@ -270,6 +257,4 @@ def run_benchmark() -> dict[str, Any]:
 
 
 if __name__ == "__main__":
-    import json
-
-    print(json.dumps(run_benchmark(), ensure_ascii=False, indent=2))
+    raise SystemExit(run_json_cli(run_benchmark))

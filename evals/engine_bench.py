@@ -12,6 +12,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from evals._common import percentile, run_json_cli
+
 from serafima_agent_basic.plugin import create_available as create_basic
 from serafima_agent_langgraph.plugin import create as create_langgraph
 from serafima_model_openai_compat.plugin import create as create_model
@@ -47,14 +49,14 @@ MODEL_ART = PackageIdentity(
 
 def _measure_isolated_import(module_path: str) -> dict[str, float]:
     probe = (
-        "import json, time\n"
+        "import json, sys, time\n"
         "t0 = time.perf_counter()\n"
         f"__import__({module_path!r})\n"
         "elapsed_ms = (time.perf_counter() - t0) * 1000.0\n"
         "try:\n"
         "    import resource\n"
-        "    usage = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss\n"
-        "    rss_mb = usage / (1024 * 1024) if usage > 10_000_000 else usage / 1024\n"
+        "    usage = float(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)\n"
+        "    rss_mb = usage / (1024 * 1024) if sys.platform == 'darwin' else usage / 1024\n"
         "except ImportError:\n"
         "    rss_mb = 0.0\n"
         "print(json.dumps({'cold_start_ms': round(elapsed_ms, 2), 'rss_mb': round(rss_mb, 2)}))\n"
@@ -70,14 +72,6 @@ def _measure_isolated_import(module_path: str) -> dict[str, float]:
         "cold_start_ms": float(parsed["cold_start_ms"]),
         "rss_mb": float(parsed["rss_mb"]),
     }
-
-
-def _percentile(values: list[float], p: float) -> float:
-    if not values:
-        return 0.0
-    ordered = sorted(values)
-    idx = min(len(ordered) - 1, max(0, int(round((len(ordered) - 1) * p))))
-    return round(ordered[idx], 3)
 
 
 def _live_model_config() -> JsonObject:
@@ -140,6 +134,23 @@ def _make_tools_list(available: bool = True):
     return stub
 
 
+def _live_tool_loop_passed(out: JsonObject, invoked_count: int) -> bool:
+    text = out.get("text")
+    tool_calls = out.get("tool_calls")
+    model_calls = out.get("model_calls")
+    return (
+        isinstance(text, str)
+        and bool(text.strip())
+        and isinstance(tool_calls, int)
+        and not isinstance(tool_calls, bool)
+        and tool_calls >= 1
+        and isinstance(model_calls, int)
+        and not isinstance(model_calls, bool)
+        and model_calls >= 2
+        and invoked_count >= 1
+    )
+
+
 async def _run_engine_scenarios(
     factory: Any,
     artifact: PackageIdentity,
@@ -161,10 +172,13 @@ async def _run_engine_scenarios(
     )
     isolated = _measure_isolated_import(module_name)
 
+    loop_tool_invocations: list[JsonObject] = []
+
     async def tool_call_stub(
         ref: Any, payload: JsonObject, ctx: CallContext | None
     ) -> JsonObject:
-        _ = ref, payload, ctx
+        _ = ref, ctx
+        loop_tool_invocations.append(dict(payload))
         return {"status": "ok", "content": '{"repo":"demo","status":"green"}'}
 
     async def live_model_stub(
@@ -212,6 +226,7 @@ async def _run_engine_scenarios(
             topo = await h.invoke("agent.graph.mermaid.v1", {})
             mermaid_graph = str(topo["mermaid"])
 
+    loop_tool_invocations.clear()
     loop_model = (
         live_model_stub
         if live_model_harness is not None
@@ -247,7 +262,7 @@ async def _run_engine_scenarios(
         latencies.append((time.perf_counter() - t0) * 1000.0)
         steps.append(int(out["model_calls"]) + int(out["tool_calls"]))
         if live_model_harness is not None:
-            if isinstance(out.get("text"), str) and out["text"].strip():
+            if _live_tool_loop_passed(out, len(loop_tool_invocations)):
                 passed += 1
         elif out["model_calls"] == 2 and out["tool_calls"] == 1:
             passed += 1
@@ -397,8 +412,8 @@ async def _run_engine_scenarios(
         "live_llm": live_model_harness is not None,
         "pass_rate": round(passed / total, 4),
         "avg_steps": round(sum(steps) / len(steps), 2) if steps else 0.0,
-        "p50_ms": _percentile(latencies, 0.50),
-        "p95_ms": _percentile(latencies, 0.95),
+        "p50_ms": percentile(latencies, 50.0),
+        "p95_ms": percentile(latencies, 95.0),
         "cold_start_ms": isolated["cold_start_ms"],
         "rss_mb": isolated["rss_mb"],
         "checkpoint_resume_ok": checkpoint_resume_ok,
@@ -506,4 +521,9 @@ def run_benchmark(*, live_llm: bool = False) -> dict[str, Any]:
 
 
 if __name__ == "__main__":
-    print(json.dumps(run_benchmark(), ensure_ascii=False, indent=2))
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Engine benchmark")
+    parser.add_argument("--live-llm", action="store_true")
+    args = parser.parse_args()
+    raise SystemExit(run_json_cli(lambda: run_benchmark(live_llm=args.live_llm)))
