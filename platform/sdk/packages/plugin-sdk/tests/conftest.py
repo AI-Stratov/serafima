@@ -213,14 +213,18 @@ build-backend = "poetry.core.masonry.api"
 def _write_project(root: Path, manifest: str) -> Path:
     package = root / "src" / ROOT_PACKAGE
     (package / "resources" / "docs" / "usage").mkdir(parents=True)
-    (package / "__init__.py").write_text('__version__ = "0.1.0"\n', encoding="utf-8")
+    (package / "__init__.py").write_text(
+        '__version__ = "0.1.0"\n', encoding="utf-8", newline="\n"
+    )
     (package / "resources" / "contributions.toml").write_text(
-        manifest, encoding="utf-8"
+        manifest, encoding="utf-8", newline="\n"
     )
     (package / "resources" / "docs" / "usage" / "basics.md").write_text(
-        "# Формат текста\n\nСправка тестового плагина.\n", encoding="utf-8"
+        "# Формат текста\n\nСправка тестового плагина.\n",
+        encoding="utf-8",
+        newline="\n",
     )
-    (root / "pyproject.toml").write_text(PROJECT_TOML, encoding="utf-8")
+    (root / "pyproject.toml").write_text(PROJECT_TOML, encoding="utf-8", newline="\n")
     return root
 
 
@@ -230,12 +234,14 @@ def _write_editable_metadata(root: Path) -> None:
     (dist_info / "METADATA").write_text(
         "Metadata-Version: 2.1\nName: serafima-example-formatter\nVersion: 0.1.0\n",
         encoding="utf-8",
+        newline="\n",
     )
     (dist_info / "direct_url.json").write_text(
         json.dumps({"url": root.resolve().as_uri(), "dir_info": {"editable": True}}),
         encoding="utf-8",
+        newline="\n",
     )
-    (dist_info / "RECORD").write_text("", encoding="utf-8")
+    (dist_info / "RECORD").write_text("", encoding="utf-8", newline="\n")
 
 
 OwnerFactory = Callable[..., PackageIdentity]
