@@ -7,7 +7,7 @@ import pytest
 from serafima_plugin_api import ServiceError
 
 from conftest import CONTEXT, Env, Provider, call_payload, spec
-from serafima_tools_router.available import create
+from serafima_tools_router.plugin import create
 
 
 class AvailableEnv(Env):
@@ -101,9 +101,9 @@ async def test_unavailable_is_known_without_list_or_effect_and_healthy_peer_work
 async def test_deadline_is_shared_cancels_and_joins_before_read_returns(
     tmp_path, monkeypatch
 ):
-    from serafima_tools_router import available
+    from serafima_tools_router import services
 
-    monkeypatch.setattr(available, "SECONDS", 0.01)
+    monkeypatch.setattr(services, "SECONDS", 0.01)
     plugin, env, a, b = configured(tmp_path)
     entered, joined = asyncio.Event(), asyncio.Event()
 
@@ -163,9 +163,9 @@ async def test_foreign_healthy_spec_is_protocol_failure_not_new_grant(tmp_path):
 async def test_caller_cancel_joins_provider_and_required_provider_stays_required(
     tmp_path, monkeypatch
 ):
-    from serafima_tools_router import available
+    from serafima_tools_router import services
 
-    monkeypatch.setattr(available, "SECONDS", 0.01)
+    monkeypatch.setattr(services, "SECONDS", 0.01)
     plugin, env, a, b = configured(tmp_path, optional=False)
     entered, joined = asyncio.Event(), asyncio.Event()
 

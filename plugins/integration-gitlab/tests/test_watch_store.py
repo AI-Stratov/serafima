@@ -6,6 +6,7 @@ import json
 
 import pytest
 from serafima_plugin_api import ServiceError
+from serafima_plugin_sdk.fs_security import is_posix
 
 from serafima_gitlab.infrastructure.state_files import StateFiles
 from serafima_gitlab.watch_contracts import canonical_sha256, revision
@@ -158,13 +159,16 @@ def test_lock_symlink_and_ancestor_symlink_are_rejected_without_foreign_changes(
     store.close()
     target = tmp_path / "foreign"
     target.write_text("untouched")
-    target.chmod(0o644)
+    if is_posix():
+        target.chmod(0o644)
     lock = root / "watch/watch.lock"
     lock.unlink()
     lock.symlink_to(target)
     with pytest.raises(OSError):
         WatchStore(root, "gitlab").open()
-    assert target.read_text() == "untouched" and target.stat().st_mode & 0o777 == 0o644
+    assert target.read_text() == "untouched"
+    if is_posix():
+        assert target.stat().st_mode & 0o777 == 0o644
     actual = tmp_path / "actual"
     actual.mkdir()
     linked = tmp_path / "linked"

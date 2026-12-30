@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -31,6 +30,12 @@ from serafima_plugin_sdk.contracts.memory import (
     validate_memory_replay_output,
     validate_memory_sync_output,
 )
+from serafima_plugin_sdk.bindings import bind_caller
+from serafima_plugin_sdk.contracts._primitives import (
+    REQUEST_ID_RE as _REQ_ID_RE,
+    validate_empty_input,
+    validate_request_lookup_input,
+)
 from serafima_plugin_sdk.sqlite_store import immediate_transaction
 from serafima_plugin_sdk.tools_provider import ToolProviderRouter
 
@@ -39,7 +44,6 @@ from serafima_memory_engine_fts.engine import FtsMemoryEngine
 
 _PACKAGE = "serafima_memory_engine_fts"
 _MANIFEST = "resources/ui.toml"
-_REQ_ID_RE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}\Z")
 _LIST_KINDS = frozenset({"observation", "correction", "rule"})
 
 LedgerServiceCaller = Callable[[JsonObject, CallContext | None], Awaitable[JsonObject]]
@@ -550,26 +554,17 @@ class MemoryEngineFtsPlugin:
         self, payload: JsonObject, context: CallContext | None
     ) -> JsonObject:
         _ = context
-        if not isinstance(payload, dict) or payload:
-            raise ServiceError("bad_request", "Ожидается пустой объект input", {})
+        validate_empty_input(payload)
         return self._engine.status()
 
     async def _lookup_request(
         self, payload: JsonObject, context: CallContext | None
     ) -> JsonObject:
         _ = context
-        if not isinstance(payload, dict) or set(payload) != {"request_id"}:
-            raise ServiceError(
-                "bad_request", "Ожидается единственное поле request_id", {}
-            )
-        req_id = payload.get("request_id")
-        if not isinstance(req_id, str) or _REQ_ID_RE.fullmatch(req_id) is None:
-            raise ServiceError("bad_request", "request_id обязателен", {})
-        conn = self._engine.require_conn()
-        exists, _, receipt = self._engine.receipts.lookup(conn, req_id)
-        if not exists or receipt is None:
-            return {"status": "unknown", "request_id": req_id}
-        return receipt
+        req_id = validate_request_lookup_input(payload)
+        return self._engine.receipts.lookup_or_unknown(
+            self._engine.require_conn(), req_id
+        )
 
     async def _tool_query(
         self, arguments: JsonObject, context: CallContext | None
@@ -585,42 +580,16 @@ class MemoryEngineFtsPlugin:
 def create(config: JsonObject, env: PluginEnv) -> MemoryEngineFtsPlugin:
     parsed = _parse_config(config)
     engine = FtsMemoryEngine(env.state_dir, embedding_mode=parsed.embedding_mode)
-
-    async def call_read_batch(
-        payload: JsonObject, context: CallContext | None
-    ) -> JsonObject:
-        return await env.call("ledger_read_batch", payload, context)
-
-    async def call_cursor_get(
-        payload: JsonObject, context: CallContext | None
-    ) -> JsonObject:
-        return await env.call("ledger_cursor_get", payload, context)
-
-    async def call_cursor_update(
-        payload: JsonObject, context: CallContext | None
-    ) -> JsonObject:
-        return await env.call("ledger_cursor_update", payload, context)
-
-    async def call_revoke(
-        payload: JsonObject, context: CallContext | None
-    ) -> JsonObject:
-        return await env.call("ledger_revoke", payload, context)
-
-    async def call_redact(
-        payload: JsonObject, context: CallContext | None
-    ) -> JsonObject:
-        return await env.call("ledger_redact", payload, context)
-
     ledger = MemoryLedgerClient(
-        read_batch=call_read_batch,
-        cursor_get=call_cursor_get,
-        cursor_update=call_cursor_update,
+        read_batch=bind_caller(env, "ledger_read_batch"),
+        cursor_get=bind_caller(env, "ledger_cursor_get"),
+        cursor_update=bind_caller(env, "ledger_cursor_update"),
     )
     return MemoryEngineFtsPlugin(
         parsed,
         engine,
         ledger,
         env,
-        ledger_revoke=call_revoke,
-        ledger_redact=call_redact,
+        ledger_revoke=bind_caller(env, "ledger_revoke"),
+        ledger_redact=bind_caller(env, "ledger_redact"),
     )

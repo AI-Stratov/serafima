@@ -30,7 +30,6 @@ class CallDiagnostics:
     finish_reason: str | None = None
     provider_request_id: str | None = None
     http_attempt_started: int = 0
-    stage: str | None = None
     error_code: str | None = None
 
 
@@ -63,6 +62,5 @@ def response_event(d: CallDiagnostics) -> JsonObject:
         "reasoning_seen": d.reasoning_seen,
         "discarded_partial_calls": d.discarded_partial_calls,
         "http_attempt_started": d.http_attempt_started,
-        "stage": d.stage,
         "error_code": d.error_code,
     }

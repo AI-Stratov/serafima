@@ -1,8 +1,0 @@
-profile_version = 1
-
-[[plugins]]
-id = "tools"
-distribution = "serafima-tools-router"
-factory = "serafima_tools_router.plugin:create"
-config = { providers = ["report", "gitlab"] }
-bindings = { report_list = "tools_report", report_call = "tools_report", gitlab_list = "gitlab", gitlab_call = "gitlab" }

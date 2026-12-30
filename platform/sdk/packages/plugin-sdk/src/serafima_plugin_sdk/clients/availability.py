@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
-from serafima_plugin_api import CallContext, ConfigError, JsonObject, ServiceError
+from serafima_plugin_api import CallContext, JsonObject
 
 from ..contracts.availability import validate_tools_list_v2_output
 from ..contracts.tools import validate_list_v1_input
@@ -23,15 +23,11 @@ class ToolsV2Client(ToolsV1Client):
         self, invocation_context: JsonObject | None, context: CallContext | None = None
     ) -> JsonObject:
         payload: JsonObject = {"invocation_context": invocation_context}
-        try:
-            validate_list_v1_input(payload, "input")
-        except (ConfigError, ValueError) as exc:
-            raise ServiceError("bad_request", str(exc), {}) from exc
         return await call(
             self._list_caller,
             payload,
             context,
-            lambda value, _where: cast(JsonObject, value),
+            validate_list_v1_input,
             validate_tools_list_v2_output,
             "tools_protocol_error",
         )

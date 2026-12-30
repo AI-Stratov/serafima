@@ -109,7 +109,7 @@ function reset(): void {
 }
 
 function scrollParent(): HTMLElement | null {
-  return root.value?.closest('.tray-body') ?? null;
+  return root.value?.closest('.settings-pane, .tray-body') ?? null;
 }
 
 async function open(id: string): Promise<void> {
@@ -237,7 +237,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section ref="root" class="memory-tab" role="tabpanel" @keydown="onEscape" aria-label="Память">
+  <section ref="root" class="memory-tab" @keydown="onEscape" aria-label="Память">
     <p v-if="notice" class="tray-banner" role="status">{{ notice }}</p>
     <p v-if="error && !action" class="tray-banner tray-banner--error" role="alert">{{ error }}</p>
     <div v-if="pending && !action" class="tray-banner" role="status">

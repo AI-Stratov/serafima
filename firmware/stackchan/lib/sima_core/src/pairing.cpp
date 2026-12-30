@@ -91,7 +91,7 @@ bool parsePairing(const std::string& key, Pairing& out, std::string& error) {
     }
     const char* role = doc["role"];
     if (!role || std::strcmp(role, "body") != 0) {
-        error = "Это ключ приложения, а нужен ключ тела: на сервере sudo serafima pair --body.";
+        error = "Это ключ приложения, а нужен ключ тела: запусти serafima-stackchan-pair.";
         return false;
     }
     out.url = url;

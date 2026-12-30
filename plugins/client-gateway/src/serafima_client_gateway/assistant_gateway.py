@@ -14,6 +14,7 @@ from serafima_plugin_api import (
     ServiceError,
 )
 from serafima_plugin_sdk.connection_store import (
+    MAX_TOKEN_BYTES,
     TokenOnlyConnectionStore,
     UrlTokenOnlyConnectionStore,
     resolve_connection_directory,
@@ -51,7 +52,9 @@ class CredentialSourceSpec:
 _CREDENTIAL_V2_SPECS: tuple[CredentialSourceSpec, ...] = (
     CredentialSourceSpec(
         "jira_connection_dir_env",
-        CredentialDescriptor("jira", "jira.token", 16_384, ("replace", "remove")),
+        CredentialDescriptor(
+            "jira", "jira.token", MAX_TOKEN_BYTES, ("replace", "remove")
+        ),
         "подключения Jira",
         "jira_connection.sqlite3",
         "j",
@@ -63,7 +66,7 @@ _CREDENTIAL_V2_SPECS: tuple[CredentialSourceSpec, ...] = (
     CredentialSourceSpec(
         "confluence_connection_dir_env",
         CredentialDescriptor(
-            "confluence", "confluence.token", 16_384, ("replace", "remove")
+            "confluence", "confluence.token", MAX_TOKEN_BYTES, ("replace", "remove")
         ),
         "подключения Confluence",
         "confluence_connection.sqlite3",
@@ -76,7 +79,7 @@ _CREDENTIAL_V2_SPECS: tuple[CredentialSourceSpec, ...] = (
     CredentialSourceSpec(
         "voice_connection_dir_env",
         CredentialDescriptor(
-            "voice_bridge", "voice.stt_token", 16_384, ("replace", "remove")
+            "voice_bridge", "voice.stt_token", MAX_TOKEN_BYTES, ("replace", "remove")
         ),
         "настроек голоса",
         "voice_connection.sqlite3",
@@ -88,7 +91,9 @@ _CREDENTIAL_V2_SPECS: tuple[CredentialSourceSpec, ...] = (
     ),
     CredentialSourceSpec(
         "sentry_connection_dir_env",
-        CredentialDescriptor("sentry", "sentry.token", 16_384, ("replace", "remove")),
+        CredentialDescriptor(
+            "sentry", "sentry.token", MAX_TOKEN_BYTES, ("replace", "remove")
+        ),
         "подключения Sentry",
         "sentry_connection.sqlite3",
         "n",
@@ -100,7 +105,10 @@ _CREDENTIAL_V2_SPECS: tuple[CredentialSourceSpec, ...] = (
     CredentialSourceSpec(
         "mail_calendar_connection_dir_env",
         CredentialDescriptor(
-            "mail_calendar", "mail_calendar.secret", 16_384, ("replace", "remove")
+            "mail_calendar",
+            "mail_calendar.secret",
+            MAX_TOKEN_BYTES,
+            ("replace", "remove"),
         ),
         "подключения почты и календаря",
         "mail_calendar_connection.sqlite3",
@@ -113,7 +121,7 @@ _CREDENTIAL_V2_SPECS: tuple[CredentialSourceSpec, ...] = (
     CredentialSourceSpec(
         "telegram_connection_dir_env",
         CredentialDescriptor(
-            "telegram", "telegram.session", 16_384, ("replace", "remove")
+            "telegram", "telegram.session", MAX_TOKEN_BYTES, ("replace", "remove")
         ),
         "подключения Telegram",
         "telegram_connection.sqlite3",
@@ -196,7 +204,6 @@ class PersonalAssistantGatewayPlugin(UiTextGatewayPlugin):
         hello = build_ui_hello(
             self._require_server_id(),
             d_hello(text_config, self._text_protocol),
-            directory_enabled=self._directory_handler() is not None,
         )
         features = [*cast(list, hello["features"]), "events.push.v1"]
         if self._gitlab_store is not None:
@@ -214,8 +221,6 @@ class PersonalAssistantGatewayPlugin(UiTextGatewayPlugin):
                 else None
             ),
             credential_v2=self._credential_v2,
-            directory_handler=self._directory_handler(),
-            ensure_conversations=self._ensure_issued_conversations(),
             push_hub=self._push_hub,
         )
 

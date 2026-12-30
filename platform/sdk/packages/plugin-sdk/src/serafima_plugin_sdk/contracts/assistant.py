@@ -6,13 +6,10 @@ from serafima_plugin_api import ConfigError
 from serafima_plugin_api.context import JsonObject
 
 from . import _exact_keys, _integer
-from .delivery import validate_delivery_receipt, validate_target
 from .tools import _nonempty
 
 TURN_STATES = ("queued", "running", "answered", "failed", "cancelled", "interrupted")
 HANDOFFS = ("none", "pending", "offering", "accepted", "rejected", "unknown")
-
-_ = (validate_delivery_receipt, validate_target)
 
 
 def _positive_int(value: object, where: str) -> int:

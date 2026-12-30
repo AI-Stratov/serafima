@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
-import os
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import cast
 
 from serafima_plugin_api import ConfigError, JsonObject, ServiceError
 from serafima_plugin_sdk.connection_store import normalize_ca_file, normalize_http_url
+from serafima_plugin_sdk.contracts._primitives import (
+    load_env_secret,
+    validate_empty_input,
+    validate_optional_request_id,
+    validate_request_lookup_input as _sdk_validate_request_lookup_input,
+)
 from serafima_plugin_sdk.contracts.action_gate import (
     ActionGateOperation,
     ActionGatePolicy,
@@ -309,16 +313,7 @@ def parse_config(raw: object) -> SentryConfig:
 
 
 def load_token(env_name: str, *, allow_missing: bool = False) -> str | None:
-    value = os.environ.get(env_name)
-    if value is None:
-        if allow_missing:
-            return None
-        raise ConfigError(f"переменная окружения {env_name} не задана")
-    if not value or value.strip() != value or "\n" in value or "\r" in value:
-        raise ConfigError(
-            f"переменная {env_name} пустая или содержит недопустимые пробелы/переносы"
-        )
-    return value
+    return load_env_secret(env_name, allow_missing=allow_missing)
 
 
 def validate_issue_id_input(payload: object) -> str:
@@ -372,31 +367,15 @@ def validate_issues_list_input(
 
 
 def validate_poll_input(payload: object) -> str | None:
-    if not isinstance(payload, dict):
-        raise _bad_request("input должен быть объектом")
-    unknown = set(payload) - {"request_id"}
-    if unknown:
-        raise _bad_request(f"неизвестные поля input: {', '.join(sorted(unknown))}")
-    raw = payload.get("request_id")
-    if raw is None:
-        return None
-    if not isinstance(raw, str) or _ID_RE.fullmatch(raw) is None:
-        raise _bad_request("request_id должен быть непустым идентификатором")
-    return cast(str, raw)
+    return validate_optional_request_id(payload)
 
 
 def validate_status_input(payload: object) -> None:
-    if not isinstance(payload, dict) or payload:
-        raise _bad_request("status принимает пустой объект")
+    validate_empty_input(payload)
 
 
 def validate_request_lookup_input(payload: object) -> str:
-    if not isinstance(payload, dict) or set(payload) != {"request_id"}:
-        raise _bad_request("Ожидается единственное поле request_id")
-    raw = payload["request_id"]
-    if not isinstance(raw, str) or _ID_RE.fullmatch(raw) is None:
-        raise _bad_request("request_id должен быть непустым идентификатором")
-    return raw
+    return _sdk_validate_request_lookup_input(payload)
 
 
 @dataclass(frozen=True)

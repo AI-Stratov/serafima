@@ -12,12 +12,10 @@ export type TrayIconName =
   | 'reply'
   | 'snooze'
   | 'done'
-  | 'more'
   | 'ask'
   | 'stop'
   | 'quiet'
   | 'offline'
-  | 'check'
   | 'useful'
   | 'useful-marked'
   | 'adjust'
@@ -98,7 +96,7 @@ withDefaults(defineProps<{
       <circle cx="8" cy="8" r="5.3" />
       <path d="M8 5.2V8l2 1.3" />
     </template>
-    <template v-else-if="name === 'done' || name === 'check'">
+    <template v-else-if="name === 'done'">
       <path d="M3.5 8.4l2.9 2.9 6.1-6.5" />
     </template>
     <template v-else-if="name === 'useful'">
@@ -113,11 +111,6 @@ withDefaults(defineProps<{
       <path d="M2 4.8h5m3.8 0H14M2 11.2h1.7m3.8 0H14" />
       <circle cx="8.9" cy="4.8" r="1.9" />
       <circle cx="5.6" cy="11.2" r="1.9" />
-    </template>
-    <template v-else-if="name === 'more'">
-      <circle cx="4" cy="8" r="0.8" fill="currentColor" stroke="none" />
-      <circle cx="8" cy="8" r="0.8" fill="currentColor" stroke="none" />
-      <circle cx="12" cy="8" r="0.8" fill="currentColor" stroke="none" />
     </template>
     <template v-else-if="name === 'ask'">
       <path d="M3.2 4.2a1.7 1.7 0 0 1 1.7-1.7h6.2a1.7 1.7 0 0 1 1.7 1.7v4.6a1.7 1.7 0 0 1-1.7 1.7H7l-2.6 2.2v-2.2h.5a1.7 1.7 0 0 1-1.7-1.7V4.2z" />

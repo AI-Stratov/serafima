@@ -138,9 +138,14 @@ def test_product_and_desktop_versions_stay_synchronized() -> None:
     product_toml = tomllib.loads(
         (PRODUCT_ROOT / "pyproject.toml").read_text(encoding="utf-8")
     )
+    cargo_toml = tomllib.loads(
+        (DESKTOP_ROOT / "Cargo.toml").read_text(encoding="utf-8")
+    )
     pyproject_version = product_toml["project"]["version"]
+    cargo_version = cargo_toml["package"]["version"]
 
     assert tauri_conf["version"] == raw_version
+    assert cargo_version == raw_version
     assert Version(raw_version) == Version(pyproject_version)
 
 
@@ -231,6 +236,8 @@ def test_public_docs_evals_and_makefile_hygiene() -> None:
         *sorted((REPO_ROOT / "docs").rglob("*.md")),
         *sorted((REPO_ROOT / "docs").rglob("*.toml")),
         *sorted((REPO_ROOT / "evals").rglob("*.py")),
+        *sorted(PLUGINS_ROOT.glob("**/resources/docs/**/*.md")),
+        *sorted((PRODUCT_ROOT / "data").rglob("*.md")),
     ]
     em_dash_hits: list[str] = []
     seen: set[Path] = set()
@@ -374,3 +381,70 @@ def test_dual_graph_rule_domains_have_single_canonical_owner() -> None:
 
     duplicates = {k: v for k, v in canonical_owners.items() if len(v) > 1}
     assert not duplicates, f"Multiple canonical owners for rule_domain: {duplicates}"
+
+
+def test_deploy_manifests_cover_entrypoint_imports_and_active_plugins() -> None:
+    _, cap_data = _load_dual_graph()
+    capabilities = cap_data["capabilities"]
+    assert isinstance(capabilities, dict)
+
+    entrypoint = PRODUCT_ROOT / "serve_personal_assistant.py"
+    seen_files: set[Path] = set()
+    queue: list[Path] = [entrypoint]
+    local_modules: set[str] = set()
+    while queue:
+        current = queue.pop()
+        if current in seen_files or not current.is_file():
+            continue
+        seen_files.add(current)
+        tree = ast.parse(current.read_text(encoding="utf-8"), filename=str(current))
+        for node in ast.walk(tree):
+            modules: list[str] = []
+            if isinstance(node, ast.ImportFrom) and node.module:
+                modules.append(node.module)
+            elif isinstance(node, ast.Import):
+                modules.extend(alias.name for alias in node.names)
+            for mod_name in modules:
+                top = _top_module(mod_name)
+                candidate = PRODUCT_ROOT / f"{top}.py"
+                if candidate.is_file() and candidate != entrypoint:
+                    local_modules.add(f"{top}.py")
+                    queue.append(candidate)
+
+    dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+    deploy_pi = (PRODUCT_ROOT / "ops" / "deploy-personal-pi.sh").read_text(
+        encoding="utf-8"
+    )
+    pi_plugins_match = re.search(
+        r"PERSONAL_PLUGINS=\((.*?)\)", deploy_pi, flags=re.DOTALL
+    )
+    assert (
+        pi_plugins_match is not None
+    ), "PERSONAL_PLUGINS array missing in deploy script"
+    pi_plugins_block = pi_plugins_match.group(1)
+
+    for mod_file in sorted(local_modules):
+        assert re.search(
+            rf"^COPY\s+product/{re.escape(mod_file)}\s+",
+            dockerfile,
+            flags=re.MULTILINE,
+        ), f"Dockerfile missing COPY product/{mod_file}"
+        assert re.search(
+            rf"\bproduct/{re.escape(mod_file)}\b", deploy_pi
+        ), f"deploy-personal-pi.sh missing product/{mod_file}"
+
+    for cap_id, meta in capabilities.items():
+        if meta["wiring"] not in ("prod", "opt_in_prod"):
+            continue
+        pkg = str(meta["package"])
+        if not pkg.startswith("plugins/"):
+            continue
+        plugin_name = pkg.removeprefix("plugins/")
+        assert re.search(
+            rf"(?:-e|--editable)\s+/app/plugins/{re.escape(plugin_name)}(?:\s|\\|$)",
+            dockerfile,
+        ), f"Dockerfile missing editable install for {cap_id} ({plugin_name})"
+        assert re.search(
+            rf'(?m)^\s*(?:")?{re.escape(plugin_name)}(?:")?\s*$',
+            pi_plugins_block,
+        ), f"deploy-personal-pi.sh PERSONAL_PLUGINS missing {cap_id} ({plugin_name})"

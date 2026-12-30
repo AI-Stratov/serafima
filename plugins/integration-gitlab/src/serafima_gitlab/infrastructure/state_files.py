@@ -149,7 +149,11 @@ def state_directory(
     state_dir: Path, parts: tuple[str, ...], *, create: bool = False
 ) -> Iterator[StateFiles]:
     if not is_posix():
-        current = ensure_private_dir(state_dir) if create else Path(state_dir)
+        current = Path(state_dir)
+        if create:
+            current.mkdir(parents=True, exist_ok=True)
+        if not current.is_dir():
+            raise FileNotFoundError(current)
         for part in parts:
             current = current / _name(part)
             if create:

@@ -18,7 +18,7 @@ struct Endpoint {
     std::string path;
 };
 
-/// Формат ключа задаёт `serafima pair` на сервере: `serafima:` и base64url без выравнивания от JSON. Ключ без роли body - ключ приложения со всеми правами: с робота его можно считать, поэтому он не принимается.
+/// Формат ключа задаёт `serafima-stackchan-pair` на сервере: `serafima:` и base64url без выравнивания от JSON. Ключ без роли body - ключ приложения со всеми правами: с робота его можно считать, поэтому он не принимается.
 bool parsePairing(const std::string& key, Pairing& out, std::string& error);
 
 bool parseEndpoint(const std::string& url, Endpoint& out);

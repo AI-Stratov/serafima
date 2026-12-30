@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal, TypeVar, cast
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from serafima_plugin_api import ConfigError
 from serafima_plugin_api.context import JsonObject
 
@@ -47,6 +47,30 @@ class ModelMessageSchema(_StrictModel):
     tool_calls: list[ToolCallSchema] | None = None
     tool_call_id: str | None = None
 
+    @model_validator(mode="after")
+    def _validate_role_fields(self) -> ModelMessageSchema:
+        if self.role in ("system", "user"):
+            if not isinstance(self.content, str) or not self.content:
+                raise ValueError(f"{self.role} требует непустой content")
+            if self.tool_calls is not None or self.tool_call_id is not None:
+                raise ValueError(f"{self.role} не допускает tool_calls/tool_call_id")
+        elif self.role == "assistant":
+            if self.tool_calls is None or self.tool_call_id is not None:
+                raise ValueError(
+                    "assistant требует tool_calls и запрещает tool_call_id"
+                )
+        elif self.role == "tool":
+            if (
+                not isinstance(self.content, str)
+                or not isinstance(self.tool_call_id, str)
+                or not self.tool_call_id
+                or self.tool_calls is not None
+            ):
+                raise ValueError(
+                    "tool требует str content, непустой tool_call_id и без tool_calls"
+                )
+        return self
+
 
 class ToolSpecSchema(_StrictModel):
     name: str = Field(min_length=1)
@@ -85,7 +109,7 @@ class EntityRefSchema(_StrictModel):
 
 class MemoryUnitSchema(_StrictModel):
     seq: int = Field(ge=1)
-    unit_id: str = Field(min_length=1, max_length=256)
+    unit_id: str = Field(min_length=1, max_length=128)
     unit_type: Literal["observation", "correction", "rule", "tombstone"]
     occurred_at: int = Field(ge=0)
     observed_at: int = Field(ge=0)
@@ -94,13 +118,13 @@ class MemoryUnitSchema(_StrictModel):
         "user_explicit", "system_of_record", "team_peer", "untrusted_ext"
     ]
     content_role: Literal["human_user", "human_peer", "artifact", "system_bot"]
-    source_system: str = Field(min_length=1, max_length=256)
+    source_system: str = Field(min_length=1, max_length=64)
     source_uri: str = Field(min_length=1, max_length=1024)
     external_id: str = Field(min_length=1, max_length=256)
     author_id: str | None = Field(default=None, max_length=256)
-    idempotency_key: str = Field(min_length=1, max_length=256)
-    content_hash: str = Field(min_length=1, max_length=256)
-    target_unit_id: str | None = Field(default=None, max_length=256)
+    idempotency_key: str = Field(min_length=1, max_length=128)
+    content_hash: str = Field(min_length=1, max_length=128)
+    target_unit_id: str | None = Field(default=None, max_length=128)
     supersedes_key: str | None = Field(default=None, max_length=256)
     entity_refs: list[EntityRefSchema] = Field(default_factory=list, max_length=64)
     provenance: dict[str, object] = Field(default_factory=dict)
@@ -112,24 +136,23 @@ class MemoryQueryRequestSchema(_StrictModel):
     token_budget: int = Field(default=2400, ge=64, le=32000)
     as_of_ts: int | None = Field(default=None, ge=0)
     entity_hints: list[str] = Field(default_factory=list, max_length=32)
-    min_trust_tier: (
-        Literal["user_explicit", "system_of_record", "team_peer", "untrusted_ext"]
-        | None
-    ) = None
+    min_trust_tier: Literal[
+        "user_explicit", "system_of_record", "team_peer", "untrusted_ext"
+    ] = "team_peer"
     include_conflicts: bool = True
 
 
 class MemoryContextItemSchema(_StrictModel):
     priority: Literal["P0_RULE", "P1_STATE", "P2_VERBATIM", "P3_CONFLICT"]
     text: str
-    token_count: int = Field(ge=0)
+    token_count: int = Field(gt=0)
     occurred_at: int = Field(ge=0)
     trust_tier: Literal[
         "user_explicit", "system_of_record", "team_peer", "untrusted_ext"
     ]
     score: float
-    unit_ids: list[str] = Field(default_factory=list)
-    source_uris: list[str] = Field(default_factory=list)
+    unit_ids: list[str] = Field(min_length=1)
+    source_uris: list[str] = Field(min_length=1)
 
 
 class MemoryContextPackSchema(_StrictModel):

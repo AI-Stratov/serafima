@@ -18,7 +18,7 @@ export interface SourcesHost {
   applySources(patch: Partial<SourcesStatus>): Promise<void>;
 }
 
-async function updateSourceSlice<K extends keyof SourcesStatus, T extends NonNullable<SourcesStatus[K]>>(
+export async function updateSourceSlice<K extends keyof SourcesStatus, T extends NonNullable<SourcesStatus[K]>>(
   host: SourcesHost,
   key: K,
   action: () => Promise<T>,

@@ -14,6 +14,10 @@ import sys
 import tempfile
 from pathlib import Path
 
+from typing import Literal
+
+from serafima_plugin_api import JsonObject
+from serafima_plugin_sdk.fs_security import install_shutdown_handlers
 from wsproto.events import Message
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -42,11 +46,10 @@ from ops._demo_transport import (  # noqa: E402
     TEXT_WS_PATH,
     UI_PROTOCOL,
     UI_WS_PATH,
+    WsClient,
     create_ephemeral_tls_pair,
     ws_connect,
 )
-
-CERT_FILE, KEY_FILE = create_ephemeral_tls_pair()
 
 
 async def _start_local_model_stub() -> tuple[asyncio.AbstractServer, str]:
@@ -129,7 +132,7 @@ def _cert_fingerprint_hex(cert_path: Path) -> str:
     return hashlib.sha256(der).hexdigest()
 
 
-def _demo_gateway_config(port: int) -> dict:
+def _demo_gateway_config(port: int) -> JsonObject:
     return build_ui_gateway_config(
         server_id_env="SERAFIMA_DEMO_SERVER_ID",
         bind_host="127.0.0.1",
@@ -140,7 +143,7 @@ def _demo_gateway_config(port: int) -> dict:
     )
 
 
-def _demo_suggestions() -> tuple[dict, ...]:
+def _demo_suggestions() -> tuple[JsonObject, ...]:
     return (
         {
             "dedupe_key": "gitlab:17:901",
@@ -201,7 +204,9 @@ def _demo_suggestions() -> tuple[dict, ...]:
     )
 
 
-async def _ui_rpc(ws, rpc_id: str, op: str, payload: dict) -> dict:
+async def _ui_rpc(
+    ws: WsClient, rpc_id: str, op: str, payload: JsonObject
+) -> JsonObject:
     await ws.send_text(json.dumps({"rpc_id": rpc_id, "op": op, "input": payload}))
     deadline = asyncio.get_running_loop().time() + 5.0
     while True:
@@ -219,7 +224,8 @@ async def _ui_rpc(ws, rpc_id: str, op: str, payload: dict) -> dict:
         return data
 
 
-async def _run_demo(*, port: int, smoke: bool, runtime_dir: Path | None) -> dict:
+async def _run_demo(*, port: int, smoke: bool, runtime_dir: Path | None) -> JsonObject:
+    cert_file, key_file = create_ephemeral_tls_pair()
     temp_dir: Path | None = None
     if runtime_dir is None:
         temp_dir = Path(tempfile.mkdtemp(prefix="serafima-demo-")).resolve()
@@ -238,21 +244,25 @@ async def _run_demo(*, port: int, smoke: bool, runtime_dir: Path | None) -> dict
 
     os.environ["SERAFIMA_DEMO_SERVER_ID"] = "personal-demo"
     os.environ["SERAFIMA_DEMO_BEARER"] = DEFAULT_TOKEN
-    os.environ["SERAFIMA_DEMO_CERT"] = str(CERT_FILE)
-    os.environ["SERAFIMA_DEMO_KEY"] = str(KEY_FILE)
+    os.environ["SERAFIMA_DEMO_CERT"] = str(cert_file)
+    os.environ["SERAFIMA_DEMO_KEY"] = str(key_file)
     os.environ["SERAFIMA_DEMO_GITLAB_CONN"] = str(conn_dir)
 
     stub_server: asyncio.AbstractServer | None = None
     external_url = (
-        os.environ.get("SERAFIMA_MODEL_ENDPOINT_URL", "").strip()
-        or os.environ.get("SERAFIMA_MODEL_BASE_URL", "").strip()
+        ""
+        if smoke
+        else (
+            os.environ.get("SERAFIMA_MODEL_ENDPOINT_URL", "").strip()
+            or os.environ.get("SERAFIMA_MODEL_BASE_URL", "").strip()
+        )
     )
     if external_url:
         endpoint_url = external_url
         model_alias = (
-            os.environ.get("SERAFIMA_MODEL_ALIAS", "").strip()
-            or os.environ.get("SERAFIMA_MODEL_NAME", "").strip()
-            or "glm-4.5"
+            os.environ.get("SERAFIMA_MODEL_NAME", "").strip()
+            or os.environ.get("SERAFIMA_MODEL_ALIAS", "").strip()
+            or "local-model"
         )
         os.environ.setdefault(
             "SERAFIMA_DEMO_MODEL_KEY",
@@ -263,7 +273,7 @@ async def _run_demo(*, port: int, smoke: bool, runtime_dir: Path | None) -> dict
         model_alias = "demo-local"
         os.environ["SERAFIMA_DEMO_MODEL_KEY"] = "local-demo-key"
 
-    model_config = {
+    model_config: JsonObject = {
         "endpoint_url": endpoint_url,
         "model_alias": model_alias,
         "credential_env": "SERAFIMA_DEMO_MODEL_KEY",
@@ -276,12 +286,17 @@ async def _run_demo(*, port: int, smoke: bool, runtime_dir: Path | None) -> dict
         "max_response_bytes": 512000,
     }
 
-    agent_engine = (
+    raw_engine = (
         os.environ.get("SERAFIMA_AGENT_ENGINE", "langgraph").strip().lower()
         or "langgraph"
     )
-    if agent_engine not in ("basic", "langgraph"):
-        raise RuntimeError("SERAFIMA_AGENT_ENGINE must be basic or langgraph")
+    agent_engine: Literal["basic", "langgraph"]
+    if raw_engine == "basic":
+        agent_engine = "basic"
+    elif raw_engine == "langgraph":
+        agent_engine = "langgraph"
+    else:
+        raise ValueError(f"Unsupported SERAFIMA_AGENT_ENGINE: {raw_engine!r}")
 
     raw_profile = build_personal_assistant_profile(
         model=Provider(
@@ -289,7 +304,7 @@ async def _run_demo(*, port: int, smoke: bool, runtime_dir: Path | None) -> dict
             "serafima_model_openai_compat.plugin:create",
             model_config,
         ),
-        agent_engine=agent_engine,  # type: ignore[arg-type]
+        agent_engine=agent_engine,
         gitlab_config={"connection_dir_env": "SERAFIMA_DEMO_GITLAB_CONN"},
         gateway_config=_demo_gateway_config(port),
         company_context_config={"knowledge_dir": str(KNOWLEDGE_DIR)},
@@ -331,7 +346,7 @@ async def _run_demo(*, port: int, smoke: bool, runtime_dir: Path | None) -> dict
         tray_config = {
             "server_id": "personal-demo",
             "url": f"wss://127.0.0.1:{listen_port}{UI_WS_PATH}",
-            "fingerprint": _cert_fingerprint_hex(CERT_FILE),
+            "fingerprint": _cert_fingerprint_hex(cert_file),
             "token_file": str(token_file),
             "data_dir": str(tray_data_dir),
             "product_profile_id": "personal-assistant",
@@ -349,8 +364,6 @@ async def _run_demo(*, port: int, smoke: bool, runtime_dir: Path | None) -> dict
             )
             print("Press Ctrl+C to stop.")
             stop_event = asyncio.Event()
-            from serafima_plugin_sdk.fs_security import install_shutdown_handlers
-
             install_shutdown_handlers(asyncio.get_running_loop(), stop_event.set)
             await stop_event.wait()
             return {"mode": "interactive", "port": listen_port}
@@ -359,7 +372,7 @@ async def _run_demo(*, port: int, smoke: bool, runtime_dir: Path | None) -> dict
             listen_port,
             token=DEFAULT_TOKEN,
             subprotocols=(UI_PROTOCOL,),
-            ca_file=str(CERT_FILE),
+            ca_file=str(cert_file),
             target=UI_WS_PATH,
         )
         if not ui_ws.accepted:
@@ -415,7 +428,7 @@ async def _run_demo(*, port: int, smoke: bool, runtime_dir: Path | None) -> dict
             listen_port,
             token=DEFAULT_TOKEN,
             subprotocols=(TEXT_PROTOCOL,),
-            ca_file=str(CERT_FILE),
+            ca_file=str(cert_file),
             target=TEXT_WS_PATH,
         )
         if not text_ws.accepted:

@@ -5,23 +5,15 @@ import json
 import re
 from pathlib import Path
 
+from serafima_plugin_sdk.contracts._primitives import strict_json as _sdk_strict_json
+
 from ..domain.ports import ReportStorageError
 from .state_files import state_directory
 
 
 def strict_json(raw: str | bytes) -> object:
-    def pairs(items):
-        result = {}
-        for key, value in items:
-            if key in result:
-                raise ValueError("duplicate_json_key")
-            result[key] = value
-        return result
-
-    def constant(value):
-        raise ValueError("nonfinite_json")
-
-    return json.loads(raw, object_pairs_hook=pairs, parse_constant=constant)
+    text = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+    return _sdk_strict_json(text)
 
 
 def _encoded(value: dict) -> bytes:

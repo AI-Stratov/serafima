@@ -17,6 +17,7 @@ from serafima_plugin_api import (
     identify_package,
 )
 
+from application.runtime.ports import EnvFactory
 from domain.runtime.artifacts import ArtifactManifest, ManifestEntry
 from domain.runtime.instance import LoadedInstance
 from domain.runtime.profile import PluginSpec, Profile
@@ -80,7 +81,7 @@ def _parse_manifest_entry(item: object, index: int) -> ManifestEntry:
 
 def load_instances(
     profile: Profile,
-    env_factory,
+    env_factory: EnvFactory,
     manifest: ArtifactManifest | None = None,
 ) -> list[LoadedInstance]:
     loaded: list[LoadedInstance] = []
@@ -129,7 +130,9 @@ def _apply_manifest(
     return replace(identity, wheel_sha256=entry.wheel_sha256)
 
 
-def _create_plugin(spec: PluginSpec, identity: PackageIdentity, env_factory) -> Plugin:
+def _create_plugin(
+    spec: PluginSpec, identity: PackageIdentity, env_factory: EnvFactory
+) -> Plugin:
     module_name, attribute = spec.factory.split(":")
     try:
         module = importlib.import_module(module_name)

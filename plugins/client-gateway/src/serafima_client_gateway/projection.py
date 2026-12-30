@@ -3,11 +3,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, cast
 
 from serafima_plugin_api import ConfigError, ServiceError
-from serafima_plugin_api.context import CallContext, JsonObject, canonical_json
-from serafima_plugin_sdk import (
-    validate_text_entry,
-    validate_text_entry_v2,
-)
+from serafima_plugin_api.context import CallContext, JsonObject
+from serafima_plugin_sdk import validate_text_entry
 from serafima_plugin_sdk.contracts.text import TEXT_ERROR_CODES
 
 if TYPE_CHECKING:
@@ -44,7 +41,7 @@ async def get_entry(
 
 
 def history_entries(
-    page: JsonObject, *, before_seq: int | None, limit: int, outcomes: bool = False
+    page: JsonObject, *, before_seq: int | None, limit: int
 ) -> tuple[list[JsonObject], int | None]:
     turns = cast("list[JsonObject]", page["entries"])
     if len(turns) > limit:
@@ -66,7 +63,7 @@ def history_entries(
             )
         previous_seq = accepted_seq
         seen.add(turn_id)
-        entries.append(_project_entry(turn, outcomes=outcomes))
+        entries.append(_project_entry(turn))
     next_before_seq = cast("int | None", page["next_before_entry_seq"])
     if next_before_seq is not None and (
         not entries or next_before_seq != entries[0]["accepted_seq"]
@@ -75,36 +72,15 @@ def history_entries(
     return entries, next_before_seq
 
 
-def _project_entry(turn: JsonObject, *, outcomes: bool = False) -> JsonObject:
+def _project_entry(turn: JsonObject) -> JsonObject:
     source = cast(JsonObject, turn["trigger"])
-    if source["source_kind"] == "user_input":
-        trigger: JsonObject = {
-            "kind": "user_input",
-            "input_id": source["input_id"],
-            "text": source["text"],
-        }
-    elif outcomes:
-        ref_name = {
-            "work_result": "accepted_result_ref",
-            "work_failure": "failure_ref",
-            "change_outcome": "outcome_ref",
-        }.get(str(source["source_kind"]))
-        if ref_name is None:
-            raise ServiceError("failed", "Неизвестный источник события ассистента", {})
-        trigger = {
-            "kind": "programmatic",
-            "event_id": source["event_id"],
-            "source_ref": canonical_json(source[ref_name]),
-            "event_kind": source["source_kind"],
-            "payload": {"goal": source["goal"]},
-        }
-    else:
-        trigger = {
-            "kind": "work_result",
-            "event_id": source["event_id"],
-            "accepted_result_ref": canonical_json(source["accepted_result_ref"]),
-            "goal": source["goal"],
-        }
+    if source["source_kind"] != "user_input":
+        raise ServiceError("failed", "Неизвестный источник события ассистента", {})
+    trigger: JsonObject = {
+        "kind": "user_input",
+        "input_id": source["input_id"],
+        "text": source["text"],
+    }
     entry: JsonObject = {
         "conversation_id": turn["conversation_id"],
         "turn_id": turn["turn_id"],
@@ -118,9 +94,7 @@ def _project_entry(turn: JsonObject, *, outcomes: bool = False) -> JsonObject:
     }
     _apply_reply_and_error(entry, turn)
     try:
-        return (validate_text_entry_v2 if outcomes else validate_text_entry)(
-            entry, "entry"
-        )
+        return validate_text_entry(entry, "entry")
     except (ConfigError, ValueError) as exc:
         raise ServiceError("failed", "entry assistant не прошёл валидацию", {}) from exc
 

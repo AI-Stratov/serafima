@@ -2,7 +2,7 @@
 name = "serafima-memory-ledger"
 version = "0.1.0"
 description = "Канонический append-only журнал памяти MemoryLedger на SQLite WAL"
-authors = [{ name = "Serafima maintainers", email = "maintainers@example.invalid" }]
+authors = [{ name = "Serafima maintainers", email = "maintainers@example.org" }]
 requires-python = ">=3.13,<3.14"
 dependencies = [
     "serafima-plugin-api>=0.1,<0.2",

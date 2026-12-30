@@ -2,7 +2,7 @@
 name = "serafima-host"
 version = "0.1.1"
 description = "Локальный хост компонентов Серафимы (валидация композиции, изоляция отказов, TraceStore)"
-authors = ["Serafima maintainers <maintainers@example.invalid>"]
+authors = ["Serafima maintainers <maintainers@example.org>"]
 package-mode = false
 
 [tool.poetry.dependencies]
@@ -37,4 +37,4 @@ precision = 2
 [tool.flake8]
 max-line-length = 140
 select = ["C", "E", "F", "W", "B", "B9"]
-ignore = ["E203", "E501", "W503", "C812", "E731", "F811", "B008", "E701", "E402", "B903"]
+ignore = ["E203", "E501", "W503", "C812", "E731", "F811", "B008", "E701", "E704", "E402", "B903"]

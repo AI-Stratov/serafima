@@ -6,9 +6,10 @@ authors = [{ name = "Serafima maintainers", email = "maintainers@example.org" }]
 requires-python = ">=3.13,<3.14"
 dependencies = [
     "serafima-plugin-api>=0.1,<0.2",
-    "serafima-plugin-sdk>=0.1,<0.2",
+    "serafima-plugin-sdk>=0.1.7,<0.2",
     "langgraph>=1.0,<2",
     "langgraph-checkpoint-sqlite>=3.0,<4",
+    "aiosqlite>=0.20,<1",
 ]
 
 [tool.poetry]
@@ -26,12 +27,6 @@ pytest-asyncio = "0.26.0"
 
 [tool.pytest.ini_options]
 asyncio_default_fixture_loop_scope = "function"
-
-[tool.mypy]
-python_version = "3.13"
-explicit_package_bases = true
-ignore_missing_imports = true
-mypy_path = "src"
 
 [build-system]
 requires = ["poetry-core==2.2.1"]

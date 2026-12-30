@@ -56,7 +56,7 @@ String page(const String& error) {
     html += settings.password.length() ? "оставить прежний" : "";
     html += "'><label>Ключ подключения</label><textarea name='key' placeholder='";
     html += settings.key.length() ? "оставить прежний" : "serafima:...";
-    html += "'></textarea><p class='hint'>Ключ тела печатает сервер: sudo serafima pair --body. Вставь строку целиком. "
+    html += "'></textarea><p class='hint'>Ключ тела печатает команда serafima-stackchan-pair. Вставь строку целиком. "
             "Ключ из приложения сюда не вставляй: его можно считать с робота, а он даёт все права.</p>";
     html += "<button type='submit'>Сохранить</button></form>";
     html += "<p><a href='/service'>Голова, питание, проверка писка</a></p></body></html>";

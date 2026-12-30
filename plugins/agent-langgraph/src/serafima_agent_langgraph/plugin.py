@@ -10,17 +10,17 @@ from typing import cast
 
 from serafima_plugin_api import (
     CallContext,
-    ConfigError,
     JsonObject,
     PluginEnv,
     ServiceError,
 )
 from serafima_plugin_sdk import (
-    Caller,
     ModelClient,
     ToolsV2Client,
     load_ui_package,
 )
+from serafima_plugin_sdk.agent_runtime import parse_agent_limits
+from serafima_plugin_sdk.bindings import bind_caller
 from serafima_plugin_sdk.sqlite_store import CommandReceiptStore, open_plugin_sqlite
 
 from .engine import LangGraphAgentService
@@ -28,32 +28,6 @@ from .engine import LangGraphAgentService
 PLUGIN_ID = "serafima.agent-langgraph"
 _PACKAGE = "serafima_agent_langgraph"
 _MANIFEST = "resources/contributions.toml"
-_LIMIT_KEYS = ("max_model_calls", "max_tool_calls", "max_output_tokens")
-
-
-def _positive_int(value: object, key: str) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-        raise ConfigError(f"config.{key} должен быть положительным целым числом")
-    return value
-
-
-def _limits(config: JsonObject) -> dict[str, int]:
-    if not isinstance(config, dict):
-        raise ConfigError("config должен быть объектом")
-    unknown = sorted(set(config) - set(_LIMIT_KEYS))
-    if unknown:
-        raise ConfigError(f"неизвестные ключи config: {', '.join(unknown)}")
-    missing = sorted(set(_LIMIT_KEYS) - set(config))
-    if missing:
-        raise ConfigError(f"отсутствуют ключи config: {', '.join(missing)}")
-    return {key: _positive_int(config[key], key) for key in _LIMIT_KEYS}
-
-
-def _caller(env: PluginEnv, alias: str) -> Caller:
-    async def invoke(payload: JsonObject, context: CallContext | None) -> JsonObject:
-        return await env.call(alias, payload, context)
-
-    return invoke
 
 
 class AgentLangGraphPlugin:
@@ -238,14 +212,14 @@ class AgentLangGraphPlugin:
 
 
 def create(config: JsonObject, env: PluginEnv) -> AgentLangGraphPlugin:
-    limits = _limits(config)
+    limits = parse_agent_limits(config)
     env.state_dir.mkdir(parents=True, exist_ok=True)
     checkpoint_path = str(env.state_dir / "checkpoints.sqlite3")
     receipts_path = env.state_dir / "resume_receipts.sqlite3"
     contributions = load_ui_package(_PACKAGE, _MANIFEST, owner=env.artifact)
     service = LangGraphAgentService(
-        ModelClient(_caller(env, "model")),
-        ToolsV2Client(_caller(env, "tools_list"), _caller(env, "tools_call")),
+        ModelClient(bind_caller(env, "model")),
+        ToolsV2Client(bind_caller(env, "tools_list"), bind_caller(env, "tools_call")),
         limits["max_model_calls"],
         limits["max_tool_calls"],
         limits["max_output_tokens"],

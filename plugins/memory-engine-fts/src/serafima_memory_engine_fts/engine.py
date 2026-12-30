@@ -46,14 +46,16 @@ from serafima_memory_engine_fts.query_parser import (
     sanitize_fts5_query,
 )
 
+from serafima_plugin_sdk.contracts.memory import REDACTED_MARKER
+
 ENGINE_ID = "engine_a_fts5_v1"
 SCHEMA_VERSION = 2
-REDACTED_MARKER = "[REDACTED]"
 RRF_K = 60.0
 TOP_CANDIDATES_PER_CHANNEL = 40
 MIN_CLIPPED_TOKENS = 24
 MS_PER_DAY = 86_400_000.0
 MIN_VECTOR_SIMILARITY = 0.25
+MAX_ENTITY_INSPECT_LIMIT = 50
 
 
 @dataclass(frozen=True)
@@ -73,8 +75,6 @@ def compute_config_hash(
     *,
     reranker_id: str | None = None,
 ) -> str:
-    from .query_parser import STOP_WORDS
-
     sw_digest = hashlib.sha256(
         ",".join(sorted(STOP_WORDS)).encode("utf-8")
     ).hexdigest()[:8]
@@ -136,13 +136,13 @@ class FtsMemoryEngine:
     ) -> None:
         if embedding_mode == "remote":
             raise NotImplementedError(
-                "embedding_mode='remote' требует подключённого RemoteEmbedder (запланировано в MEM-2.0)"
+                "embedding_mode='remote' не поддерживается в текущей версии"
             )
         self._db_path = Path(state_dir) / "engine_a_fts5.sqlite3"
         self._conn: sqlite3.Connection | None = None
         self._embedding_mode: EmbeddingMode = embedding_mode
         self._reranker = reranker
-        self._embedder = LocalSemanticEmbedder()
+        self._embedder = LocalSemanticEmbedder() if embedding_mode == "local" else None
         reranker_id = (
             f"{type(reranker).__module__}.{type(reranker).__qualname__}"
             if reranker is not None
@@ -467,7 +467,7 @@ class FtsMemoryEngine:
             """,
             (unit.seq, unit.body_raw, entities_text),
         )
-        if self._embedding_mode != "off":
+        if self._embedding_mode != "off" and self._embedder is not None:
             embed_text = f"{unit.body_raw} {entities_text}".strip()
             vec = self._embedder.embed_one(embed_text)
             conn.execute(
@@ -726,7 +726,7 @@ class FtsMemoryEngine:
                 entity_ranks[seq] = rank_idx
                 rows_by_seq.setdefault(seq, row)
 
-        if self._embedding_mode != "off":
+        if self._embedding_mode != "off" and self._embedder is not None:
             query_vec = self._embedder.embed_one(req.query_text)
             vec_rows = conn.execute(
                 """
@@ -1060,9 +1060,9 @@ class FtsMemoryEngine:
             LEFT JOIN superseded_units AS s ON s.target_unit_id = u.unit_id
             WHERE em.canonical_entity = ? AND r.unit_id IS NULL
             ORDER BY u.occurred_at DESC, u.seq DESC
-            LIMIT 50
+            LIMIT ?
             """,
-            (norm,),
+            (norm, MAX_ENTITY_INSPECT_LIMIT),
         ).fetchall()
         observations: list[dict[str, object]] = []
         for row in obs_rows:

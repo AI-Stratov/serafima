@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from serafima_plugin_api import CallContext, JsonObject, PluginEnv, ServiceError
-from serafima_plugin_sdk import has_binding, load_ui_package
+from serafima_plugin_sdk import load_ui_package
+from serafima_plugin_sdk.bindings import optional_caller
 from serafima_plugin_sdk.clients.memory import MemoryLedgerClient
 from serafima_plugin_sdk.tools_provider import ToolProviderRouter
 
@@ -147,13 +148,10 @@ class ConfluencePlugin:
 
 
 def create(config: JsonObject, env: PluginEnv) -> ConfluencePlugin:
-    memory_ledger: MemoryLedgerClient | None = None
-    if has_binding(env, "memory_append"):
-
-        async def append_memory(
-            payload: JsonObject, context: CallContext | None
-        ) -> JsonObject:
-            return await env.call("memory_append", payload, context)
-
-        memory_ledger = MemoryLedgerClient(append=append_memory)
+    memory_append_cb = optional_caller(env, "memory_append")
+    memory_ledger: MemoryLedgerClient | None = (
+        MemoryLedgerClient(append=memory_append_cb)
+        if memory_append_cb is not None
+        else None
+    )
     return ConfluencePlugin(parse_config(config), env, memory_ledger=memory_ledger)

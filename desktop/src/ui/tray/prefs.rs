@@ -168,18 +168,13 @@ pub fn save_prefs(data_dir: &Path, prefs: &TrayPrefs) -> Result<(), UiError> {
         UiError::new("prefs_io", "Не удалось подготовить каталог настроек")
     })?;
     let target = prefs_path(data_dir);
-    let tmp = data_dir.join(format!("{PREFS_FILE}.tmp"));
     let body = serde_json::to_vec_pretty(prefs).map_err(|e| {
         super::debug_log(&format!("prefs json error: {e}"));
         UiError::new("prefs_io", "Не удалось сохранить настройки")
     })?;
-    std::fs::write(&tmp, body).map_err(|e| {
+    crate::client_state::atomic_write(&target, &body).map_err(|e| {
         super::debug_log(&format!("prefs write error: {e}"));
         UiError::new("prefs_io", "Не удалось записать настройки на диск")
-    })?;
-    std::fs::rename(&tmp, &target).map_err(|e| {
-        super::debug_log(&format!("prefs rename error: {e}"));
-        UiError::new("prefs_io", "Не удалось обновить файл настроек")
     })?;
     Ok(())
 }

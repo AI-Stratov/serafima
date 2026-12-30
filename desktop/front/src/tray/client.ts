@@ -13,7 +13,7 @@ import {
   isTransientDisconnectError,
   setDiagnosticReporter,
 } from './errors';
-import {presenceFromFeedState, presenceLabel} from './presence';
+import {presenceFromFeedState} from './presence';
 import {
   anySourceConfigured,
   cardActionTarget,
@@ -65,7 +65,6 @@ export {
   DEFAULT_HOTKEY,
   formatError,
   initialTrayState,
-  presenceLabel,
   type TrayStoreState,
 };
 

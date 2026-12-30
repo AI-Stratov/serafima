@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextvars
-import json
 from typing import Any, Literal, TypedDict, cast
 
 import aiosqlite
@@ -15,43 +14,18 @@ from serafima_plugin_api.context import json_copy
 from serafima_plugin_sdk import (
     ModelClient,
     ToolsV2Client,
-    validate_execute_output,
     validate_execute_v1_input,
 )
-
-
-def _copy_history(messages: list[JsonObject]) -> list[JsonObject]:
-    return [json_copy(item) for item in messages]
-
-
-def _history_call_ids(messages: list[JsonObject]) -> list[str]:
-    ids: list[str] = []
-    for item in messages:
-        if item.get("role") == "assistant":
-            for call in cast("list[JsonObject]", item.get("tool_calls", [])):
-                ids.append(cast(str, call["id"]))
-    return ids
-
-
-def _tool_result_json(result: JsonObject) -> str:
-    return json.dumps(result, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-
-
-def _stream_target(envelope: JsonObject | None) -> JsonObject | None:
-    if not isinstance(envelope, dict) or envelope.get("kind") != "conversation":
-        return None
-    conv_ref = envelope.get("conversation_ref")
-    turn_id = envelope.get("turn_id")
-    if isinstance(conv_ref, dict):
-        conv_id = conv_ref.get("conversation_id")
-        if (
-            isinstance(conv_id, str)
-            and conv_id
-            and isinstance(turn_id, str)
-            and turn_id
-        ):
-            return {"conversation_id": conv_id, "turn_id": turn_id}
-    return None
+from serafima_plugin_sdk.agent_runtime import (
+    copy_history,
+    extract_stream_target,
+    finalize_execute_output,
+    history_call_ids,
+    preflight_tool_batch,
+    prepare_agent_catalog,
+    tool_result_json,
+    unavailable_tool_result,
+)
 
 
 class _GraphState(TypedDict, total=False):
@@ -150,46 +124,10 @@ class LangGraphAgentService:
             catalog = await self._tools.list_v2(
                 None if envelope is None else json_copy(envelope), ctx
             )
-            tools = cast("list[JsonObject]", catalog["tools"])
-            unavailable = sorted(
-                {
-                    cast(str, name)
-                    for provider in cast(
-                        "list[JsonObject]", catalog.get("providers", [])
-                    )
-                    if provider["status"] == "unavailable"
-                    for name in cast("list[str]", provider["tool_names"])
-                }
+            messages, tools, names, unavailable = prepare_agent_catalog(
+                state["messages"], catalog
             )
-            messages = _copy_history(state["messages"])
-            if unavailable:
-                notice = (
-                    "Некоторые возможности сейчас недоступны. "
-                    "Не считай работу или внешний эффект подтверждёнными."
-                )
-                if messages and messages[0]["role"] == "system":
-                    messages[0]["content"] = (
-                        cast(str, messages[0]["content"]) + "\n\n" + notice
-                    )
-                else:
-                    messages.insert(0, {"role": "system", "content": notice})
-            names: list[str] = []
-            seen: set[str] = set()
-            for spec in tools:
-                name = cast(str, spec["name"])
-                if name in seen:
-                    raise ServiceError(
-                        "tools_protocol_error",
-                        f"дубликат имени инструмента: {name}",
-                        {},
-                    )
-                seen.add(name)
-                names.append(name)
-            for name in unavailable:
-                if name not in seen:
-                    seen.add(name)
-                    names.append(name)
-            input_ids = _history_call_ids(messages)
+            input_ids = history_call_ids(messages)
             return {
                 "messages": messages,
                 "base_index": len(messages),
@@ -218,7 +156,7 @@ class LangGraphAgentService:
                 tools_for_call,
                 state["max_output_tokens"],
                 ctx,
-                stream_target=_stream_target(state.get("invocation_context")),
+                stream_target=extract_stream_target(state.get("invocation_context")),
             )
             message = cast(JsonObject, response["message"])
             reason = cast(str, response["finish_reason"])
@@ -255,24 +193,7 @@ class LangGraphAgentService:
             names = set(state.get("tool_names", []))
             used_ids = set(state.get("used_ids", []))
             remaining = state["max_tool_calls"] - state.get("tool_calls", 0)
-            for item in batch:
-                name = cast(str, item["name"])
-                if name not in names:
-                    raise ServiceError(
-                        "model_protocol_error", f"неизвестный инструмент: {name}", {}
-                    )
-                call_id = cast(str, item["id"])
-                if call_id in used_ids:
-                    raise ServiceError(
-                        "model_protocol_error", f"повтор tool_call_id: {call_id}", {}
-                    )
-                used_ids.add(call_id)
-            if len(batch) > remaining:
-                raise ServiceError(
-                    "agent_tool_limit",
-                    f"batch из {len(batch)} вызовов превышает остаток tools.call: {remaining}",
-                    {},
-                )
+            preflight_tool_batch(batch, names, used_ids, remaining)
             return {"used_ids": list(used_ids)}
 
         async def hitl_gate(state: _GraphState) -> dict[str, Any]:
@@ -324,11 +245,7 @@ class LangGraphAgentService:
                         "message": reason,
                     }
                 elif name in unavailable:
-                    result = {
-                        "status": "error",
-                        "code": "unavailable",
-                        "message": "Возможность временно недоступна",
-                    }
+                    result = unavailable_tool_result()
                 else:
                     result = await self._tools.call_v1(
                         name,
@@ -342,7 +259,7 @@ class LangGraphAgentService:
                     {
                         "role": "tool",
                         "tool_call_id": cast(str, item["id"]),
-                        "content": _tool_result_json(result),
+                        "content": tool_result_json(result),
                     }
                 )
             return {
@@ -385,11 +302,7 @@ class LangGraphAgentService:
             "model_calls": final_state["model_calls"],
             "tool_calls": final_state["tool_calls"],
         }
-        try:
-            validate_execute_output(output, "output", used_ids=input_ids)
-        except ConfigError as exc:
-            raise ServiceError("agent_protocol_error", str(exc), {}) from exc
-        return output
+        return finalize_execute_output(output, input_ids)
 
     async def execute_v1(self, payload: JsonObject, context: CallContext) -> JsonObject:
         try:
@@ -423,7 +336,7 @@ class LangGraphAgentService:
         graph = self._require_graph()
         config = {"configurable": {"thread_id": thread_id}}
         initial: _GraphState = {
-            "messages": _copy_history(messages),
+            "messages": copy_history(messages),
             "invocation_context": (
                 None if invocation_context is None else json_copy(invocation_context)
             ),

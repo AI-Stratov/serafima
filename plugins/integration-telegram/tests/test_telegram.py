@@ -26,6 +26,7 @@ from serafima_plugin_api import (
 )
 from serafima_plugin_sdk.clients.memory import MemoryLedgerClient
 from serafima_plugin_sdk.contracts.memory import validate_memory_append_input
+from serafima_plugin_sdk.fs_security import is_posix
 from serafima_plugin_sdk.validation import validate_local_graph
 
 from serafima_telegram.cli import main as cli_main
@@ -634,8 +635,9 @@ def test_session_backend_factory_sqlite_redisthon_alchemysession_and_missing(
     assert res_file.uses_string_session is False
     assert res_file.session_path == sess_dir / "pi_readonly.session"
     assert res_file.session_path.exists()
-    assert stat.S_IMODE(sess_dir.stat().st_mode) == 0o700
-    assert stat.S_IMODE(res_file.session_path.stat().st_mode) == 0o600
+    if is_posix():
+        assert stat.S_IMODE(sess_dir.stat().st_mode) == 0o700
+        assert stat.S_IMODE(res_file.session_path.stat().st_mode) == 0o600
 
     class FakeRedisSession:
         def __init__(self, name: str, conn: object) -> None:
@@ -710,8 +712,9 @@ async def test_managed_connection_store_wal_revisions_masking_and_dynamic_allowl
     assert initial["session_warning"] == DEDICATED_SESSION_WARNING
 
     db_file = conn_dir / CONNECTION_DB_NAME
-    assert stat.S_IMODE(conn_dir.stat().st_mode) == 0o700
-    assert stat.S_IMODE(db_file.stat().st_mode) == 0o600
+    if is_posix():
+        assert stat.S_IMODE(conn_dir.stat().st_mode) == 0o700
+        assert stat.S_IMODE(db_file.stat().st_mode) == 0o600
     with sqlite3.connect(db_file) as raw_conn:
         mode = raw_conn.execute("PRAGMA journal_mode").fetchone()[0]
         assert str(mode).lower() == "wal"
@@ -1049,7 +1052,8 @@ def test_cli_telegram_login_connection_dir_2fa_and_output_file(
     creds = parse_session_secret(snap.secret_payload)
     assert creds.api_hash == "test-api-hash"
     assert creds.session_string == "1BVtsSESSION_TOKEN"
-    assert stat.S_IMODE((conn_dir / CONNECTION_DB_NAME).stat().st_mode) == 0o600
+    if is_posix():
+        assert stat.S_IMODE((conn_dir / CONNECTION_DB_NAME).stat().st_mode) == 0o600
 
     out_file = tmp_path / "secret_out" / "tg_session.json"
     stdout2 = io.StringIO()
@@ -1075,7 +1079,8 @@ def test_cli_telegram_login_connection_dir_2fa_and_output_file(
     )
     assert rc2 == 0
     assert out_file.exists()
-    assert stat.S_IMODE(out_file.stat().st_mode) == 0o600
+    if is_posix():
+        assert stat.S_IMODE(out_file.stat().st_mode) == 0o600
     saved_creds = parse_session_secret(out_file.read_text(encoding="utf-8").strip())
     assert saved_creds.api_hash is None
     assert saved_creds.session_string == "1BVtsFILE_ONLY"

@@ -2,8 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, cast
 
-from serafima_plugin_api import ConfigError, ServiceError
-from serafima_plugin_api.context import CallContext, JsonObject, json_copy
+from serafima_plugin_api.context import CallContext, JsonObject
 
 from ..contracts.agent import (
     _history_call_ids,
@@ -11,6 +10,7 @@ from ..contracts.agent import (
     validate_execute_output,
     validate_execute_v1_input,
 )
+from ._service import call
 
 if TYPE_CHECKING:
     from . import Caller
@@ -24,19 +24,16 @@ class AgentClient:
         self, messages: list[JsonObject], context: CallContext | None = None
     ) -> JsonObject:
         payload = cast(JsonObject, {"messages": messages})
-        try:
-            validate_execute_input(payload, "input")
-            outbound = json_copy(payload)
-        except (ConfigError, ValueError) as exc:
-            raise ServiceError("bad_request", str(exc), {}) from exc
-        result = await self._caller(outbound, context)
-        try:
-            validate_execute_output(
-                result, "output", used_ids=_history_call_ids(messages)
-            )
-        except ConfigError as exc:
-            raise ServiceError("agent_protocol_error", str(exc), {}) from exc
-        return result
+        return await call(
+            self._caller,
+            payload,
+            context,
+            validate_execute_input,
+            lambda result, where: validate_execute_output(
+                result, where, used_ids=_history_call_ids(messages)
+            ),
+            "agent_protocol_error",
+        )
 
 
 class AgentV1Client:
@@ -53,16 +50,13 @@ class AgentV1Client:
             JsonObject,
             {"messages": messages, "invocation_context": invocation_context},
         )
-        try:
-            validate_execute_v1_input(payload, "input")
-            outbound = json_copy(payload)
-        except (ConfigError, ValueError) as exc:
-            raise ServiceError("bad_request", str(exc), {}) from exc
-        result = await self._caller(outbound, context)
-        try:
-            validate_execute_output(
-                result, "output", used_ids=_history_call_ids(messages)
-            )
-        except ConfigError as exc:
-            raise ServiceError("agent_protocol_error", str(exc), {}) from exc
-        return result
+        return await call(
+            self._caller,
+            payload,
+            context,
+            validate_execute_v1_input,
+            lambda result, where: validate_execute_output(
+                result, where, used_ids=_history_call_ids(messages)
+            ),
+            "agent_protocol_error",
+        )

@@ -37,28 +37,6 @@ export function presenceFromFeedState(
   return connected ? 'idle' : 'offline';
 }
 
-export function presenceLabel(state: PresenceSnapshot): string {
-  if (!state.connected || state.presence === 'offline') {
-    return 'Нет связи с сервером';
-  }
-  if (state.presence === 'degraded') {
-    return 'Есть сбой источника';
-  }
-  if (state.presence === 'thinking' || (state.activeTurnId ?? null) !== null) {
-    return 'Разбираю вопрос';
-  }
-  if (state.activeTasks && state.activeTasks.length > 0) {
-    return state.activeTasks[0]?.label ?? 'Проверяю события';
-  }
-  if (state.quietUntil) {
-    return 'Тихий режим';
-  }
-  if (state.presence === 'attention' && state.cards.length > 0) {
-    return `Важно: ${state.cards.length}`;
-  }
-  return 'На связи, срочного нет';
-}
-
 export type VoicePhase = 'idle' | 'recording' | 'transcribing';
 export type OrbState = 'idle' | 'listening' | 'working' | 'attention' | 'degraded' | 'offline';
 

@@ -118,7 +118,7 @@ class WatchStore:
                     self._decode(raw)
                 lock_path = watch_dir / "watch.lock"
                 if lock_path.is_symlink():
-                    raise ValueError("watch lock ownership")
+                    raise OSError("watch lock ownership")
                 self._lock = os.open(str(lock_path), os.O_RDWR | os.O_CREAT, 0o600)
                 acquire_nonblocking_lock(self._lock)
             raw = files.read("ledger.json", 8 * 1024 * 1024)

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import importlib
 import importlib.util
 import os
 import sys
@@ -63,54 +62,3 @@ def pytest_sessionstart(session):
 def pytest_report_header(config):
     if config.getoption("require_host_backend"):
         return f"Host backend: {BACKEND_COPY.resolve()} (источник подтверждён)"
-
-
-def host_module(name: str):
-    if not (BACKEND_COPY / name.split(".")[0]).is_dir():
-        pytest.skip(f"нет копии backend: {BACKEND_COPY} (задайте K8_BACKEND_COPY)")
-    if str(BACKEND_COPY) not in sys.path:
-        sys.path.insert(0, str(BACKEND_COPY))
-    return importlib.import_module(name)
-
-
-@pytest.fixture(scope="session")
-def invoke_module():
-    return host_module("infrastructure.container.runtime")
-
-
-@pytest.fixture(scope="session")
-def profile_module():
-    return host_module("infrastructure.runtime.profile")
-
-
-@pytest.fixture(scope="session")
-def trace_module():
-    return host_module("infrastructure.runtime.trace")
-
-
-@pytest.fixture(scope="session")
-def runtime_cls(invoke_module):
-    return invoke_module.Runtime
-
-
-def fixture_profile(profile_module, plugins: list[dict]):
-    return profile_module.build_profile(
-        {
-            "profile_version": 1,
-            "host": {"grace_seconds": 30, "cancel_seconds": 5, "close_seconds": 5},
-            "plugins": plugins,
-        }
-    )
-
-
-def formatter_plugins() -> list[dict]:
-    spec = {
-        "distribution": "serafima-example-formatter",
-        "factory": "serafima_example_formatter.plugin:create",
-        "config": {},
-        "bindings": {},
-    }
-    return [
-        {"id": "formatter", **spec},
-        {"id": "formatter_2", **spec},
-    ]

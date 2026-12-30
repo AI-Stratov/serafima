@@ -8,19 +8,19 @@ OpenAI, OpenRouter, Ollama, vLLM, LM Studio, GLM и локальных шлюз�
 
 Обязательные поля профиля:
 
-- `endpoint_url` - базовый HTTP(S) URL (`.../v1`) или полный URL `.../chat/completions`;
-- `model_alias` - имя модели, до 128 символов;
-- `ca_file` - null или абсолютный путь к CA-файлу (TLS-проверка включена);
-- таймауты и лимиты: `connect_timeout_seconds`, `read_idle_timeout_seconds`,
+- `endpoint_url` - базовый HTTP(S) URL (`.../v1`) или полный URL `.../chat/completions`.
+- `model_alias` - имя модели, до 128 символов.
+- `ca_file` - null или абсолютный путь к CA-файлу (TLS-проверка включена).
+- Таймауты и лимиты: `connect_timeout_seconds`, `read_idle_timeout_seconds`,
   `request_deadline_seconds`, `max_concurrent_requests`, `max_request_bytes`,
   `max_response_bytes`.
 
 Необязательные поля:
 
 - `credential_env` - имя переменной окружения с Bearer-токеном или `null` для
-  локальных серверов без ключа (например Ollama и vLLM);
+  локальных серверов без ключа (например Ollama и vLLM).
 - `embeddings_url` - явный HTTP(S) URL endpoint'а embeddings (по умолчанию
-  вычисляется рядом с `endpoint_url` как `.../embeddings`);
+  вычисляется рядом с `endpoint_url` как `.../embeddings`).
 - `embedding_model` - имя модели эмбеддингов (по умолчанию совпадает с `model_alias`).
 
 Токен читается только из переменной окружения, указанной в `credential_env`.

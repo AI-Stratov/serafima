@@ -4,16 +4,31 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Mapping
+from collections.abc import Mapping, MutableMapping
 from pathlib import Path
 from typing import Literal
 
-from pydantic import AliasChoices, Field, ValidationError
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import AliasChoices, Field, ValidationError, field_validator
+from pydantic_settings import (
+    BaseSettings,
+    EnvSettingsSource,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+)
 from serafima_plugin_api import ConfigError, JsonObject
 from serafima_plugin_sdk.fs_security import default_data_dir, default_knowledge_dir
 
 AgentEngineKind = Literal["basic", "langgraph"]
+
+
+class _NonBlankEnvSettingsSource(EnvSettingsSource):
+    def _load_env_vars(self) -> Mapping[str, str | None]:
+        raw = super()._load_env_vars()
+        return {
+            key: value
+            for key, value in raw.items()
+            if not (isinstance(value, str) and not value.strip())
+        }
 
 
 class SerafimaSettings(BaseSettings):
@@ -22,6 +37,30 @@ class SerafimaSettings(BaseSettings):
         extra="ignore",
         populate_by_name=True,
     )
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        return (
+            init_settings,
+            _NonBlankEnvSettingsSource(settings_cls),
+            dotenv_settings,
+            file_secret_settings,
+        )
+
+    @field_validator("agent_engine", mode="before")
+    @classmethod
+    def _normalize_agent_engine(cls, value: object) -> object:
+        if isinstance(value, str):
+            stripped = value.strip().lower()
+            return stripped or "langgraph"
+        return value
 
     model_endpoint_url: str = Field(
         default="",
@@ -120,6 +159,34 @@ class SerafimaSettings(BaseSettings):
     def resolve_knowledge_dir(self) -> Path:
         raw = self.knowledge_dir.strip()
         return (Path(raw) if raw else default_knowledge_dir()).resolve()
+
+    def apply_secret_files(self, env: MutableMapping[str, str] | None = None) -> None:
+        target = os.environ if env is None else env
+        pairs = (
+            (
+                self.model_key_file,
+                self.model_credential_env.strip() or "SERAFIMA_MODEL_API_KEY",
+            ),
+            (
+                self.bearer_file,
+                self.bearer_env.strip() or "SERAFIMA_NEXT_BEARER",
+            ),
+            (
+                self.stackchan_bearer_file,
+                self.stackchan_bearer_env.strip() or "SERAFIMA_STACKCHAN_BEARER",
+            ),
+            (
+                self.stt_key_file,
+                self.stt_token_env.strip() or "SERAFIMA_STT_TOKEN",
+            ),
+        )
+        for file_path, target_var in pairs:
+            if target.get(target_var, "").strip():
+                continue
+            path_raw = file_path.strip()
+            if not path_raw:
+                continue
+            target[target_var] = Path(path_raw).read_text(encoding="utf-8").strip()
 
     def parse_mcp_servers(self) -> list[JsonObject] | None:
         raw = self.mcp_servers_json.strip()

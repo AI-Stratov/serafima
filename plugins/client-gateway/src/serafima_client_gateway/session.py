@@ -4,14 +4,64 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-from typing import TYPE_CHECKING, Any, Coroutine
+import json
+from typing import TYPE_CHECKING, Any, Coroutine, cast
 
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
-from .receive_budget import RECEIVE_REJECTION, REJECTION_REASONS
+from .receive_budget import (
+    CLOSE_TOO_BIG,
+    CLOSE_UNSUPPORTED_DATA,
+    RECEIVE_REJECTION,
+    REJECTION_REASONS,
+    REQUEST_CAP,
+)
 
 if TYPE_CHECKING:
     from serafima_plugin_api import PluginEnv
+
+CLOSE_PROTOCOL_ERROR = 1002
+
+
+async def decode_ws_json_frame(
+    socket: SessionSocket, message: dict
+) -> tuple[dict[str, object], str] | None:
+    if socket.closed:
+        return None
+    raw = message.get("bytes")
+    text = message.get("text")
+    if isinstance(text, list):
+        text = "".join(cast("list[str]", text))
+    if raw is not None or not isinstance(text, str):
+        await socket.close(CLOSE_UNSUPPORTED_DATA, "binary frame")
+        return None
+    if len(text.encode("utf-8")) > REQUEST_CAP:
+        await socket.close(CLOSE_TOO_BIG, "request exceeds 64KiB")
+        return None
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        parsed = None
+    if not isinstance(parsed, dict):
+        await socket.close(CLOSE_PROTOCOL_ERROR, "malformed frame")
+        return None
+    return cast("dict[str, object]", parsed), text
+
+
+def track_inflight(
+    inflight: dict[str, asyncio.Task[None]],
+    key: str,
+    task: asyncio.Task[None],
+) -> None:
+    inflight[key] = task
+    task.add_done_callback(lambda _done: inflight.pop(key, None))
+
+
+async def cancel_inflight(inflight: dict[str, asyncio.Task[None]]) -> None:
+    tasks = list(inflight.values())
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
 
 
 class SessionSocket:

@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, cast
 
-from serafima_plugin_api import ConfigError, ServiceError
 from serafima_plugin_api.context import CallContext, JsonObject, json_copy
 
 from ..contracts.models import validate_complete_input, validate_complete_output
+from ._service import call
 
 if TYPE_CHECKING:
     from . import Caller
@@ -32,16 +32,17 @@ class ModelClient:
                 "max_output_tokens": max_output_tokens,
             },
         )
-        try:
-            validate_complete_input(payload, "input")
-            outbound = json_copy(payload)
-        except (ConfigError, ValueError) as exc:
-            raise ServiceError("bad_request", str(exc), {}) from exc
-        if stream_target is not None:
-            outbound["stream_target"] = json_copy(stream_target)
-        result = await self._caller(outbound, context)
-        try:
-            validate_complete_output(result, "output")
-        except ConfigError as exc:
-            raise ServiceError("model_protocol_error", str(exc), {}) from exc
-        return result
+
+        async def _send(outbound: JsonObject, ctx: CallContext | None) -> JsonObject:
+            if stream_target is not None:
+                outbound["stream_target"] = json_copy(stream_target)
+            return await self._caller(outbound, ctx)
+
+        return await call(
+            _send,
+            payload,
+            context,
+            validate_complete_input,
+            validate_complete_output,
+            "model_protocol_error",
+        )

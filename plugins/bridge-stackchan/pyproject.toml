@@ -2,12 +2,12 @@
 name = "serafima-bridge-stackchan"
 version = "0.1.0"
 description = "WebSocket-мост Стакчана и общий голосовой вход для Серафимы"
-authors = [{ name = "Serafima maintainers", email = "maintainers@example.invalid" }]
+authors = [{ name = "Serafima maintainers", email = "maintainers@example.org" }]
 requires-python = ">=3.13,<3.14"
 dependencies = [
     "serafima-plugin-api>=0.1,<0.2",
     "serafima-plugin-sdk>=0.1.7,<0.2",
-    "httpx>=0.28,<1",
+    "httpx==0.28.1",
     "wsproto>=1.2,<2",
 ]
 

@@ -15,6 +15,7 @@ from serafima_plugin_sdk.connection_store import (
     UrlTokenOnlyConnectionStore,
     normalize_http_url,
 )
+from serafima_plugin_sdk.fs_security import is_posix
 from serafima_plugin_sdk.credential_v2 import (
     MUTATE,
     RECEIPT,
@@ -197,10 +198,11 @@ def test_sidecar_permissions_surrogate_token_and_url_token_order(
         )
     assert surr_err.value.code == "bad_request"
 
-    wal_dir = tmp_path / "wal-bad"
-    wal_dir.mkdir(mode=0o700)
-    (wal_dir / "owner.sqlite3-wal").write_bytes(b"bad")
-    (wal_dir / "owner.sqlite3-wal").chmod(0o644)
-    with pytest.raises(ServiceError) as wal_err:
-        _OwnerStore(wal_dir).read_both()
-    assert wal_err.value.code == "unavailable"
+    if is_posix():
+        wal_dir = tmp_path / "wal-bad"
+        wal_dir.mkdir(mode=0o700)
+        (wal_dir / "owner.sqlite3-wal").write_bytes(b"bad")
+        (wal_dir / "owner.sqlite3-wal").chmod(0o644)
+        with pytest.raises(ServiceError) as wal_err:
+            _OwnerStore(wal_dir).read_both()
+        assert wal_err.value.code == "unavailable"

@@ -40,10 +40,6 @@ const TOKEN_CSS_VAR_MAP: Record<keyof ThemeModeTokens, string> = {
   confluence: '--confluence',
   mail: '--mail',
   danger: '--danger',
-  orb_light: '--orb-light',
-  orb_mid: '--orb-mid',
-  orb_deep: '--orb-deep',
-  orb_line: '--orb-line',
   shadow: '--shadow',
 };
 

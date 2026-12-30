@@ -6,6 +6,7 @@ from typing import cast
 from serafima_plugin_api import (
     CompositionSnapshot,
     ConfigError,
+    Contribution,
     JsonObject,
     JsonValue,
     PackageIdentity,
@@ -13,14 +14,14 @@ from serafima_plugin_api import (
     canonical_json,
 )
 
-from domain.runtime.profile import Profile
+from domain.runtime.profile import PROFILE_VERSION, Profile
 from domain.runtime.instance import LoadedInstance
 
 
 def compute_revision(profile: Profile, instances: list[LoadedInstance]) -> str:
     material: JsonObject = {
         "profile": {
-            "profile_version": 1,
+            "profile_version": PROFILE_VERSION,
             "plugins": [
                 {
                     "id": spec.id,
@@ -113,7 +114,7 @@ def _service_json(ref: ServiceRef) -> JsonObject:
 
 
 def _contribution_json(
-    contribution, services: dict[str, JsonObject] | None
+    contribution: Contribution, services: dict[str, JsonObject] | None
 ) -> JsonObject:
     data: JsonObject = {
         "local_id": contribution.local_id,

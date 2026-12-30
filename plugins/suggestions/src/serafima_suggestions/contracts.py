@@ -21,6 +21,7 @@ MAX_ACTIVE_TASKS_RETURNED = 3
 DEFAULT_SNOOZE_MINUTES = 60
 MAX_SNOOZE_MINUTES = 1440
 MAX_FEEDBACK_NOTE_CHARS = 500
+DEFAULT_FEEDBACK_LIST_LIMIT = 20
 MAX_FEEDBACK_LIST_LIMIT = 100
 DEFAULT_ACTIVE_TASK_TTL_SECONDS = 300
 MIN_ACTIVE_TASK_TTL_SECONDS = 10
@@ -521,7 +522,7 @@ def validate_feedback_list_input(payload: object) -> int:
     unknown = set(payload) - {"limit"}
     if unknown:
         raise _bad_request(f"неизвестные поля input: {', '.join(sorted(unknown))}")
-    limit = payload.get("limit", 20)
+    limit = payload.get("limit", DEFAULT_FEEDBACK_LIST_LIMIT)
     if (
         isinstance(limit, bool)
         or not isinstance(limit, int)

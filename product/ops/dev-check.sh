@@ -120,35 +120,12 @@ run_flake8() {
   esac
 }
 
-SDK_SRCS=(
-  platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/contracts/_primitives.py
-  platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/contracts/action_gate.py
-  platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/contracts/memory.py
-  platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/contracts/schemas.py
-  platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/clients/memory.py
-  platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/action_gate.py
-  platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/bindings.py
-  platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/citations.py
-  platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/connection_store.py
-  platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/credential_v2.py
-  platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/file_lock.py
-  platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/fs_security.py
-  platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/sqlite_store.py
-  platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/http_pool.py
-  platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/tools_provider.py
-  platform/sdk/packages/plugin-sdk/src/serafima_plugin_sdk/skills.py
-)
-
-SDK_TESTS=(
-  platform/sdk/packages/plugin-sdk/tests/test_action_gate.py
-  platform/sdk/packages/plugin-sdk/tests/test_citations.py
-  platform/sdk/packages/plugin-sdk/tests/test_connection_store.py
-  platform/sdk/packages/plugin-sdk/tests/test_cross_platform_fs.py
-  platform/sdk/packages/plugin-sdk/tests/test_harness.py
-  platform/sdk/packages/plugin-sdk/tests/test_memory_contracts.py
-  platform/sdk/packages/plugin-sdk/tests/test_pydantic_contracts.py
-  platform/sdk/packages/plugin-sdk/tests/test_round3_sdk.py
-)
+SDK_API_SRC="platform/sdk/packages/plugin-api/src"
+SDK_API_TESTS="platform/sdk/packages/plugin-api/tests"
+SDK_SRC="platform/sdk/packages/plugin-sdk/src"
+SDK_TESTS="platform/sdk/packages/plugin-sdk/tests"
+HOST_SRC="platform/host/src/backend"
+HOST_TESTS="platform/host/tests"
 
 FULL_PLUGIN_PACKAGES=(
   memory-ledger
@@ -161,37 +138,15 @@ FULL_PLUGIN_PACKAGES=(
   integration-sentry
   integration-mail-calendar
   integration-telegram
+  integration-gitlab
   agent-basic
   agent-langgraph
   tools-router
   ui-catalog
   model-openai-compat
+  client-gateway
+  assistant
   examples/formatter
-)
-
-PARTIAL_PLUGIN_SRCS=(
-  integration-gitlab/src/serafima_gitlab/connection.py
-  integration-gitlab/src/serafima_gitlab/plugin.py
-  integration-gitlab/src/serafima_gitlab/managed.py
-  integration-gitlab/src/serafima_gitlab/watcher.py
-  integration-gitlab/src/serafima_gitlab/watch_store.py
-  integration-gitlab/src/serafima_gitlab/watch_contracts.py
-  integration-gitlab/src/serafima_gitlab/watch_reader.py
-  integration-gitlab/src/serafima_gitlab/watch_baseline.py
-  integration-gitlab/src/serafima_gitlab/watch_publication.py
-  integration-gitlab/src/serafima_gitlab/application/review.py
-  integration-gitlab/src/serafima_gitlab/application/snapshot.py
-  integration-gitlab/src/serafima_gitlab/domain/models.py
-  integration-gitlab/src/serafima_gitlab/infrastructure/dto.py
-  integration-gitlab/src/serafima_gitlab/infrastructure/http.py
-  integration-gitlab/src/serafima_gitlab/infrastructure/reader.py
-  client-gateway/src/serafima_client_gateway/assistant_gateway.py
-  client-gateway/src/serafima_client_gateway/credential_v2.py
-  client-gateway/src/serafima_client_gateway/ui_wire.py
-  client-gateway/src/serafima_client_gateway/ui_server.py
-  client-gateway/src/serafima_client_gateway/config.py
-  assistant/src/serafima_assistant/plugin.py
-  assistant/src/serafima_assistant/store.py
 )
 
 PRODUCT_SRCS=(
@@ -201,24 +156,13 @@ PRODUCT_SRCS=(
   settings.py
   ops/_demo_transport.py
   ops/check-public-hygiene.py
+  ops/export-traces.py
+  ops/local_stt_server.py
   ops/run-personal-assistant-demo.py
 )
 
 PRODUCT_TESTS=(
-  tests/pa_ws_helpers.py
-  tests/sc_common.py
-  tests/text_common.py
-  tests/test_architecture_invariants.py
-  tests/test_chaos_proxy.py
-  tests/test_settings.py
-  tests/test_personal_assistant_composition.py
-  tests/test_personal_assistant_wss.py
-  tests/test_personal_assistant_jira_wss.py
-  tests/test_personal_assistant_e2e_v2.py
-  tests/test_personal_assistant_memory.py
-  tests/test_personal_assistant_work_sources_wss.py
-  tests/test_personal_connector_discovery.py
-  tests/test_upgrade_connections.py
+  tests
 )
 
 if [[ "${MODE}" == "invariants" ]]; then
@@ -231,8 +175,8 @@ fi
 if [[ "${MODE}" == "fast" ]]; then
   echo "=== Быстрая L0-проверка (гигиена, инварианты, SDK, evals) ==="
   "${PY}" "${ROOT}/product/ops/check-public-hygiene.py"
-  (cd "${ROOT}/product" && "${PY}" -m pytest tests/test_architecture_invariants.py tests/test_chaos_proxy.py)
-  "${PY}" -m pytest "${SDK_TESTS[@]/#/${ROOT}/}"
+  (cd "${ROOT}/product" && "${PY}" -m pytest tests/test_architecture_invariants.py tests/test_chaos_proxy.py tests/test_eval_benches.py tests/test_memory_baseline.py)
+  "${PY}" -m pytest "${ROOT}/${SDK_API_TESTS}" "${ROOT}/${SDK_TESTS}"
   bash "${ROOT}/scripts/run-evals.sh"
   echo "=== fast-check завершён успешно ==="
   exit 0
@@ -247,13 +191,15 @@ if [[ "${MODE}" == "pkg" ]]; then
     (cd "${ROOT}/plugins" && "${MYPY}" --config-file pyproject.toml "${PKG_TARGET}/src")
     (cd "${ROOT}/plugins" && run_flake8 "${FLAKE8_SPEC}" "${PKG_TARGET}/src")
   elif [[ "${PKG_TARGET}" == "platform/sdk" ]]; then
-    "${PY}" -m pytest "${SDK_TESTS[@]/#/${ROOT}/}"
-    (cd "${ROOT}" && "${MYPY}" --config-file platform/sdk/pyproject.toml "${SDK_SRCS[@]}")
-    (cd "${ROOT}/platform/sdk" && run_flake8 "${FLAKE8_SPEC}" packages/plugin-sdk/src)
+    "${PY}" -m pytest "${ROOT}/${SDK_API_TESTS}" "${ROOT}/${SDK_TESTS}"
+    (cd "${ROOT}" && "${MYPY}" --config-file platform/sdk/pyproject.toml "${SDK_API_SRC}" "${SDK_SRC}")
+    (cd "${ROOT}/platform/sdk" && run_flake8 "${FLAKE8_SPEC}" packages/plugin-api/src packages/plugin-sdk/src)
   elif [[ "${PKG_TARGET}" == "platform/host" ]]; then
-    (cd "${ROOT}/platform/host" && "${PY}" -m pytest -o addopts="" tests/unit/runtime)
+    (cd "${ROOT}/platform/host" && "${PY}" -m pytest -o addopts="" tests)
+    (cd "${ROOT}/platform/host/src/backend" && "${MYPY}" --config-file pyproject.toml .)
+    (cd "${ROOT}/platform/host/src/backend" && run_flake8 "${FLAKE8_SPEC}" .)
   elif [[ "${PKG_TARGET}" == "product" ]]; then
-    (cd "${ROOT}/product" && "${PY}" -m pytest tests/test_architecture_invariants.py tests/test_chaos_proxy.py tests/test_settings.py tests/test_personal_assistant_composition.py)
+    (cd "${ROOT}/product" && "${PY}" -m pytest tests/test_architecture_invariants.py tests/test_chaos_proxy.py tests/test_eval_benches.py tests/test_memory_baseline.py tests/test_settings.py tests/test_personal_assistant_composition.py)
     (cd "${ROOT}/product" && "${MYPY}" --config-file pyproject.toml "${PRODUCT_SRCS[@]}")
     (cd "${ROOT}/product" && run_flake8 "${FLAKE8_SPEC}" "${PRODUCT_SRCS[@]}")
   else
@@ -267,14 +213,12 @@ fi
 echo "=== 0. Проверка публичной гигиены монорепо ==="
 "${PY}" "${ROOT}/product/ops/check-public-hygiene.py"
 
-echo "=== 1. Тесты SDK и плагинов personal-assistant ==="
-"${PY}" -m pytest "${SDK_TESTS[@]/#/${ROOT}/}"
+echo "=== 1. Тесты SDK, Host и плагинов personal-assistant ==="
+"${PY}" -m pytest "${ROOT}/${SDK_API_TESTS}" "${ROOT}/${SDK_TESTS}"
+(cd "${ROOT}/platform/host" && "${PY}" -m pytest -o addopts="" tests)
 for pkg in "${FULL_PLUGIN_PACKAGES[@]}"; do
   (cd "${ROOT}/plugins/${pkg}" && "${PY}" -m pytest tests)
 done
-(cd "${ROOT}/plugins/integration-gitlab" && "${PY}" -m pytest tests)
-(cd "${ROOT}/plugins/client-gateway" && "${PY}" -m pytest tests)
-(cd "${ROOT}/plugins/assistant" && "${PY}" -m pytest tests)
 
 echo "=== 2. Архитектурные инварианты, композиция, WSS на настоящем Host и evals ==="
 (
@@ -282,6 +226,9 @@ echo "=== 2. Архитектурные инварианты, композици
   "${PY}" -m pytest \
     tests/test_architecture_invariants.py \
     tests/test_chaos_proxy.py \
+    tests/test_eval_benches.py \
+    tests/test_memory_baseline.py \
+    tests/test_settings.py \
     tests/test_personal_assistant_composition.py \
     tests/test_personal_assistant_wss.py \
     tests/test_personal_assistant_jira_wss.py \
@@ -293,7 +240,7 @@ echo "=== 2. Архитектурные инварианты, композици
     --require-host-backend
 )
 
-PLUGIN_LINT_TARGETS=("${FULL_PLUGIN_PACKAGES[@]/%//src}" "${PARTIAL_PLUGIN_SRCS[@]}")
+PLUGIN_LINT_TARGETS=("${FULL_PLUGIN_PACKAGES[@]/%//src}")
 
 SERAFIMA_MODEL_ENDPOINT_URL= SERAFIMA_MODEL_BASE_URL= SERAFIMA_AGENT_ENGINE=basic "${PY}" "${ROOT}/product/ops/run-personal-assistant-demo.py" --smoke
 SERAFIMA_MODEL_ENDPOINT_URL= SERAFIMA_MODEL_BASE_URL= SERAFIMA_AGENT_ENGINE=langgraph "${PY}" "${ROOT}/product/ops/run-personal-assistant-demo.py" --smoke
@@ -301,24 +248,28 @@ bash "${ROOT}/scripts/run-evals.sh"
 
 echo "=== 3. Проверка типов и стиля Python (fail-closed) ==="
 MYPY="$(require_tool mypy)"
-(cd "${ROOT}" && "${MYPY}" --config-file platform/sdk/pyproject.toml "${SDK_SRCS[@]}")
+(cd "${ROOT}" && "${MYPY}" --config-file platform/sdk/pyproject.toml "${SDK_API_SRC}" "${SDK_SRC}")
+(cd "${ROOT}/platform/host/src/backend" && "${MYPY}" --config-file pyproject.toml .)
 (cd "${ROOT}/plugins" && "${MYPY}" --config-file pyproject.toml "${PLUGIN_LINT_TARGETS[@]}")
 (cd "${ROOT}/product" && "${MYPY}" --config-file pyproject.toml "${PRODUCT_SRCS[@]}")
+(cd "${ROOT}" && "${MYPY}" --config-file product/pyproject.toml --ignore-missing-imports --explicit-package-bases evals)
 
 FLAKE8_SPEC="$(resolve_flake8)"
-(cd "${ROOT}/platform/sdk" && run_flake8 "${FLAKE8_SPEC}" packages/plugin-sdk/src)
+(cd "${ROOT}/platform/sdk" && run_flake8 "${FLAKE8_SPEC}" packages/plugin-api/src packages/plugin-sdk/src)
+(cd "${ROOT}/platform/host/src/backend" && run_flake8 "${FLAKE8_SPEC}" .)
 (cd "${ROOT}/plugins" && run_flake8 "${FLAKE8_SPEC}" "${PLUGIN_LINT_TARGETS[@]}")
 (cd "${ROOT}/product" && run_flake8 "${FLAKE8_SPEC}" "${PRODUCT_SRCS[@]}")
 (cd "${ROOT}/product" && run_flake8 "${FLAKE8_SPEC}" ../evals)
 
 BLACK="$(require_tool black)"
 BLACK_TARGETS=(
-  "${SDK_SRCS[@]}"
-  "${SDK_TESTS[@]}"
+  "${SDK_API_SRC}"
+  "${SDK_API_TESTS}"
+  "${SDK_SRC}"
+  "${SDK_TESTS}"
+  "${HOST_SRC}"
+  "${HOST_TESTS}"
   "${FULL_PLUGIN_PACKAGES[@]/#/plugins/}"
-  "${PARTIAL_PLUGIN_SRCS[@]/#/plugins/}"
-  plugins/integration-gitlab/tests/test_assistant_bridges.py
-  plugins/client-gateway/tests/test_ui_push.py
   "${PRODUCT_SRCS[@]/#/product/}"
   "${PRODUCT_TESTS[@]/#/product/}"
   evals
@@ -341,8 +292,9 @@ if [[ -d "${ROOT}/desktop/node_modules" ]] && command -v npm >/dev/null 2>&1; th
     (
       cd "${ROOT}/desktop"
       "${CARGO_BIN}" clippy --offline --bin serafima-tray --lib --tests -- -D warnings
-      "${CARGO_BIN}" test --offline --lib ui::tray
+      "${CARGO_BIN}" test --offline --lib
       "${CARGO_BIN}" test --offline --bin serafima-tray
+      "${CARGO_BIN}" test --offline -p serafima-protocol
     )
   fi
 fi

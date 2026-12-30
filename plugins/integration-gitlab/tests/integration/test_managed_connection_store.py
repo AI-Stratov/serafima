@@ -6,6 +6,7 @@ import stat
 
 import pytest
 from serafima_plugin_api import ServiceError
+from serafima_plugin_sdk.fs_security import is_posix
 
 from serafima_gitlab.connection import ManagedConnectionStore
 
@@ -63,8 +64,9 @@ def test_replace_cas_and_dedup_persist_without_secret_receipts(tmp_path):
     assert stale.value.code == "stale_revision"
     assert reopened.connection_request("stale-1") == {"status": "not_recorded"}
     assert reopened.status()["resource_revision"] == "g2"
-    assert stat.S_IMODE(directory.stat().st_mode) == 0o700
-    assert stat.S_IMODE((directory / "connection.sqlite3").stat().st_mode) == 0o600
+    if is_posix():
+        assert stat.S_IMODE(directory.stat().st_mode) == 0o700
+        assert stat.S_IMODE((directory / "connection.sqlite3").stat().st_mode) == 0o600
 
 
 def test_remove_applies_to_next_snapshot_and_scrubs_deleted_secret(tmp_path):
@@ -226,6 +228,8 @@ def test_locked_store_refuses_second_write_without_partial_state(tmp_path):
     ],
 )
 def test_unsafe_or_invalid_store_is_not_reset(tmp_path, kind):
+    if kind == "world_readable" and not is_posix():
+        pytest.skip("POSIX file mode check only")
     directory = tmp_path / "connection"
     directory.mkdir(mode=0o700)
     path = directory / "connection.sqlite3"

@@ -15,7 +15,6 @@ from serafima_plugin_api.context import json_copy
 from serafima_plugin_sdk import (
     AgentClient,
     AgentV1Client,
-    Caller,
     DeliveryClient,
     ScopedAssistantContextClient,
     has_binding,
@@ -23,13 +22,15 @@ from serafima_plugin_sdk import (
     validate_sc_process_output,
     validate_sc_turn_id_input,
 )
+from serafima_plugin_sdk.bindings import bind_caller
 
 from . import replies
+from .context import process_turn
 from .conversation import Drain, Scheduler
-from .context import SOURCE_PROMPT, process_turn
 from .history import get_v2, history_v2
 from .inbox import ensure_v1, store_call, submit_v1
-from .store import ConversationStore, SCTurnRow, StoreError
+from .models import SOURCE_PROMPT, SCTurnRow
+from .store import ConversationStore, StoreError
 
 PLUGIN_ID = "serafima.assistant"
 CONFIG_KEYS = (
@@ -46,13 +47,6 @@ class Limits:
     max_context_chars: int
     max_prepared_chars: int
     max_active_conversations: int
-
-
-def _caller(env: PluginEnv, alias: str) -> Caller:
-    async def invoke(payload: JsonObject, context: CallContext | None) -> JsonObject:
-        return await env.call(alias, payload, context)
-
-    return invoke
 
 
 def _positive_int(value: object, key: str) -> int:
@@ -92,12 +86,12 @@ class AssistantPlugin:
         self._wake_delivery = asyncio.Event()
         self._delivery_cursor: str | None = None
         self._store_failure: StoreError | ServiceError | None = None
-        self._context_client = ScopedAssistantContextClient(_caller(env, "context"))
+        self._context_client = ScopedAssistantContextClient(bind_caller(env, "context"))
         self._agent_client: AgentClient | AgentV1Client = AgentClient(
-            _caller(env, "agent")
+            bind_caller(env, "agent")
         )
         self._delivery_client = DeliveryClient(
-            _caller(env, "delivery_offer"), _caller(env, "delivery_lookup")
+            bind_caller(env, "delivery_offer"), bind_caller(env, "delivery_lookup")
         )
         self.provides = {
             "assistant.conversation.ensure.v1": self._ensure,
@@ -106,7 +100,6 @@ class AssistantPlugin:
             "assistant.cancel.v1": self._cancel,
             "assistant.history.v2": self._history,
             "assistant.process.v1": self._process,
-            "assistant.context.collect.v1": self._collect,
         }
 
     def _require_store(self) -> ConversationStore:
@@ -121,9 +114,6 @@ class AssistantPlugin:
         if isinstance(exc, ServiceError):
             return exc
         return ServiceError("assistant_store_error", str(exc), {})
-
-    async def _collect(self, payload: JsonObject, context: CallContext) -> JsonObject:
-        return await self._env.call("context", payload, context)
 
     async def _ensure(self, payload: JsonObject, context: CallContext) -> JsonObject:
         return store_call(lambda: ensure_v1(self._require_store(), payload))
@@ -405,7 +395,7 @@ class AssistantChatV1Plugin(AssistantPlugin):
 
     def __init__(self, limits: Limits, env: PluginEnv) -> None:
         super().__init__(limits, env)
-        self._agent_client = AgentV1Client(_caller(env, "agent"))
+        self._agent_client = AgentV1Client(bind_caller(env, "agent"))
 
 
 def create_chat(config: JsonObject, env: PluginEnv) -> AssistantPlugin:

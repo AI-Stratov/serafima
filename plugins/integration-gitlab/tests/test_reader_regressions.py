@@ -4,6 +4,7 @@ import os
 
 import httpx
 import pytest
+from serafima_plugin_sdk.fs_security import is_posix
 
 from serafima_gitlab.domain.ports import SnapshotError
 from serafima_gitlab.infrastructure.http import ReadBudget
@@ -65,9 +66,10 @@ async def test_pr1_trusted_anchor_symlink_normal_save_dedup_and_private_modes(tm
     second = await collect(anchor, GitLabFixture())
     assert first.snapshot_id != second.snapshot_id
     assert len(list((target / "snapshots/blobs").iterdir())) == 2
-    for path in target.rglob("*"):
-        expected = 0o700 if path.is_dir() else 0o600
-        assert path.stat().st_mode & 0o777 == expected
+    if is_posix():
+        for path in target.rglob("*"):
+            expected = 0o700 if path.is_dir() else 0o600
+            assert path.stat().st_mode & 0o777 == expected
 
 
 @pytest.mark.asyncio

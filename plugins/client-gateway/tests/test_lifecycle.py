@@ -320,7 +320,7 @@ async def test_composition_snapshot_exact_contracts(tmp_path, monkeypatch):
         instance = snapshot.to_json()["instances"][0]
         assert instance["instance_id"] == "gateway-test"
         assert instance["plugin_id"] == "serafima.client-gateway"
-        assert instance["factory"] == "serafima_client_gateway.plugin:create_sc"
+        assert instance["factory"] == "serafima_client_gateway.plugin:create"
         assert instance["provides"] == [
             "delivery.lookup.v0",
             "delivery.offer.v0",

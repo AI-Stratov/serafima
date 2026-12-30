@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import keyword
 import math
 import re
@@ -41,18 +40,6 @@ def parse_profile(path: Path) -> Profile:
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
         raise ConfigError(f"профиль не является корректным TOML: {exc}") from exc
     return build_profile(raw)
-
-
-def load_profile_file(path: Path) -> Profile:
-
-    path = Path(path)
-    if path.suffix == ".json":
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise ConfigError(f"профиль не читается: {path}: {exc}") from exc
-        return build_profile(raw)
-    return parse_profile(path)
 
 
 def build_profile(raw: object) -> Profile:

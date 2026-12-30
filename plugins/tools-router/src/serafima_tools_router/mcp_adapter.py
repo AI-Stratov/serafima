@@ -16,6 +16,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import streamable_http_client
 from serafima_plugin_api import ConfigError, JsonObject
+from serafima_plugin_sdk.connection_store import LOOPBACK_HTTP_HOSTS
 from serafima_plugin_sdk.contracts.memory import sanitize_memory_text
 
 McpTransportKind = Literal["stdio", "http"]
@@ -23,7 +24,6 @@ DEFAULT_MCP_TIMEOUT_SECONDS = 5.0
 MAX_MCP_DESC_CHARS = 2000
 MAX_MCP_TOOL_OUTPUT_CHARS = 65536
 _MCP_ALIAS_RE = re.compile(r"^[a-z][a-z0-9_]{0,40}\Z")
-_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
 @dataclass(frozen=True)
@@ -92,7 +92,7 @@ def parse_mcp_servers(raw: object) -> tuple[McpServerSpec, ...]:
             allow_insecure = bool(item.get("allow_insecure_http", False))
             if (
                 parsed_url.scheme == "http"
-                and (parsed_url.hostname or "").lower() not in _LOOPBACK_HOSTS
+                and (parsed_url.hostname or "").lower() not in LOOPBACK_HTTP_HOSTS
                 and not allow_insecure
             ):
                 raise ConfigError(
@@ -274,15 +274,17 @@ class McpClient:
                 else name
             )
             schema = getattr(item, "inputSchema", None)
+            if isinstance(schema, dict):
+                input_schema = dict(schema)
+                if not input_schema:
+                    input_schema = {"type": "object"}
+            else:
+                input_schema = {"type": "object"}
             specs.append(
                 {
                     "name": name,
                     "description": clean_desc or name,
-                    "input_schema": (
-                        cast(JsonObject, schema)
-                        if isinstance(schema, dict)
-                        else {"type": "object"}
-                    ),
+                    "input_schema": cast(JsonObject, input_schema),
                 }
             )
         return specs, None

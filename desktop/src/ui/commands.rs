@@ -10,11 +10,6 @@ pub async fn ui_text_snapshot(controller: State<'_, Controller>) -> Result<Value
 }
 
 #[tauri::command]
-pub async fn ui_text_directory_refresh(controller: State<'_, Controller>) -> Result<Value, UiError> {
-    controller.text_directory_refresh().await
-}
-
-#[tauri::command]
 pub async fn ui_text_submit(
     controller: State<'_, Controller>,
     conversation_id: String,
@@ -60,9 +55,4 @@ pub async fn ui_text_retry(controller: State<'_, Controller>, local_id: String) 
 #[tauri::command]
 pub async fn ui_text_discard(controller: State<'_, Controller>, local_id: String) -> Result<Value, UiError> {
     controller.text_discard(local_id).await
-}
-
-#[tauri::command]
-pub fn ui_text_subscribe() -> Result<Value, UiError> {
-    Ok(serde_json::json!({ "stream": "ui://text-event" }))
 }

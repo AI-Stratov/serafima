@@ -11,6 +11,7 @@ from serafima_plugin_api import (
     ServiceError,
 )
 from serafima_plugin_sdk import has_binding, load_ui_package
+from serafima_plugin_sdk.bindings import bind_caller, optional_caller, wait_stop_or_wake
 from serafima_plugin_sdk.clients.memory import MemoryLedgerClient
 from serafima_plugin_sdk.tools_provider import ToolProviderRouter
 
@@ -92,6 +93,7 @@ class JiraPlugin:
         task_cb: PluginCaller | None = None
         resolve_cb: PluginCaller | None = None
         reconcile_cb: PluginCaller | None = None
+
         if all(
             has_binding(env, alias)
             for alias in (
@@ -101,61 +103,19 @@ class JiraPlugin:
                 "suggestions_reconcile",
             )
         ):
+            publish = bind_caller(env, "suggestions_publish")
+            task_cb = bind_caller(env, "suggestions_task")
+            resolve_cb = bind_caller(env, "suggestions_resolve")
+            reconcile_cb = bind_caller(env, "suggestions_reconcile")
 
-            async def call_publish(
-                payload: JsonObject, context: CallContext | None
-            ) -> JsonObject:
-                return await env.call("suggestions_publish", payload, context)
-
-            async def call_task(
-                payload: JsonObject, context: CallContext | None
-            ) -> JsonObject:
-                return await env.call("suggestions_task", payload, context)
-
-            async def call_resolve(
-                payload: JsonObject, context: CallContext | None
-            ) -> JsonObject:
-                return await env.call("suggestions_resolve", payload, context)
-
-            async def call_reconcile(
-                payload: JsonObject, context: CallContext | None
-            ) -> JsonObject:
-                return await env.call("suggestions_reconcile", payload, context)
-
-            publish = call_publish
-            task_cb = call_task
-            resolve_cb = call_resolve
-            reconcile_cb = call_reconcile
-
-        context_cb: PluginCaller | None = None
-        critic_model_cb: PluginCaller | None = None
-        if has_binding(env, "company_context"):
-
-            async def call_company_context(
-                payload: JsonObject, context: CallContext | None
-            ) -> JsonObject:
-                return await env.call("company_context", payload, context)
-
-            context_cb = call_company_context
-
-        if has_binding(env, "critic_model"):
-
-            async def call_critic_model(
-                payload: JsonObject, context: CallContext | None
-            ) -> JsonObject:
-                return await env.call("critic_model", payload, context)
-
-            critic_model_cb = call_critic_model
-
-        memory_ledger: MemoryLedgerClient | None = None
-        if has_binding(env, "memory_append"):
-
-            async def call_memory_append(
-                payload: JsonObject, context: CallContext | None
-            ) -> JsonObject:
-                return await env.call("memory_append", payload, context)
-
-            memory_ledger = MemoryLedgerClient(append=call_memory_append)
+        context_cb: PluginCaller | None = optional_caller(env, "company_context")
+        critic_model_cb: PluginCaller | None = optional_caller(env, "critic_model")
+        memory_append_cb = optional_caller(env, "memory_append")
+        memory_ledger: MemoryLedgerClient | None = (
+            MemoryLedgerClient(append=memory_append_cb)
+            if memory_append_cb is not None
+            else None
+        )
         self._service = JiraService(
             config,
             self._client,
@@ -283,31 +243,18 @@ class JiraPlugin:
                 last_token_rev = current_token_rev
                 next_poll_at = 0.0
 
-            stop_wait = asyncio.create_task(stop_event.wait())
-            wake_wait = asyncio.create_task(wake_event.wait())
-            try:
-                remaining = max(0.0, next_poll_at - loop.time())
-                if awaiting_token:
-                    timeout: float | None = (
-                        min(remaining, _PENDING_TOKEN_RECHECK_SECONDS)
-                        if interval > 0 and configured
-                        else _PENDING_TOKEN_RECHECK_SECONDS
-                    )
-                elif interval > 0 and configured:
-                    timeout = remaining
-                else:
-                    timeout = None
-                await asyncio.wait(
-                    {stop_wait, wake_wait},
-                    timeout=timeout,
-                    return_when=asyncio.FIRST_COMPLETED,
+            remaining = max(0.0, next_poll_at - loop.time())
+            if awaiting_token:
+                timeout: float | None = (
+                    min(remaining, _PENDING_TOKEN_RECHECK_SECONDS)
+                    if interval > 0 and configured
+                    else _PENDING_TOKEN_RECHECK_SECONDS
                 )
-            finally:
-                pending = [task for task in (stop_wait, wake_wait) if not task.done()]
-                for task in pending:
-                    task.cancel()
-                if pending:
-                    await asyncio.gather(*pending, return_exceptions=True)
+            elif interval > 0 and configured:
+                timeout = remaining
+            else:
+                timeout = None
+            await wait_stop_or_wake(stop_event, wake_event, timeout)
 
     async def close(self) -> None:
         if self._stop_event is not None:

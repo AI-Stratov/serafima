@@ -240,7 +240,7 @@ class TestEnv:
         self._instance_json = {
             "instance_id": self.instance_id,
             "plugin_id": plugin.plugin_id,
-            "factory": "serafima_client_gateway.plugin:create_sc",
+            "factory": "serafima_client_gateway.plugin:create",
             "artifact": asdict(self.artifact),
             "provides": sorted(plugin.provides),
             "requires": dict(plugin.requires),
@@ -262,7 +262,6 @@ def build(
     monkeypatch,
     *,
     config: GatewayConfig | None = None,
-    outcomes: bool = False,
 ) -> tuple[Any, TestEnv, FakeAssistant]:
     from serafima_client_gateway.plugin import GatewayPlugin
 
@@ -277,7 +276,6 @@ def build(
     }
     env = TestEnv(tmp_path / "state", services)
     plugin = GatewayPlugin(config, env)
-    _ = outcomes
     env.bind_plugin(plugin)
     monkeypatch.setenv(config.bearer_env, TOKEN)
     monkeypatch.setenv(config.cert_env, EPHEMERAL_CERT_FILE)

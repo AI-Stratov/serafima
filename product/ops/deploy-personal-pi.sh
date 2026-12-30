@@ -116,7 +116,7 @@ rsync -az --delete \
 rsync -az --delete \
   --exclude '__pycache__' --exclude '*.pyc' \
   "${ROOT}/product/data/personal-assistant-knowledge" "${PI_HOST}:${STAGE}/product/data/"
-rsync -az "${ROOT}/product/serve_personal_assistant.py" "${ROOT}/product/VERSION" "${PI_HOST}:${STAGE}/product/"
+rsync -az "${ROOT}/product/serve_personal_assistant.py" "${ROOT}/product/settings.py" "${ROOT}/product/VERSION" "${PI_HOST}:${STAGE}/product/"
 
 if [[ -n "${OVERLAY_DIR}" ]]; then
   echo "=== Syncing overlay from ${OVERLAY_DIR} to ${PI_HOST} ==="

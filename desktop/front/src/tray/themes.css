@@ -49,11 +49,6 @@
   --confluence: #2E6AC2;
   --mail: #5C6470;
 
-  --orb-light: #DFC89D;
-  --orb-mid: #AC7F42;
-  --orb-deep: #62411E;
-  --orb-line: #FFFFFF;
-
   --shadow: 0 26px 64px -18px rgba(10, 14, 24, 0.28), 0 4px 12px rgba(10, 14, 24, 0.07);
 
   /* Compatibility aliases for existing Settings & Memory surfaces */
@@ -112,11 +107,6 @@
   --telegram: #5CB4EE;
   --confluence: #72A8F4;
   --mail: #A2A8B4;
-
-  --orb-light: #DFC89D;
-  --orb-mid: #AC7F42;
-  --orb-deep: #62411E;
-  --orb-line: #FFFFFF;
 
   --shadow: 0 28px 70px -16px rgba(0, 0, 0, 0.62), 0 4px 12px rgba(0, 0, 0, 0.34);
   --shine: rgba(255, 255, 255, 0.08);

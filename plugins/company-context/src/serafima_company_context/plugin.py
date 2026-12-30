@@ -12,7 +12,8 @@ from serafima_plugin_api import (
     PluginEnv,
     ServiceError,
 )
-from serafima_plugin_sdk import has_binding, load_ui_package
+from serafima_plugin_sdk import load_ui_package
+from serafima_plugin_sdk.bindings import optional_caller
 
 from serafima_company_context.contracts import parse_config
 from serafima_company_context.service import CompanyContextService
@@ -21,6 +22,11 @@ from serafima_company_context.store import RuleStore
 _logger = logging.getLogger(__name__)
 _PACKAGE = "serafima_company_context"
 _MANIFEST = "resources/ui.toml"
+_DEFAULT_MEMORY_MAX_CHARS = 4000
+_MIN_MEMORY_TOKEN_BUDGET = 64
+_MAX_MEMORY_TOKEN_BUDGET = 1200
+_FALLBACK_MEMORY_TOKEN_BUDGET = 600
+_MAX_MEMORY_QUERY_CHARS = 2000
 
 MemoryQueryCaller = Callable[[JsonObject, CallContext | None], Awaitable[JsonObject]]
 MemoryAppendCaller = Callable[[JsonObject, CallContext | None], Awaitable[JsonObject]]
@@ -48,7 +54,6 @@ class CompanyContextPlugin:
         self._store = store
         self._memory_query = memory_query
         self._memory_append = memory_append
-        self._memory_sync_errors = 0
         self.contributions = load_ui_package(_PACKAGE, _MANIFEST, owner=env.artifact)
         self.provides = {
             "assistant.context.collect.v1": self._collect,
@@ -71,17 +76,20 @@ class CompanyContextPlugin:
         memory_pack: JsonObject | None = None
         if self._memory_query is not None and isinstance(payload, dict):
             query = payload.get("query")
-            max_chars = payload.get("max_chars", 4000)
+            max_chars = payload.get("max_chars", _DEFAULT_MEMORY_MAX_CHARS)
             if isinstance(query, str) and query.strip():
                 budget = (
-                    min(1200, max(64, max_chars // 4))
+                    min(
+                        _MAX_MEMORY_TOKEN_BUDGET,
+                        max(_MIN_MEMORY_TOKEN_BUDGET, max_chars // 4),
+                    )
                     if isinstance(max_chars, int) and not isinstance(max_chars, bool)
-                    else 600
+                    else _FALLBACK_MEMORY_TOKEN_BUDGET
                 )
                 try:
                     memory_pack = await self._memory_query(
                         {
-                            "query_text": query.strip()[:2000],
+                            "query_text": query.strip()[:_MAX_MEMORY_QUERY_CHARS],
                             "token_budget": budget,
                             "min_trust_tier": "team_peer",
                             "include_conflicts": True,
@@ -160,7 +168,6 @@ class CompanyContextPlugin:
                     )
                     self._store.clear_ledger_unit_id(rule_id)
         except Exception as exc:
-            self._memory_sync_errors += 1
             _logger.warning(
                 "company-context memory sync failed rule_id=%s enabled=%s err=%s",
                 rule_id,
@@ -202,31 +209,10 @@ def create(config: JsonObject, env: PluginEnv) -> CompanyContextPlugin:
     parsed = parse_config(config)
     store = RuleStore(env.state_dir)
     service = CompanyContextService(parsed, store)
-    memory_query: MemoryQueryCaller | None = None
-    memory_append: MemoryAppendCaller | None = None
-
-    if has_binding(env, "memory_query"):
-
-        async def query_memory(
-            payload: JsonObject, context: CallContext | None
-        ) -> JsonObject:
-            return await env.call("memory_query", payload, context)
-
-        memory_query = query_memory
-
-    if has_binding(env, "memory_append"):
-
-        async def append_memory(
-            payload: JsonObject, context: CallContext | None
-        ) -> JsonObject:
-            return await env.call("memory_append", payload, context)
-
-        memory_append = append_memory
-
     return CompanyContextPlugin(
         service,
         store,
         env,
-        memory_query=memory_query,
-        memory_append=memory_append,
+        memory_query=optional_caller(env, "memory_query"),
+        memory_append=optional_caller(env, "memory_append"),
     )

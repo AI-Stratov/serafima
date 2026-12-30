@@ -11,20 +11,15 @@ from .ui_wire import (
     UI_PROTOCOL,
     UI_WS_PATH,
     CredentialHandler,
-    DirectoryHandler,
     PushHub,
     UiSession,
 )
-from .config import ConversationConfig
-from dataclasses import replace
 from .wire import PROTOCOL, TextSession, text_ws_path
 
 if TYPE_CHECKING:
     from serafima_plugin_api import PluginEnv
-
     from serafima_plugin_api.context import JsonObject
-
-    from .credential_v2 import CredentialV2
+    from serafima_plugin_sdk.credential_v2 import CredentialV2
 
 
 def create_ui_app(
@@ -36,7 +31,6 @@ def create_ui_app(
     text_protocol: str = PROTOCOL,
     credential_handler: CredentialHandler | None = None,
     credential_v2: CredentialV2 | None = None,
-    directory_handler: DirectoryHandler | None = None,
     ensure_conversations: bool = True,
     push_hub: PushHub | None = None,
 ) -> FastAPI:
@@ -56,7 +50,6 @@ def create_ui_app(
             conversations=d_config.conversations if d_config else (),
             credential_handler=credential_handler,
             credential_v2=credential_v2,
-            directory_handler=directory_handler,
             push_hub=push_hub,
         ).run()
 
@@ -69,26 +62,10 @@ def create_ui_app(
         async def text_ws(websocket: WebSocket) -> None:
             if not await accept_ws(websocket, text_protocol, bearer):
                 return
-            effective_config = text_config
-            if directory_handler is not None:
-                directory = await directory_handler({})
-                issued = cast("JsonObject", directory["hello"])
-                effective_config = replace(
-                    text_config,
-                    conversations=tuple(
-                        ConversationConfig(
-                            cast(str, item["conversation_id"]), cast(str, item["title"])
-                        )
-                        for item in cast("list[JsonObject]", issued["conversations"])
-                    ),
-                    default_conversation_id=cast(
-                        str, issued["default_conversation_id"]
-                    ),
-                )
             await TextSession(
                 websocket,
                 env,
-                effective_config,
+                text_config,
                 "self_dispatch",
                 "assistant_ensure",
                 text_protocol,

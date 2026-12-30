@@ -78,7 +78,7 @@ void test_pairing_refuses_the_app_key() {
     std::string app = std::string("{\"url\":\"wss://pi:7878/ws\",\"fingerprint\":\"") + kPrint + "\",\"token\":\"t\"";
     TEST_ASSERT_FALSE(parsePairing(keyFor(app + "}"), p, error));
     TEST_ASSERT_NOT_EQUAL(std::string::npos, error.find("ключ приложения"));
-    TEST_ASSERT_NOT_EQUAL(std::string::npos, error.find("serafima pair --body"));
+    TEST_ASSERT_NOT_EQUAL(std::string::npos, error.find("serafima-stackchan-pair"));
     TEST_ASSERT_TRUE(p.token.empty());
     TEST_ASSERT_FALSE(parsePairing(keyFor(app + ",\"role\":\"app\"}"), p, error));
     TEST_ASSERT_FALSE(parsePairing(keyFor(app + ",\"role\":7}"), p, error));

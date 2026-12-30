@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
 from typing import cast
 
 from serafima_plugin_api import ConfigError, ServiceError
-from serafima_plugin_api.context import JsonObject
+from serafima_plugin_api.context import JsonObject, JsonValue
 
 from serafima_plugin_sdk import validate_complete_output
+from serafima_plugin_sdk.contracts._primitives import strict_json
 
 MAX_TOOL_CALL_SLOTS = 64
 
@@ -26,19 +26,8 @@ def _protocol_error(message: str) -> ServiceError:
 
 
 def _strict_json(text: str) -> JsonObject:
-    def pairs(items: list[tuple[str, object]]) -> dict[str, object]:
-        result: dict[str, object] = {}
-        for key, value in items:
-            if key in result:
-                raise ValueError(f"дублирующийся ключ JSON: {key}")
-            result[key] = value
-        return result
-
-    def constant(name: str) -> object:
-        raise ValueError(f"недопустимая константа JSON: {name}")
-
     try:
-        value = json.loads(text, object_pairs_hook=pairs, parse_constant=constant)
+        value = strict_json(text)
     except ValueError as exc:
         raise _protocol_error("событие не является корректным JSON") from exc
     if not isinstance(value, dict):
@@ -393,3 +382,112 @@ class ResponseAssembler:
                 }
             )
         return batch
+
+
+def assemble_json_completion(raw_bytes: bytes) -> AssemblyResult:
+    try:
+        parsed = strict_json(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise _protocol_error("ответ JSON не удалось разобрать") from exc
+    if not isinstance(parsed, dict):
+        raise _protocol_error("ответ должен быть JSON-объектом")
+    if "error" in parsed:
+        raise ServiceError(
+            "model_provider_error", "провайдер вернул ошибку в ответе", {}
+        )
+    choices = parsed.get("choices")
+    if not isinstance(choices, list) or len(choices) != 1:
+        raise _protocol_error("choices должен содержать ровно один элемент")
+    choice = choices[0]
+    if not isinstance(choice, dict):
+        raise _protocol_error("choice должен быть объектом")
+    msg = choice.get("message")
+    if not isinstance(msg, dict):
+        raise _protocol_error("choice.message должен быть объектом")
+    raw_finish = choice.get("finish_reason")
+    if not isinstance(raw_finish, str) or not raw_finish:
+        raise _protocol_error("finish_reason должен быть непустой строкой")
+    finish_reason = _FINISH_MAP.get(raw_finish, "other")
+    content = msg.get("content")
+    if content is not None and not isinstance(content, str):
+        raise _protocol_error("message.content должен быть строкой или null")
+    tool_calls_out: list[JsonObject] = []
+    seen_ids: set[str] = set()
+    raw_tools = msg.get("tool_calls") or []
+    if not isinstance(raw_tools, list):
+        raise _protocol_error("message.tool_calls должен быть массивом")
+    for item in raw_tools:
+        if not isinstance(item, dict):
+            raise _protocol_error("tool_call должен быть объектом")
+        fn = item.get("function")
+        if not isinstance(fn, dict):
+            raise _protocol_error("tool_call.function должен быть объектом")
+        call_id = item.get("id")
+        name = fn.get("name")
+        args_raw = fn.get("arguments", "{}")
+        if (
+            not isinstance(call_id, str)
+            or not call_id
+            or not isinstance(name, str)
+            or not name
+        ):
+            raise _protocol_error("tool_call требует id и function.name")
+        if call_id in seen_ids:
+            raise _protocol_error(f"дублирующийся tool_call_id: {call_id}")
+        seen_ids.add(call_id)
+        if isinstance(args_raw, str):
+            try:
+                args_obj = strict_json(args_raw)
+            except ValueError as exc:
+                raise _protocol_error("arguments не является JSON") from exc
+        elif isinstance(args_raw, dict):
+            args_obj = args_raw
+        else:
+            raise _protocol_error("arguments должен быть JSON-строкой или объектом")
+        if not isinstance(args_obj, dict):
+            raise _protocol_error("arguments должен быть JSON-объектом")
+        tool_calls_out.append(
+            {"id": call_id, "name": name, "arguments": cast(JsonObject, args_obj)}
+        )
+    output: JsonObject = {
+        "message": {
+            "role": "assistant",
+            "content": content,
+            "tool_calls": cast(list[JsonValue], tool_calls_out),
+        },
+        "finish_reason": finish_reason,
+    }
+    try:
+        validate_complete_output(output, "output")
+    except (ConfigError, ValueError) as exc:
+        raise _protocol_error(str(exc)) from exc
+    usage = _Usage()
+    usage_raw = parsed.get("usage")
+    if isinstance(usage_raw, dict):
+        try:
+            usage.read(cast(JsonObject, usage_raw))
+        except ServiceError:
+            usage = _Usage(seen=True)
+            for name in _USAGE_COUNTERS:
+                raw_val = usage_raw.get(name)
+                if (
+                    isinstance(raw_val, int)
+                    and not isinstance(raw_val, bool)
+                    and raw_val >= 0
+                ):
+                    setattr(usage, name, raw_val)
+    model = parsed.get("model") if isinstance(parsed.get("model"), str) else None
+    fp = (
+        parsed.get("system_fingerprint")
+        if isinstance(parsed.get("system_fingerprint"), str)
+        else None
+    )
+    return AssemblyResult(
+        output=output,
+        usage=usage.as_object(),
+        observed_model=model,
+        system_fingerprint=fp,
+        reasoning_seen=False,
+        provider_finish_reason=raw_finish,
+        discarded_partial_calls=0,
+    )

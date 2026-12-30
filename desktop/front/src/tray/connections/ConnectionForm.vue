@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {useId, watch} from 'vue';
 import {FEEDBACK_TTL_MS} from '../useActionFeedback';
-import {useCabinetForm} from '../../forms/cabinet';
+import {useCabinetForm} from './connectionForm';
 import {formatError} from '../errors';
 import type {ConnectionRef, ConnectionTransport, ConnectionView} from './types';
 

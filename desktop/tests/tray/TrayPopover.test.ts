@@ -504,4 +504,30 @@ describe('TrayController, TrayPopover, and SettingsWindow', () => {
       delete (globalThis as unknown as {window?: unknown}).window;
     }
   });
+
+  it('renders retry and discard controls for blockedPrompt and retry banner for textPollError', async () => {
+    const mock = makeMockTransport();
+    const controller = new TrayController(mock.transport);
+    await controller.init();
+
+    controller.state.blockedPrompt = {message: 'Не удалось отправить', action: null};
+    const blockedHtml = await renderPopover(controller);
+    expect(blockedHtml).toContain('Не удалось отправить');
+    expect(blockedHtml).toContain('Повторить');
+    expect(blockedHtml).toContain('Сбросить');
+    expect(blockedHtml).not.toContain('disabled');
+
+    controller.state.blockedPrompt = {message: 'Повторяем отправку', action: 'retry'};
+    const busyHtml = await renderPopover(controller);
+    expect(busyHtml).toContain('disabled');
+
+    controller.state.blockedPrompt = null;
+    controller.state.textPollError = 'Сервер временно недоступен';
+    const pollErrHtml = await renderPopover(controller);
+    expect(pollErrHtml).toContain('Не удалось обновить статус ответа.');
+    expect(pollErrHtml).toContain('Сервер временно недоступен');
+    expect(pollErrHtml).toContain('Повторить');
+
+    controller.dispose();
+  });
 });

@@ -19,7 +19,9 @@ impl Sandbox {
     }
 
     fn jam_prefs(&self) -> PathBuf {
-        let temporary = prefs_path(&self.0).with_extension("json.tmp");
+        let path = prefs_path(&self.0);
+        let name = path.file_name().unwrap().to_string_lossy();
+        let temporary = path.with_file_name(format!(".{name}_tmp"));
         fs::create_dir(&temporary).unwrap();
         temporary
     }

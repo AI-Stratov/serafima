@@ -2,13 +2,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 from serafima_plugin_api import ServiceError
 from serafima_plugin_api.context import JsonObject, canonical_json
 
-if TYPE_CHECKING:
-    from .store import SCTurnRow
+from .models import SCTurnRow
 
 TURN_STATUS_TEXT: dict[str, str] = {
     "cancelled": (

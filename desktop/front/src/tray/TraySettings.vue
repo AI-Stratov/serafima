@@ -120,7 +120,6 @@ const sourceErrors = computed(() => {
     jira: unavailable(sources?.jira),
     confluence: unavailable(sources?.confluence),
     voice: unavailable(sources?.voice),
-    telegram: sources?.telegram && 'error' in sources.telegram ? formatError(sources.telegram.error) : undefined,
   };
 });
 

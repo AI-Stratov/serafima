@@ -21,7 +21,6 @@ ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}\Z")
 LOOPBACK_HTTP_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 MAX_TOKEN_BYTES = 16_384
 MAX_REQUEST_ID_CHARS = 128
-_SIDECAR_SUFFIXES = ("-wal", "-shm", "-journal")
 
 
 def resolve_connection_directory(

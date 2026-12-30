@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from importlib.resources import files
 from typing import TYPE_CHECKING, cast
 
 from serafima_plugin_api import ServiceError
 from serafima_plugin_api.context import JsonObject, canonical_json
 from serafima_plugin_sdk import AgentV1Client
+from serafima_plugin_sdk.citations import verify_groundedness
+from .models import SCTurnRow
 from .triggers import (
     canonical_list_bytes,
     canonical_list_text,
@@ -24,15 +25,7 @@ if TYPE_CHECKING:
         ScopedAssistantContextClient,
     )
 
-    from .store import ConversationStore, SCTurnRow
-
-SOURCE_PROMPT = (
-    files("serafima_assistant").joinpath("data", "system.txt").read_text("utf-8")
-).rstrip("\n")
-
-MATERIALIZATION_KEYS = frozenset(
-    {"blocks", "used_source_turn_ids", "prepared_messages", "prepared_sha256"}
-)
+    from .store import ConversationStore
 
 
 def _check_blocks(blocks: list[JsonObject], max_context_chars: int) -> None:
@@ -290,7 +283,6 @@ async def process_turn(
         if cancelled():
             store.finish(conversation_id, turn_id, state="cancelled")
             return view("cancelled")
-        agent = agent_client
         try:
             if isinstance(agent_client, AgentV1Client):
                 output = await agent_client.execute_v1(
@@ -310,7 +302,7 @@ async def process_turn(
                     context,
                 )
             else:
-                output = await agent.execute(
+                output = await agent_client.execute(
                     cast("list[JsonObject]", materialization["prepared_messages"]),
                     context,
                 )
@@ -331,8 +323,6 @@ async def process_turn(
         if cancelled():
             store.finish(conversation_id, turn_id, state="cancelled")
             return view("cancelled")
-        from serafima_plugin_sdk.citations import verify_groundedness
-
         allowed_sources: list[str] = [
             str(msg.get("content") or "")
             for msg in cast("list[JsonObject]", materialization["prepared_messages"])

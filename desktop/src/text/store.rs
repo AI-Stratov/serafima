@@ -107,8 +107,6 @@ fn validate_owner(owner: &ProviderOwner) -> Result<(), String> {
     Ok(())
 }
 
-pub use crate::client_state::DirLock as _DirLockAlias;
-
 pub struct Store {
     path: PathBuf,
     outbox: OutboxFile,

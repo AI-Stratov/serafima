@@ -6,6 +6,7 @@ import hashlib
 
 from serafima_plugin_api import CallContext, JsonObject, ServiceError
 from serafima_plugin_sdk.clients.memory import MemoryLedgerClient
+from serafima_plugin_sdk.contracts._primitives import truncate_ellipsis
 from serafima_plugin_sdk.contracts.memory import MEMORY_RECALL_TAG_PREFIX
 
 from serafima_confluence.connection import ManagedConfluenceConnectionStore
@@ -22,12 +23,7 @@ MAX_MEMORY_EXCERPT_CHARS = 1200
 
 
 def _clip_memory_text(text: str, limit: int = MAX_MEMORY_EXCERPT_CHARS) -> str:
-    cleaned = text.strip()
-    if len(cleaned) <= limit:
-        return cleaned
-    if limit <= 3:
-        return cleaned[:limit]
-    return f"{cleaned[: limit - 3].rstrip()}..."
+    return truncate_ellipsis(text, limit, collapse_whitespace=False)
 
 
 def _build_page_memory_payload(page: JsonObject) -> JsonObject | None:

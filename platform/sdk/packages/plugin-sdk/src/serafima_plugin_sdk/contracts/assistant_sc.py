@@ -12,12 +12,14 @@ from .assistant import (
     _nullable_string,
     _positive_int,
     validate_collect_output,
-    validate_delivery_receipt,
     validate_handoff,
-    validate_target,
     validate_turn_state,
 )
-from .delivery import validate_intent_sha256
+from .delivery import (
+    validate_delivery_receipt,
+    validate_intent_sha256,
+    validate_target,
+)
 from .tools import _nonempty
 
 CONVERSATION_ID_PATTERN = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")

@@ -12,6 +12,7 @@ from typing import cast
 
 from serafima_plugin_api import CallContext, JsonObject, JsonValue, ServiceError
 from serafima_plugin_sdk.clients.memory import MemoryEngineClient, MemoryLedgerClient
+from serafima_plugin_sdk.contracts._primitives import truncate_ellipsis
 from serafima_plugin_sdk.contracts.memory import (
     contains_recall_tag as _contains_recall_tag,
 )
@@ -108,12 +109,11 @@ class RuntimeMailCalendarSettings:
 
 
 def _sanitize_text(text: str, max_chars: int) -> str:
-    cleaned = text.replace("\u2014", "-").replace("\u2013", "-").strip()
-    if len(cleaned) <= max_chars:
-        return cleaned
-    if max_chars <= 3:
-        return cleaned[:max_chars]
-    return f"{cleaned[: max_chars - 3].rstrip()}..."
+    return truncate_ellipsis(
+        text.replace("\u2014", "-").replace("\u2013", "-"),
+        max_chars,
+        collapse_whitespace=False,
+    )
 
 
 def _calendar_dedupe_key(uid: str, start_iso: str) -> str:

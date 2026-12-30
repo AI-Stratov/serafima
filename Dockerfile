@@ -29,6 +29,7 @@ COPY product/composition /app/product/composition
 COPY product/data /app/product/data
 COPY product/ops /app/product/ops
 COPY product/serve_personal_assistant.py /app/product/serve_personal_assistant.py
+COPY product/settings.py /app/product/settings.py
 COPY product/VERSION /app/product/VERSION
 
 RUN pip install --no-cache-dir --no-deps --no-build-isolation \

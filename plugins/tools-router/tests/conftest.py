@@ -49,9 +49,10 @@ class Env:
         None,
     )
 
-    def __init__(self, state_dir, providers, bindings=None):
+    def __init__(self, state_dir, providers, bindings=None, unavailable=()):
         self.state_dir = state_dir
         self.providers = providers
+        self.unavailable = set(unavailable)
         self.bindings = (
             bindings
             if bindings is not None
@@ -75,6 +76,48 @@ class Env:
             }
         )
 
+    def availability(self):
+        return SimpleNamespace(
+            to_json=lambda: {
+                "areas": [
+                    {
+                        "area_id": row.name,
+                        "status": (
+                            "unavailable"
+                            if row.name in self.unavailable
+                            else "available"
+                        ),
+                    }
+                    for row in self.providers.values()
+                ],
+                "instances": [
+                    {
+                        "instance_id": row.name,
+                        "area_id": row.name,
+                        "status": (
+                            "unavailable"
+                            if row.name in self.unavailable
+                            else "available"
+                        ),
+                    }
+                    for row in self.providers.values()
+                ],
+            }
+        )
+
+
+def provider_config(providers, *, optional=False):
+    return {
+        "providers": [
+            {
+                "alias": alias,
+                "optional": optional,
+                "tool_names": [row.tools[0]["name"]] if row.tools else ["tool_a"],
+            }
+            for alias, row in providers.items()
+        ]
+    }
+
 
 @pytest.fixture
 def rig(tmp_path):
@@ -82,7 +125,10 @@ def rig(tmp_path):
     b = Provider("gitlab", [spec("gitlab_mr_analyze")])
     env = Env(tmp_path, {"report": a, "gitlab": b})
     return SimpleNamespace(
-        plugin=create({"providers": ["report", "gitlab"]}, env), env=env, a=a, b=b
+        plugin=create(provider_config({"report": a, "gitlab": b}), env),
+        env=env,
+        a=a,
+        b=b,
     )
 
 

@@ -6,7 +6,10 @@ import hashlib
 import re
 from collections.abc import Mapping, Sequence
 
-from serafima_plugin_sdk.contracts.memory import MEMORY_RECALL_TAG_PREFIX
+from serafima_plugin_sdk.contracts.memory import (
+    MEMORY_RECALL_TAG_PREFIX,
+    extract_entity_tuples,
+)
 from serafima_plugin_sdk.contracts.memory import (  # noqa: F401
     strip_invisible_unicode as strip_invisible_unicode,
 )
@@ -50,14 +53,6 @@ _SECRET_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
         r"\1\2[MASKED_SECRET]\4",
     ),
 )
-
-_JIRA_ISSUE_RE = re.compile(r"(?<![A-Z0-9])([A-Z][A-Z0-9]{1,15}-\d+)\b")
-_CANONICAL_REF_RE = re.compile(
-    r"(?<![A-Za-z0-9_])(repo|service|issue|mr|pr):([A-Za-z0-9][A-Za-z0-9._/-]{0,127})"
-)
-_GITLAB_MR_URL_RE = re.compile(r"https?://[^\s/]+/([^\s?#]+?)/-/merge_requests/(\d+)\b")
-_GITHUB_PR_URL_RE = re.compile(r"https?://[^\s/]+/([^/\s]+/[^/\s]+)/pull/(\d+)\b")
-_MR_BANG_RE = re.compile(r"(?<![A-Za-z0-9])!(\d{1,8})\b")
 
 
 def mask_secrets(text: str) -> tuple[str, list[str]]:
@@ -124,21 +119,7 @@ def extract_entity_refs(
         add(item["type"], item["id"], item.get("raw", item["id"]))
 
     for text in (source_uri, external_id, body_raw):
-        if not text:
-            continue
-        for match in _CANONICAL_REF_RE.finditer(text):
-            add(match.group(1), match.group(2), match.group(0))
-        for match in _JIRA_ISSUE_RE.finditer(text):
-            add("issue", match.group(1), match.group(1))
-        for match in _GITLAB_MR_URL_RE.finditer(text):
-            repo, mr_iid = match.group(1), match.group(2)
-            add("repo", repo, repo)
-            add("mr", f"{repo}!{mr_iid}", f"!{mr_iid}")
-        for match in _GITHUB_PR_URL_RE.finditer(text):
-            repo, pr_num = match.group(1), match.group(2)
-            add("repo", repo, repo)
-            add("pr", f"{repo}#{pr_num}", f"#{pr_num}")
-        for match in _MR_BANG_RE.finditer(text):
-            add("mr", match.group(1), f"!{match.group(1)}")
+        for etype, eid, raw in extract_entity_tuples(text):
+            add(etype, eid, raw)
 
     return refs

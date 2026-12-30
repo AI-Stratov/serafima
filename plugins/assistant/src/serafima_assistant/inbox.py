@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from typing import cast
+from collections.abc import Callable
+from typing import TypeVar, cast
 
 from serafima_plugin_api import ConfigError, ServiceError
 from serafima_plugin_api.context import JsonObject, json_copy
@@ -13,8 +14,10 @@ from serafima_plugin_sdk import (
 
 from .store import ConversationStore, StoreError
 
+_T = TypeVar("_T")
 
-def store_call(fn):
+
+def store_call(fn: Callable[[], _T]) -> _T:
     try:
         return fn()
     except StoreError as exc:

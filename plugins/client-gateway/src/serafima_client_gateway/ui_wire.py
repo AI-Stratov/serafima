@@ -9,17 +9,21 @@ from serafima_plugin_api import ConfigError, ServiceError
 from serafima_plugin_api.context import JsonObject, canonical_json
 from starlette.websockets import WebSocket
 
+from serafima_plugin_sdk.credential_v2 import FEATURE_PREFIX, CredentialV2
+
 from .config import GatewayConfig, is_id
-from .credential_v2 import FEATURE_PREFIX, CredentialV2
-from .session import SessionSocket, spawn_rpc
-from .wire import (
+from .session import (
     CLOSE_PROTOCOL_ERROR,
-    CLOSE_TOO_BIG,
-    CLOSE_UNSUPPORTED_DATA,
+    SessionSocket,
+    cancel_inflight,
+    decode_ws_json_frame,
+    spawn_rpc,
+    track_inflight,
+)
+from .wire import (
     MAX_INFLIGHT,
-    PROTOCOL,
     OUTCOMES_PROTOCOL,
-    REQUEST_CAP,
+    PROTOCOL,
 )
 
 if TYPE_CHECKING:
@@ -30,7 +34,6 @@ UI_WS_PATH = "/ui/v1/ws"
 CATALOG_CAP = 8 * 1024 * 1024
 ALLOWED_PUSH_TOPICS = frozenset({"suggestions.feed", "text.stream"})
 CredentialHandler = Callable[[str, JsonObject], Awaitable[JsonObject]]
-DirectoryHandler = Callable[[JsonObject], Awaitable[JsonObject]]
 
 
 class PushHub:
@@ -123,9 +126,7 @@ def d_hello(config: GatewayConfig, protocol: str = PROTOCOL) -> JsonObject:
     }
 
 
-def build_ui_hello(
-    server_id: str, text_hello: JsonObject | None, *, directory_enabled: bool = False
-) -> JsonObject:
+def build_ui_hello(server_id: str, text_hello: JsonObject | None) -> JsonObject:
 
     if text_hello is not None and text_hello.get("server_id") != server_id:
         raise ConfigError("text_hello.server_id расходится с server_id UI handshake")
@@ -140,10 +141,6 @@ def build_ui_hello(
         if version is None:
             raise ConfigError("text_hello.protocol не поддерживается")
         features.append(version)
-        if directory_enabled:
-            features.append("text.directory.v1")
-    elif directory_enabled:
-        raise ConfigError("Каталог разговоров требует текстовый канал")
     return {
         "type": "hello",
         "protocol": UI_PROTOCOL,
@@ -166,7 +163,6 @@ class UiSession:
         conversations: tuple = (),
         credential_handler: CredentialHandler | None = None,
         credential_v2: CredentialV2 | None = None,
-        directory_handler: DirectoryHandler | None = None,
         push_hub: PushHub | None = None,
     ) -> None:
         self._socket = SessionSocket(websocket)
@@ -184,7 +180,6 @@ class UiSession:
         self._conversations = conversations
         self._credential_handler = credential_handler
         self._credential_v2 = credential_v2
-        self._directory_handler = directory_handler
         self._push_hub = push_hub
         self._inflight: dict[str, asyncio.Task[None]] = {}
 
@@ -235,10 +230,7 @@ class UiSession:
             await self._cancel_inflight()
 
     async def _send_hello(self) -> None:
-        if self._directory_handler is not None:
-            directory = await self._directory_handler({})
-            self._hello = {**self._hello, "text_hello": directory["hello"]}
-        elif self._ensure_alias is not None:
+        if self._ensure_alias is not None:
             for conversation in self._conversations:
                 await self._env.call(
                     self._ensure_alias,
@@ -248,25 +240,12 @@ class UiSession:
         await self._send_text(canonical_json(self._hello))
 
     async def _accept_frame(self, message: dict) -> bool:
-        if self._socket.closed:
+        decoded = await decode_ws_json_frame(self._socket, message)
+        if decoded is None:
             return True
-        raw = message.get("bytes")
-        text = message.get("text")
-        if isinstance(text, list):
-            text = "".join(cast("list[str]", text))
-        if raw is not None or not isinstance(text, str):
-            await self._close(CLOSE_UNSUPPORTED_DATA, "binary frame")
-            return True
-        if len(text.encode("utf-8")) > REQUEST_CAP:
-            await self._close(CLOSE_TOO_BIG, "request exceeds 64KiB")
-            return True
-        try:
-            frame = json.loads(text)
-        except ValueError:
-            frame = None
+        frame, text = decoded
         if (
-            not isinstance(frame, dict)
-            or set(frame) != {"rpc_id", "op", "input"}
+            set(frame) != {"rpc_id", "op", "input"}
             or not is_id(frame["rpc_id"])
             or not isinstance(frame["op"], str)
             or not isinstance(frame["input"], dict)
@@ -298,19 +277,12 @@ class UiSession:
                 rpc_id, cast("str", frame["op"]), cast("JsonObject", frame["input"])
             ),
         )
-        self._inflight[rpc_id] = task
-        task.add_done_callback(lambda done: self._inflight.pop(rpc_id, None))
+        track_inflight(self._inflight, rpc_id, task)
         return False
 
     async def _handle(self, rpc_id: str, op: str, payload: JsonObject) -> None:
         try:
-            if op == "text.directory":
-                if self._directory_handler is None:
-                    raise ServiceError(
-                        "unsupported", "Каталог разговоров недоступен", {}
-                    )
-                result = await self._directory_handler(payload)
-            elif op == "text":
+            if op == "text":
                 if self._dispatch_alias is None:
                     raise ServiceError(
                         "unsupported", "text group не настроен в этом gateway", {}
@@ -395,7 +367,4 @@ class UiSession:
         await self._socket.close(code, reason)
 
     async def _cancel_inflight(self) -> None:
-        tasks = list(self._inflight.values())
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+        await cancel_inflight(self._inflight)

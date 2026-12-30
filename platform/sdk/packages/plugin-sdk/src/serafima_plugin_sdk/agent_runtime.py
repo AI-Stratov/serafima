@@ -1,0 +1,150 @@
+"""Shared zero-dependency protocol helpers for agent execution engines."""
+
+from __future__ import annotations
+
+import json
+from typing import cast
+
+from serafima_plugin_api import ConfigError, ServiceError
+from serafima_plugin_api.context import JsonObject, json_copy
+
+from .contracts.agent import validate_execute_output
+
+AGENT_LIMIT_KEYS = ("max_model_calls", "max_tool_calls", "max_output_tokens")
+UNAVAILABLE_NOTICE = (
+    "Некоторые возможности сейчас недоступны. "
+    "Не считай работу или внешний эффект подтверждёнными."
+)
+
+
+def parse_agent_limits(config: JsonObject) -> dict[str, int]:
+    if not isinstance(config, dict):
+        raise ConfigError("config должен быть объектом")
+    unknown = sorted(set(config) - set(AGENT_LIMIT_KEYS))
+    if unknown:
+        raise ConfigError(f"неизвестные ключи config: {', '.join(unknown)}")
+    missing = sorted(set(AGENT_LIMIT_KEYS) - set(config))
+    if missing:
+        raise ConfigError(f"отсутствуют ключи config: {', '.join(missing)}")
+    limits: dict[str, int] = {}
+    for key in AGENT_LIMIT_KEYS:
+        value = config[key]
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            raise ConfigError(f"config.{key} должен быть положительным целым числом")
+        limits[key] = value
+    return limits
+
+
+def copy_history(messages: list[JsonObject]) -> list[JsonObject]:
+    return [json_copy(item) for item in messages]
+
+
+def history_call_ids(messages: list[JsonObject]) -> list[str]:
+    ids: list[str] = []
+    for item in messages:
+        if item.get("role") == "assistant":
+            for call in cast("list[JsonObject]", item.get("tool_calls", [])):
+                ids.append(cast(str, call["id"]))
+    return ids
+
+
+def tool_result_json(result: JsonObject) -> str:
+    return json.dumps(result, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def extract_stream_target(envelope: JsonObject | None) -> JsonObject | None:
+    if not isinstance(envelope, dict) or envelope.get("kind") != "conversation":
+        return None
+    conv_ref = envelope.get("conversation_ref")
+    turn_id = envelope.get("turn_id")
+    if isinstance(conv_ref, dict):
+        conv_id = conv_ref.get("conversation_id")
+        if (
+            isinstance(conv_id, str)
+            and conv_id
+            and isinstance(turn_id, str)
+            and turn_id
+        ):
+            return {"conversation_id": conv_id, "turn_id": turn_id}
+    return None
+
+
+def prepare_agent_catalog(
+    messages: list[JsonObject], catalog: JsonObject
+) -> tuple[list[JsonObject], list[JsonObject], list[str], list[str]]:
+    tools = cast("list[JsonObject]", catalog["tools"])
+    unavailable = sorted(
+        {
+            cast(str, name)
+            for provider in cast("list[JsonObject]", catalog.get("providers", []))
+            if provider["status"] == "unavailable"
+            for name in cast("list[str]", provider["tool_names"])
+        }
+    )
+    prepared = copy_history(messages)
+    if unavailable:
+        if prepared and prepared[0]["role"] == "system":
+            prepared[0]["content"] = (
+                cast(str, prepared[0]["content"]) + "\n\n" + UNAVAILABLE_NOTICE
+            )
+        else:
+            prepared.insert(0, {"role": "system", "content": UNAVAILABLE_NOTICE})
+    names: list[str] = []
+    seen: set[str] = set()
+    for spec in tools:
+        name = cast(str, spec["name"])
+        if name in seen:
+            raise ServiceError(
+                "tools_protocol_error", f"дубликат имени инструмента: {name}", {}
+            )
+        seen.add(name)
+        names.append(name)
+    for name in unavailable:
+        if name not in seen:
+            seen.add(name)
+            names.append(name)
+    return prepared, tools, names, unavailable
+
+
+def preflight_tool_batch(
+    batch: list[JsonObject],
+    names: set[str],
+    used_ids: set[str],
+    remaining: int,
+) -> None:
+    for item in batch:
+        name = cast(str, item["name"])
+        if name not in names:
+            raise ServiceError(
+                "model_protocol_error", f"неизвестный инструмент: {name}", {}
+            )
+        call_id = cast(str, item["id"])
+        if call_id in used_ids:
+            raise ServiceError(
+                "model_protocol_error", f"повтор tool_call_id: {call_id}", {}
+            )
+        used_ids.add(call_id)
+    if len(batch) > remaining:
+        raise ServiceError(
+            "agent_tool_limit",
+            f"batch из {len(batch)} вызовов превышает остаток tools.call: {remaining}",
+            {},
+        )
+
+
+def unavailable_tool_result() -> JsonObject:
+    return {
+        "status": "error",
+        "code": "unavailable",
+        "message": "Возможность временно недоступна",
+    }
+
+
+def finalize_execute_output(
+    output: JsonObject, input_ids: set[str] | list[str]
+) -> JsonObject:
+    try:
+        validate_execute_output(output, "output", used_ids=set(input_ids))
+    except ConfigError as exc:
+        raise ServiceError("agent_protocol_error", str(exc), {}) from exc
+    return output

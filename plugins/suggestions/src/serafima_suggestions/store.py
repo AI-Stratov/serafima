@@ -56,6 +56,7 @@ class SuggestionsStore:
                     updated_at TEXT NOT NULL,
                     expires_at TEXT,
                     snoozed_until TEXT,
+                    meeting_json TEXT,
                     close_reason TEXT,
                     UNIQUE(dedupe_key, revision_key)
                 )
@@ -151,11 +152,7 @@ class SuggestionsStore:
             )
 
     def lookup_request(self, request_id: str) -> JsonObject:
-        conn = self._require()
-        exists, _, receipt = self._receipts.lookup(conn, request_id)
-        if not exists or receipt is None:
-            return {"status": "unknown", "request_id": request_id}
-        return receipt
+        return self._receipts.lookup_or_unknown(self._require(), request_id)
 
     def publish(self, request: PublishRequest) -> tuple[JsonObject, bool]:
         meeting_json = (

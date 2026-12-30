@@ -461,15 +461,29 @@ body {
   cursor: not-allowed;
 }
 
-.tray-btn--primary {
+.tray-btn--primary,
+.tray-btn--vault {
   background: var(--cta);
   border-color: var(--cta);
   color: var(--on-cta);
 }
 
-.tray-btn--primary:hover:not(:disabled) {
+.tray-btn--primary:hover:not(:disabled),
+.tray-btn--vault:hover:not(:disabled) {
   filter: brightness(1.06);
   background: var(--cta);
+}
+
+.tray-btn--sm {
+  min-height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.tray-card-meta {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--meta);
 }
 
 .tray-btn--ghost {

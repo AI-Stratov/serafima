@@ -18,6 +18,7 @@ from serafima_plugin_sdk.contracts.memory import (
     generate_uuidv7,
     validate_memory_unit,
 )
+from serafima_plugin_sdk.contracts.memory import REDACTED_MARKER
 from serafima_plugin_sdk.sqlite_store import (
     CommandReceiptStore,
     immediate_transaction,
@@ -28,8 +29,6 @@ from serafima_memory_ledger.sanitize import (
     canonical_content_hash,
     compute_idempotency_key,
 )
-
-REDACTED_MARKER = "[REDACTED]"
 
 
 class MemoryLedgerStore:
@@ -855,8 +854,4 @@ class MemoryLedgerStore:
         return self.get_cursor(engine_id)
 
     def lookup_request(self, request_id: str) -> JsonObject:
-        conn = self._require()
-        exists, _, receipt = self._receipts.lookup(conn, request_id)
-        if not exists or receipt is None:
-            return {"status": "unknown", "request_id": request_id}
-        return receipt
+        return self._receipts.lookup_or_unknown(self._require(), request_id)

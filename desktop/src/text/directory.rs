@@ -1,11 +1,9 @@
 use std::fs::symlink_metadata;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::client_state::atomic_write;
-use crate::fs_guard;
 
 use super::config::TextConfig;
 use super::wire::{Hello, MODELS_PROTOCOL, OUTCOMES_PROTOCOL};
@@ -71,30 +69,12 @@ impl DirectoryCache {
     }
 
     fn load(&self) -> Result<Option<Hello>, &'static str> {
-        let metadata = match symlink_metadata(&self.path) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(_) => return Err("metadata_unavailable"),
+        let Some(image) = crate::client_state::read_state_file(&self.path, MAX_BYTES)
+            .map_err(|_| "read_unavailable")?
+        else {
+            return Ok(None);
         };
-        if !fs_guard::is_owned_regular(&metadata) {
-            return Err("not_regular_file");
-        }
-        if metadata.len() > MAX_BYTES {
-            return Err("file_too_large");
-        }
-        let file = fs_guard::open_nofollow_read(&self.path).map_err(|_| "read_unavailable")?;
-        let opened = file.metadata().map_err(|_| "metadata_unavailable")?;
-        if !fs_guard::same_file_identity(&opened, &metadata) {
-            return Err("file_changed");
-        }
-        let mut raw = Vec::new();
-        file.take(MAX_BYTES + 1)
-            .read_to_end(&mut raw)
-            .map_err(|_| "read_unavailable")?;
-        if raw.len() as u64 > MAX_BYTES {
-            return Err("file_too_large");
-        }
-        let stored: DirectoryFile = serde_json::from_slice(&raw).map_err(|_| "invalid_json")?;
+        let stored: DirectoryFile = serde_json::from_slice(&image.bytes).map_err(|_| "invalid_json")?;
         if stored.version != 1 {
             return Err("unsupported_version");
         }

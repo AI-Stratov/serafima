@@ -3,7 +3,6 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 pub const ENV_VAR: &str = "SERAFIMA_UI_CONFIG";
-const DEFAULT_PROFILE_ID: &str = "personal-assistant";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -30,38 +29,6 @@ pub struct UiConfig {
 }
 
 impl UiConfig {
-    pub fn from_env() -> Result<Option<UiConfig>, String> {
-        match std::env::var(ENV_VAR) {
-            Err(std::env::VarError::NotPresent) => Ok(None),
-            Err(std::env::VarError::NotUnicode(_)) => Err(format!("{ENV_VAR}: не unicode")),
-            Ok(raw) if raw.trim().is_empty() => Err(format!("{ENV_VAR}: пустая")),
-            Ok(raw) => Self::load(Path::new(&raw)).map(Some),
-        }
-    }
-
-    pub fn load(path: &Path) -> Result<UiConfig, String> {
-        let file = Self::parse_file(path)?;
-        let compiled = compiled_profile_id()?;
-        if file.product_profile_id != compiled {
-            return Err(format!(
-                "product_profile_id: '{}' нет в compiled registry (ожидался '{}')",
-                file.product_profile_id, compiled
-            ));
-        }
-        Self::build(file)
-    }
-
-    pub fn load_for_product(path: &Path, profile_id: &str) -> Result<UiConfig, String> {
-        let file = Self::parse_file(path)?;
-        if file.product_profile_id != profile_id {
-            return Err(format!(
-                "product_profile_id: '{}' не совпадает с product identity ('{}')",
-                file.product_profile_id, profile_id
-            ));
-        }
-        Self::build(file)
-    }
-
     pub fn load_for_tray(path: &Path) -> Result<UiConfig, String> {
         let file = Self::parse_file(path)?;
         Self::build(file)
@@ -124,17 +91,6 @@ fn check_path(raw: &str, what: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn compiled_profile_id() -> Result<String, String> {
-    Ok(DEFAULT_PROFILE_ID.to_string())
-}
-
-pub fn text_mode_selected() -> bool {
-    match std::env::var("SERAFIMA_TEXT_CONFIG") {
-        Ok(raw) => !raw.trim().is_empty(),
-        Err(_) => false,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -146,7 +102,7 @@ mod tests {
         let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let path = dir.join(format!("{seq}.json"));
         std::fs::write(&path, json).unwrap();
-        UiConfig::load(&path)
+        UiConfig::load_for_tray(&path)
     }
 
     const VALID: &str = r#"{"server_id":"srv","url":"wss://host/ws","fingerprint":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","token_file":"/tmp/t","data_dir":"/tmp/d","product_profile_id":"product-profile"}"#;
@@ -177,12 +133,6 @@ mod tests {
     }
 
     #[test]
-    fn unknown_profile_id_is_rejected() {
-        let bad = VALID.replace("product-profile", "another-product");
-        assert!(write_config(&bad).unwrap_err().contains("compiled registry"));
-    }
-
-    #[test]
     fn rejections() {
         for bad in [
             r#"{"server_id":"srv"}"#,
@@ -194,28 +144,6 @@ mod tests {
         ] {
             assert!(write_config(bad).is_err(), "{bad}");
         }
-    }
-
-    #[test]
-    fn text_mode_selected_reads_env() {
-        unsafe { std::env::set_var("SERAFIMA_TEXT_CONFIG", "/tmp/x.json") };
-        assert!(text_mode_selected());
-        unsafe { std::env::set_var("SERAFIMA_TEXT_CONFIG", "  ") };
-        assert!(!text_mode_selected());
-        unsafe { std::env::remove_var("SERAFIMA_TEXT_CONFIG") };
-        assert!(!text_mode_selected());
-    }
-
-    #[test]
-    fn load_for_product_matches_explicit_profile() {
-        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let dir = std::env::temp_dir().join(format!("ui-config-product-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let path = dir.join(format!("{seq}.json"));
-        std::fs::write(&path, VALID).unwrap();
-        assert!(UiConfig::load_for_product(&path, "product-profile").is_ok());
-        assert!(UiConfig::load_for_product(&path, "ui-base").is_err());
     }
 
     #[test]

@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from serafima_plugin_api import ConfigError, ServiceError
-from serafima_plugin_api.context import CallContext, JsonObject, json_copy
+from serafima_plugin_api.context import CallContext, JsonObject
 
 from ..contracts.tools import (
     validate_call_input,
@@ -12,6 +12,7 @@ from ..contracts.tools import (
     validate_list_v1_input,
     validate_tool_result,
 )
+from ._service import call
 
 if TYPE_CHECKING:
     from . import Caller
@@ -42,17 +43,14 @@ class ToolsClient:
             "arguments": arguments,
             "tool_call_id": tool_call_id,
         }
-        try:
-            validate_call_input(payload, "input")
-            outbound = json_copy(payload)
-        except (ConfigError, ValueError) as exc:
-            raise ServiceError("bad_request", str(exc), {}) from exc
-        result = await self._call_caller(outbound, context)
-        try:
-            validate_tool_result(result, "output")
-        except ConfigError as exc:
-            raise ServiceError("tools_protocol_error", str(exc), {}) from exc
-        return result
+        return await call(
+            self._call_caller,
+            payload,
+            context,
+            validate_call_input,
+            validate_tool_result,
+            "tools_protocol_error",
+        )
 
 
 class ToolsV1Client:
@@ -66,17 +64,14 @@ class ToolsV1Client:
         context: CallContext | None = None,
     ) -> JsonObject:
         payload: JsonObject = {"invocation_context": invocation_context}
-        try:
-            validate_list_v1_input(payload, "input")
-            outbound = json_copy(payload)
-        except (ConfigError, ValueError) as exc:
-            raise ServiceError("bad_request", str(exc), {}) from exc
-        result = await self._list_caller(outbound, context)
-        try:
-            validate_list_output(result, "output")
-        except ConfigError as exc:
-            raise ServiceError("tools_protocol_error", str(exc), {}) from exc
-        return result
+        return await call(
+            self._list_caller,
+            payload,
+            context,
+            validate_list_v1_input,
+            validate_list_output,
+            "tools_protocol_error",
+        )
 
     async def call_v1(
         self,
@@ -92,14 +87,11 @@ class ToolsV1Client:
             "tool_call_id": tool_call_id,
             "invocation_context": invocation_context,
         }
-        try:
-            validate_call_v1_input(payload, "input")
-            outbound = json_copy(payload)
-        except (ConfigError, ValueError) as exc:
-            raise ServiceError("bad_request", str(exc), {}) from exc
-        result = await self._call_caller(outbound, context)
-        try:
-            validate_tool_result(result, "output")
-        except ConfigError as exc:
-            raise ServiceError("tools_protocol_error", str(exc), {}) from exc
-        return result
+        return await call(
+            self._call_caller,
+            payload,
+            context,
+            validate_call_v1_input,
+            validate_tool_result,
+            "tools_protocol_error",
+        )

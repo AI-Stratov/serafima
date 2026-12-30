@@ -38,10 +38,10 @@ use super::transport::ConnectionEvent;
 
 pub use commands::{
     ActionGateInput, SavePrefsInput, build_action_gate_request, ui_tray_action_gate, ui_tray_clear_diagnostics,
-    ui_tray_diagnostics, ui_tray_feed, ui_tray_feedback, ui_tray_gitlab_react, ui_tray_hide, ui_tray_hide_settings,
-    ui_tray_mutate, ui_tray_open_settings, ui_tray_open_url, ui_tray_record_diagnostic, ui_tray_rule_toggle,
-    ui_tray_rule_upsert, ui_tray_rules_list, ui_tray_save_prefs, ui_tray_set_pinned, ui_tray_set_quiet,
-    ui_tray_set_widget_visible, ui_tray_show_popover, ui_tray_source_comment, ui_tray_state,
+    ui_tray_diagnostics, ui_tray_feed, ui_tray_feedback, ui_tray_hide, ui_tray_hide_settings, ui_tray_mutate,
+    ui_tray_open_settings, ui_tray_open_url, ui_tray_record_diagnostic, ui_tray_rule_toggle, ui_tray_rule_upsert,
+    ui_tray_rules_list, ui_tray_save_prefs, ui_tray_set_pinned, ui_tray_set_quiet, ui_tray_set_widget_visible,
+    ui_tray_show_popover, ui_tray_state,
 };
 pub use connections::{
     ConnectionRef, ConnectionsCatalog, ui_tray_connection_apply, ui_tray_connection_read, ui_tray_connections_list,
@@ -348,8 +348,6 @@ pub fn run(controller: Controller, context: ::tauri::Context<::tauri::Wry>) -> R
             work_sources::ui_tray_telegram_check,
             work_sources::ui_tray_telegram_poll,
             commands::ui_tray_action_gate,
-            commands::ui_tray_source_comment,
-            commands::ui_tray_gitlab_react,
             themes::ui_tray_themes_list,
             themes::ui_tray_theme_import,
             themes::ui_tray_theme_delete,
@@ -360,13 +358,11 @@ pub fn run(controller: Controller, context: ::tauri::Context<::tauri::Wry>) -> R
             memory::ui_tray_memory_apply,
             memory::ui_tray_memory_status,
             text_commands::ui_text_snapshot,
-            text_commands::ui_text_directory_refresh,
             text_commands::ui_text_submit,
             text_commands::ui_text_cancel,
             text_commands::ui_text_read,
             text_commands::ui_text_retry,
             text_commands::ui_text_discard,
-            text_commands::ui_text_subscribe,
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]

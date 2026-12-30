@@ -114,7 +114,7 @@ async def test_end_to_end_text_stop() -> None:
     assert diag.first_content_ms is not None
     assert diag.total_ms is not None
     assert diag.request_elapsed_ms is not None
-    assert diag.error_code is None and diag.stage is None
+    assert diag.error_code is None
     assert [kind for kind, _ in events] == ["model.request", "model.response"]
     assert set(events[0][1]) == {
         "endpoint_url",
@@ -632,10 +632,7 @@ async def test_stream_on_delta_emits_incremental_chunks() -> None:
 
 
 def test_parse_json_completion_extracts_cached_and_reasoning_tokens() -> None:
-    from serafima_model_openai_compat.client import (
-        CallDiagnostics,
-        _assemble_json_completion,
-    )
+    from serafima_model_openai_compat.response import assemble_json_completion
 
     raw = json.dumps(
         {
@@ -656,15 +653,7 @@ def test_parse_json_completion_extracts_cached_and_reasoning_tokens() -> None:
             },
         }
     ).encode("utf-8")
-    res = _assemble_json_completion(
-        raw,
-        CallDiagnostics(
-            endpoint_url="https://example.invalid/v1/chat/completions",
-            requested_alias="gpt-test",
-            wire_body={},
-            request_sha256="",
-        ),
-    )
+    res = assemble_json_completion(raw)
     assert res.usage == {
         "prompt_tokens": 100,
         "completion_tokens": 40,

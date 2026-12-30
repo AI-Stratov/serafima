@@ -6,29 +6,26 @@ from collections.abc import Awaitable, Callable
 from typing import cast
 
 from serafima_plugin_api import CallContext, JsonObject, PluginEnv
-from serafima_plugin_sdk import has_binding, load_ui_package
+from serafima_plugin_sdk import load_ui_package
 from serafima_plugin_sdk.tools_provider import ToolProviderRouter
 
 from serafima_suggestions.contracts import parse_config
-from serafima_suggestions.service import (
-    MemoryAppendCaller,
-    RuleUpsertCaller,
-    SuggestionsService,
-)
+from serafima_suggestions.service import SuggestionsService
 from serafima_suggestions.store import SuggestionsStore
 
 FeedPushCaller = Callable[[JsonObject, CallContext | None], Awaitable[JsonObject]]
 
 _PACKAGE = "serafima_suggestions"
 _MANIFEST = "resources/ui.toml"
+MAX_FEED_LIMIT = 10
 _TOOL_SPECS: tuple[JsonObject, ...] = (
     {
         "name": "suggestions_feed_read",
-        "description": "Прочитать текущую ленту активных карточек саджешенов (GitLab MR и Jira), фоновые задачи и статус тихого режима.",
+        "description": "Прочитать текущую ленту активных карточек саджешенов, фоновые задачи и статус тихого режима.",
         "input_schema": {
             "type": "object",
             "properties": {
-                "limit": {"type": "integer", "minimum": 1, "maximum": 10},
+                "limit": {"type": "integer", "minimum": 1, "maximum": MAX_FEED_LIMIT},
             },
             "required": [],
             "additionalProperties": False,
@@ -82,7 +79,9 @@ class SuggestionsPlugin:
         if self._feed_push is None:
             return
         try:
-            snapshot = self._service.feed({"limit": 10}) if feed is None else feed
+            snapshot = (
+                self._service.feed({"limit": MAX_FEED_LIMIT}) if feed is None else feed
+            )
             await self._feed_push(
                 {"topic": "suggestions.feed", "payload": snapshot},
                 None,
@@ -110,9 +109,9 @@ class SuggestionsPlugin:
     async def _task(
         self, payload: JsonObject, context: CallContext | None
     ) -> JsonObject:
-        before = self._service.feed({"limit": 10})
+        before = self._service.feed({"limit": MAX_FEED_LIMIT})
         res = self._service.update_task(payload)
-        after = self._service.feed({"limit": 10})
+        after = self._service.feed({"limit": MAX_FEED_LIMIT})
         if after != before:
             await self._notify_feed_push(after)
         return res
@@ -125,9 +124,9 @@ class SuggestionsPlugin:
     async def _mutate(
         self, payload: JsonObject, context: CallContext | None
     ) -> JsonObject:
-        before = self._service.feed({"limit": 10})
+        before = self._service.feed({"limit": MAX_FEED_LIMIT})
         res = self._service.mutate(payload)
-        after = self._service.feed({"limit": 10})
+        after = self._service.feed({"limit": MAX_FEED_LIMIT})
         if after != before:
             await self._notify_feed_push(after)
         return res
@@ -145,9 +144,9 @@ class SuggestionsPlugin:
     async def _set_quiet(
         self, payload: JsonObject, context: CallContext | None
     ) -> JsonObject:
-        before = self._service.feed({"limit": 10})
+        before = self._service.feed({"limit": MAX_FEED_LIMIT})
         res = self._service.set_quiet(payload)
-        after = self._service.feed({"limit": 10})
+        after = self._service.feed({"limit": MAX_FEED_LIMIT})
         if after != before:
             await self._notify_feed_push(after)
         return res
@@ -175,46 +174,19 @@ class SuggestionsPlugin:
 
 
 def create(config: JsonObject, env: PluginEnv) -> SuggestionsPlugin:
+    from serafima_plugin_sdk.bindings import optional_caller
+
     parsed = parse_config(config)
     store = SuggestionsStore(env.state_dir)
-    rule_upsert: RuleUpsertCaller | None = None
-    feed_push: FeedPushCaller | None = None
-    memory_append: MemoryAppendCaller | None = None
-
-    if has_binding(env, "company_context_upsert"):
-
-        async def upsert(
-            payload: JsonObject, context: CallContext | None
-        ) -> JsonObject:
-            return await env.call("company_context_upsert", payload, context)
-
-        rule_upsert = upsert
-
-    if has_binding(env, "feed_push"):
-
-        async def push(payload: JsonObject, context: CallContext | None) -> JsonObject:
-            return await env.call("feed_push", payload, context)
-
-        feed_push = push
-
-    if has_binding(env, "memory_append"):
-
-        async def append_memory(
-            payload: JsonObject, context: CallContext | None
-        ) -> JsonObject:
-            return await env.call("memory_append", payload, context)
-
-        memory_append = append_memory
-
     service = SuggestionsService(
         parsed,
         store,
-        rule_upsert=rule_upsert,
-        memory_append=memory_append,
+        rule_upsert=optional_caller(env, "company_context_upsert"),
+        memory_append=optional_caller(env, "memory_append"),
     )
     return SuggestionsPlugin(
         service,
         store,
         env,
-        feed_push=feed_push,
+        feed_push=optional_caller(env, "feed_push"),
     )

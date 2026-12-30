@@ -24,11 +24,16 @@ from serafima_plugin_sdk.action_gate import (
     ActionGateEngine,
     ActionGateStore,
     ActionSpec,
+    CallableContextResolver,
     CriticCallback,
     ModelCriticAndRewriter,
     RewriterCallback,
 )
+from serafima_plugin_sdk.bindings import bind_caller
 from serafima_plugin_sdk.clients.memory import MemoryLedgerClient
+from serafima_plugin_sdk.contracts._primitives import (
+    validate_empty_input as _empty,
+)
 from serafima_plugin_sdk.contracts.action_gate import (
     ActionDraft,
     ActionNotAppliedError,
@@ -157,11 +162,6 @@ class _ActionReceiptStore:
 
     def clear(self, request_id: str, fingerprint: str) -> None:
         self._ledger.clear_pending(self.open(), request_id, fingerprint)
-
-
-def _empty(payload: JsonObject) -> None:
-    if not isinstance(payload, dict) or payload:
-        raise ServiceError("bad_request", "Ожидается пустой объект", {})
 
 
 def _one(payload: JsonObject, key: str) -> object:
@@ -376,14 +376,8 @@ def _parse_managed_config(
     return parsed, ManagedConnectionStore(directory)
 
 
-class _PluginContextResolver:
-    def __init__(self, env: PluginEnv) -> None:
-        self._env = env
-
-    async def resolve(
-        self, payload: JsonObject, context: CallContext | None = None
-    ) -> JsonObject:
-        return await self._env.call("company_context", payload, context)
+def _build_context_resolver(env: PluginEnv) -> CallableContextResolver:
+    return CallableContextResolver(bind_caller(env, "company_context"))
 
 
 class _PluginIssueContext:
@@ -443,8 +437,8 @@ class AssistantGitLabPlugin(ManagedGitLabPlugin):
             self._action_receipts.close()
             self._action_gate_store.close()
 
-    def _context_resolver(self) -> _PluginContextResolver:
-        return _PluginContextResolver(self._env)
+    def _context_resolver(self) -> CallableContextResolver:
+        return _build_context_resolver(self._env)
 
     def _issue_context(self) -> _PluginIssueContext | None:
         if not has_binding(self._env, "issue_context"):

@@ -50,10 +50,6 @@ pub struct ThemeModeTokens {
     pub confluence: Option<String>,
     pub mail: Option<String>,
     pub danger: Option<String>,
-    pub orb_light: Option<String>,
-    pub orb_mid: Option<String>,
-    pub orb_deep: Option<String>,
-    pub orb_line: Option<String>,
     pub shadow: Option<String>,
 }
 
@@ -187,10 +183,6 @@ fn validate_tokens(tokens: &ThemeModeTokens) -> Result<(), UiError> {
         &tokens.confluence,
         &tokens.mail,
         &tokens.danger,
-        &tokens.orb_light,
-        &tokens.orb_mid,
-        &tokens.orb_deep,
-        &tokens.orb_line,
         &tokens.shadow,
     ];
     for value in fields {
@@ -417,10 +409,6 @@ pub fn load_omarchy_theme_from_dir(dir: &Path) -> OmarchyThemeSnapshot {
         confluence: Some(format_hex(blue)),
         mail: Some(format_hex(red)),
         danger: Some(format_hex(red)),
-        orb_light: Some(format_hex(mix_rgb(accent, (255, 255, 255), 0.35))),
-        orb_mid: Some(format_hex(accent)),
-        orb_deep: Some(format_hex(mix_rgb(accent, bg, 0.45))),
-        orb_line: Some(format_hex(fg)),
         shadow: Some("none".to_string()),
     };
 
@@ -624,6 +612,9 @@ mod tests {
         pack.light.solid = Some("#F4F5FB".to_string());
         let ok = normalize_and_validate_pack(pack, false).unwrap();
         assert_eq!(ok.preview_swatches, vec!["#F4F5FB", "#0F53AA"]);
+
+        let legacy: ThemeModeTokens = serde_json::from_str(r##"{"cta":"#0F53AA","orb_light":"#ffffff"}"##).unwrap();
+        assert_eq!(legacy.cta.as_deref(), Some("#0F53AA"));
     }
 
     #[cfg(unix)]

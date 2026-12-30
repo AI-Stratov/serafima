@@ -29,24 +29,6 @@ def history_request(**over) -> dict:
     return request
 
 
-def work_trigger(**over) -> dict:
-    trigger = {
-        "source_kind": "work_result",
-        "event_id": "work:work_1:result_1",
-        "accepted_result_ref": {
-            "work_ref": {"work_id": "work_1", "provider_instance_id": "work"},
-            "sha256": "a" * 64,
-            "result_id": "result_1",
-        },
-        "goal": "Проверить репозиторий 🐈",
-        "reply_to": {"route": "text:gateway-test", "destination": "c1"},
-        "text_sha256": "b" * 64,
-        "omitted_chars": 0,
-    }
-    trigger.update(over)
-    return trigger
-
-
 @pytest.mark.asyncio
 async def test_get_projects_user_directly_without_history(tmp_path, monkeypatch):
     plugin, env, assistant = build(tmp_path, monkeypatch)
@@ -72,8 +54,7 @@ async def test_get_projects_user_directly_without_history(tmp_path, monkeypatch)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("source", ["user_input", "work_result"])
-async def test_get_answered_user_or_result(tmp_path, monkeypatch, source):
+async def test_get_answered_user_turn(tmp_path, monkeypatch):
     plugin, env, assistant = build(tmp_path, monkeypatch)
     assistant.turn = assistant.turn_view(
         "c1",
@@ -83,8 +64,6 @@ async def test_get_answered_user_or_result(tmp_path, monkeypatch, source):
         handoff="accepted",
         execution_seq=2,
     )
-    if source == "work_result":
-        assistant.turn["trigger"] = work_trigger()
     await plugin.open()
     try:
         entry = await plugin.provides["text.dispatch.v0"](get_request(), None)
@@ -94,36 +73,33 @@ async def test_get_answered_user_or_result(tmp_path, monkeypatch, source):
             "handoff": "accepted",
         }
         assert entry["state"] == "answered" and entry["execution_seq"] == 2
-        if source == "work_result":
-            trigger = entry["trigger"]
-            assert set(trigger) == {"kind", "event_id", "accepted_result_ref", "goal"}
-            assert trigger["kind"] == "work_result"
-            assert trigger["goal"] == "Проверить репозиторий 🐈"
-            expected = (
-                '{"result_id":"result_1","sha256":"'
-                + "a" * 64
-                + '","work_ref":{"provider_instance_id":"work","work_id":"work_1"}}'
-            )
-            assert trigger["accepted_result_ref"] == expected
-            assert (
-                json.loads(expected) == assistant.turn["trigger"]["accepted_result_ref"]
-            )
+        assert entry["trigger"]["kind"] == "user_input"
     finally:
         await plugin.close()
 
 
 @pytest.mark.asyncio
-async def test_work_reference_encoding_preserves_utf8(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "source_kind", ["work_result", "work_failure", "change_outcome"]
+)
+async def test_get_rejects_unsupported_trigger_source(
+    tmp_path, monkeypatch, source_kind
+):
     plugin, env, assistant = build(tmp_path, monkeypatch)
-    trigger = work_trigger(event_id="работа:work_1:result_1")
-    trigger["accepted_result_ref"]["work_ref"]["provider_instance_id"] = "работа"
-    assistant.turn = assistant.turn_view("c1", trigger=trigger)
+    assistant.turn = assistant.turn_view(
+        "c1",
+        trigger={
+            "source_kind": source_kind,
+            "event_id": "ev-1",
+            "goal": "legacy",
+            "reply_to": {"route": "text:gateway-test", "destination": "c1"},
+        },
+    )
     await plugin.open()
     try:
-        entry = await plugin.provides["text.dispatch.v0"](get_request(), None)
-        encoded = entry["trigger"]["accepted_result_ref"]
-        assert "работа" in encoded and "\\u" not in encoded
-        assert json.loads(encoded) == trigger["accepted_result_ref"]
+        with pytest.raises(ServiceError) as exc:
+            await plugin.provides["text.dispatch.v0"](get_request(), None)
+        assert exc.value.code == "failed"
     finally:
         await plugin.close()
 
@@ -217,15 +193,13 @@ async def test_get_incomplete_reply_fails_closed(tmp_path, monkeypatch, text):
 
 
 @pytest.mark.asyncio
-async def test_mixed_history_paginates_by_entry_seq(tmp_path, monkeypatch):
+async def test_history_paginates_by_entry_seq(tmp_path, monkeypatch):
     plugin, env, assistant = build(tmp_path, monkeypatch)
-    user = assistant.turn_view("c1", turn_id="turn-3", accepted_seq=3)
-    reaction = assistant.turn_view(
-        "c1", turn_id="turn-4", accepted_seq=4, trigger=work_trigger()
-    )
+    first = assistant.turn_view("c1", turn_id="turn-3", accepted_seq=3)
+    second = assistant.turn_view("c1", turn_id="turn-4", accepted_seq=4)
     assistant.page = {
         "conversation_id": "c1",
-        "entries": [user, reaction],
+        "entries": [first, second],
         "next_before_entry_seq": 3,
     }
     await plugin.open()
@@ -235,7 +209,7 @@ async def test_mixed_history_paginates_by_entry_seq(tmp_path, monkeypatch):
         assert [item["accepted_seq"] for item in result["entries"]] == [3, 4]
         assert [item["trigger"]["kind"] for item in result["entries"]] == [
             "user_input",
-            "work_result",
+            "user_input",
         ]
         assert result["next_before_seq"] == 3
         assistant.page = {
@@ -269,17 +243,13 @@ async def test_mixed_history_paginates_by_entry_seq(tmp_path, monkeypatch):
         "limit",
         "before",
         "trigger",
-        "ref",
-        "event_id",
     ],
 )
 async def test_invalid_history_fails_closed(tmp_path, monkeypatch, fault):
     plugin, env, assistant = build(tmp_path, monkeypatch)
     entries = [
         assistant.turn_view("c1", turn_id="turn-3", accepted_seq=3),
-        assistant.turn_view(
-            "c1", turn_id="turn-4", accepted_seq=4, trigger=work_trigger()
-        ),
+        assistant.turn_view("c1", turn_id="turn-4", accepted_seq=4),
     ]
     page = {"conversation_id": "c1", "entries": entries, "next_before_entry_seq": 3}
     request = history_request(before_seq=5, limit=2)
@@ -299,12 +269,8 @@ async def test_invalid_history_fails_closed(tmp_path, monkeypatch, fault):
         request["limit"] = 1
     elif fault == "before":
         request["before_seq"] = 4
-    elif fault == "trigger":
-        entries[1]["trigger"]["input_id"] = "invented"
-    elif fault == "ref":
-        entries[1]["trigger"]["accepted_result_ref"] = "work:result"
     else:
-        entries[1]["trigger"]["event_id"] = "work:work_1:other"
+        entries[1]["trigger"]["input_id"] = ""
     assistant.page = page
     await plugin.open()
     try:
@@ -334,9 +300,7 @@ async def test_cancel_and_reconnect_keep_event_identity(tmp_path, monkeypatch):
     from test_wire import FakeWebSocket
 
     plugin, env, assistant = build(tmp_path, monkeypatch)
-    assistant.turn = assistant.turn_view(
-        "c1", trigger=work_trigger(), state="cancelled", cancel_requested=True
-    )
+    assistant.turn = assistant.turn_view("c1", state="cancelled", cancel_requested=True)
     await plugin.open()
     try:
         request = {
@@ -360,7 +324,7 @@ async def test_cancel_and_reconnect_keep_event_identity(tmp_path, monkeypatch):
         history = next(frame for frame in results if frame.get("request_id") == "req-2")
         assert cancel["result"]["cancel_requested"] is True
         assert get["result"] == history["result"]["entries"][0]
-        assert get["result"]["trigger"]["kind"] == "work_result"
+        assert get["result"]["trigger"]["kind"] == "user_input"
         assert get["result"]["state"] == "cancelled"
         assert get["result"]["cancel_requested"] is True
         assert assistant.submit_count == 0

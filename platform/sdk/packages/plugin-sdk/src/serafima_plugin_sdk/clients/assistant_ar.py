@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from serafima_plugin_api import ServiceError
 from serafima_plugin_api.context import CallContext, JsonObject
 
 from ..contracts.assistant_ar import (
@@ -11,17 +10,12 @@ from ..contracts.assistant_ar import (
     validate_history_v2_output,
 )
 from ..contracts.assistant_sc import validate_sc_turn_id_input
-from ._service import call
+from ._service import call, correlate
 
 if TYPE_CHECKING:
     from . import Caller
 
 _PROTOCOL_ERROR = "assistant_protocol_error"
-
-
-def _correlate(condition: bool, message: str) -> None:
-    if not condition:
-        raise ServiceError(_PROTOCOL_ERROR, message, {})
 
 
 class ARAssistantClient:
@@ -39,12 +33,14 @@ class ARAssistantClient:
             validate_entry_view,
             _PROTOCOL_ERROR,
         )
-        _correlate(
+        correlate(
             result["conversation_id"] == payload["conversation_id"],
+            _PROTOCOL_ERROR,
             "output.conversation_id должен совпадать с input.conversation_id",
         )
-        _correlate(
+        correlate(
             result["turn_id"] == payload["turn_id"],
+            _PROTOCOL_ERROR,
             "output.turn_id должен совпадать с input.turn_id",
         )
         return result
@@ -60,8 +56,9 @@ class ARAssistantClient:
             validate_history_v2_output,
             _PROTOCOL_ERROR,
         )
-        _correlate(
+        correlate(
             result["conversation_id"] == payload["conversation_id"],
+            _PROTOCOL_ERROR,
             "output.conversation_id должен совпадать с input.conversation_id",
         )
         return result

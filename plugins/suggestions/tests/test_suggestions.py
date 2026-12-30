@@ -632,6 +632,65 @@ async def test_active_task_ttl_reconcile_source_and_feed_push(tmp_path: Path) ->
         await restarted.close()
 
 
+def test_store_migrates_legacy_table_missing_close_reason(tmp_path: Path) -> None:
+    import sqlite3
+
+    from serafima_suggestions.contracts import SuggestionsConfig
+    from serafima_suggestions.service import SuggestionsService
+    from serafima_suggestions.store import SuggestionsStore
+
+    db_path = tmp_path / "suggestions.sqlite3"
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute(
+            """
+            CREATE TABLE suggestions (
+                suggestion_id TEXT PRIMARY KEY,
+                dedupe_key TEXT NOT NULL,
+                revision_key TEXT NOT NULL,
+                source_kind TEXT NOT NULL,
+                project_key TEXT,
+                urgency TEXT NOT NULL,
+                title TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                why_now TEXT NOT NULL,
+                evidence_links_json TEXT NOT NULL,
+                actions_json TEXT NOT NULL,
+                state TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                expires_at TEXT,
+                snoozed_until TEXT,
+                UNIQUE(dedupe_key, revision_key)
+            )
+            """
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    store = SuggestionsStore(tmp_path)
+    store.open()
+    svc = SuggestionsService(SuggestionsConfig(default_feed_limit=10), store)
+    try:
+        pub = svc.publish(
+            {
+                "dedupe_key": "gitlab:1:99",
+                "revision_key": "r1",
+                "source_kind": "gitlab",
+                "urgency": "normal",
+                "title": "Legacy migration",
+                "summary": "Check close_reason",
+                "why_now": "Upgrade",
+            }
+        )
+        assert pub["card"]["state"] == "open"
+        svc.reconcile_source({"source_kind": "gitlab", "active_dedupe_keys": []})
+        assert svc.feed({"limit": 10})["total_open"] == 0
+    finally:
+        store.close()
+
+
 @pytest.mark.asyncio
 async def test_suggestions_best_effort_memory_append_on_publish_and_feedback(
     tmp_path: Path,

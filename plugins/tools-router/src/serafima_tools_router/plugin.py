@@ -1,15 +1,13 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-import re
-from typing import cast
 
-from serafima_plugin_api import ConfigError, JsonObject, PluginEnv
+from serafima_plugin_api import JsonObject, PluginEnv
 from serafima_plugin_sdk import load_contributions
 
-from .services import RouterServices
+from .mcp_adapter import parse_mcp_servers
+from .services import RouterServices, parse_providers
 
-_ALIAS = re.compile(r"[a-z][a-z0-9_]*\Z")
 CloseHook = Callable[[], Awaitable[None]]
 
 
@@ -26,7 +24,7 @@ class ToolsRouterPlugin:
     ) -> None:
         self.requires = services.requires
         self.provides = {
-            "tools.list.v1": services.list,
+            "tools.list.v2": services.list,
             "tools.call.v1": services.call,
         }
         self.contributions = contributions
@@ -41,26 +39,15 @@ class ToolsRouterPlugin:
 
 
 def create(config: JsonObject, env: PluginEnv) -> ToolsRouterPlugin:
-    if not isinstance(config, dict) or set(config) != {"providers"}:
-        raise ConfigError("config должен содержать только providers")
-    providers = config["providers"]
-    if (
-        not isinstance(providers, list)
-        or not providers
-        or any(
-            not isinstance(alias, str) or not _ALIAS.fullmatch(alias)
-            for alias in providers
-        )
-        or len(set(providers)) != len(providers)
-    ):
-        raise ConfigError(
-            "providers должен содержать разные непустые aliases [a-z][a-z0-9_]*"
-        )
+    providers = parse_providers(config)
+    mcp_specs = parse_mcp_servers(config.get("mcp_servers"))
+    services = RouterServices(providers, env, mcp_servers=mcp_specs)
     return ToolsRouterPlugin(
-        RouterServices(tuple(cast(list[str], providers)), env),
+        services,
         load_contributions(
             "serafima_tools_router",
             "resources/contributions.toml",
             owner=env.artifact,
         ),
+        close_hook=services.close,
     )

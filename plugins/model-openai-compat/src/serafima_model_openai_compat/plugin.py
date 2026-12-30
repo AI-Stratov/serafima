@@ -12,7 +12,7 @@ from serafima_plugin_api import (
     PluginEnv,
     ServiceError,
 )
-from serafima_plugin_sdk import load_contributions
+from serafima_plugin_sdk import has_binding, load_contributions
 
 from .client import OpenAICompatClient
 from .config import load_credential, parse_config
@@ -29,11 +29,6 @@ Emit = Callable[[str, JsonObject], Awaitable[None]]
 def create(config: JsonObject, env: PluginEnv) -> OpenAICompatModelPlugin:
     contributions = load_contributions(_PACKAGE, _MANIFEST, owner=env.artifact)
     return OpenAICompatModelPlugin(config, env, contributions)
-
-
-def create_streaming(config: JsonObject, env: PluginEnv) -> OpenAICompatStreamingPlugin:
-    contributions = load_contributions(_PACKAGE, _MANIFEST, owner=env.artifact)
-    return OpenAICompatStreamingPlugin(config, env, contributions)
 
 
 def _extract_stream_target(
@@ -55,6 +50,7 @@ class OpenAICompatModelPlugin:
     api_version = "0.1"
     plugin_id = PLUGIN_ID
     requires: dict[str, str] = {}
+    optional_requires = {"stream_push": "gateway.ui.push.v1"}
 
     def __init__(
         self, config: JsonObject, env: PluginEnv, contributions: tuple
@@ -65,7 +61,6 @@ class OpenAICompatModelPlugin:
         self._client: OpenAICompatClient | None = None
         self.provides = {
             "model.complete.v0": self._complete,
-            "model.complete.v1": self._complete,
             "model.embed.v1": self._embed,
         }
 
@@ -99,7 +94,26 @@ class OpenAICompatModelPlugin:
         reset: bool = False,
         done: bool = False,
     ) -> None:
-        _ = (context, conversation_id, turn_id, delta, seq, reset, done)
+        if not has_binding(self._env, "stream_push"):
+            return
+        try:
+            await self._env.call(
+                "stream_push",
+                {
+                    "topic": "text.stream",
+                    "payload": {
+                        "conversation_id": conversation_id,
+                        "turn_id": turn_id,
+                        "delta": delta,
+                        "seq": seq,
+                        "reset": reset,
+                        "done": done,
+                    },
+                },
+                context,
+            )
+        except (ServiceError, RuntimeError, OSError):
+            return
 
     async def _complete(self, payload: JsonObject, context: CallContext) -> JsonObject:
         client = self._require_client()
@@ -171,37 +185,3 @@ class OpenAICompatModelPlugin:
             return await client.embed(payload, emit=emit)
         except ConfigError as exc:
             raise ServiceError("bad_request", str(exc), {}) from exc
-
-
-class OpenAICompatStreamingPlugin(OpenAICompatModelPlugin):
-    requires = {"stream_push": "gateway.ui.push.v1"}
-
-    async def _push_stream(
-        self,
-        context: CallContext,
-        conversation_id: str,
-        turn_id: str,
-        delta: str,
-        seq: int,
-        *,
-        reset: bool = False,
-        done: bool = False,
-    ) -> None:
-        try:
-            await self._env.call(
-                "stream_push",
-                {
-                    "topic": "text.stream",
-                    "payload": {
-                        "conversation_id": conversation_id,
-                        "turn_id": turn_id,
-                        "delta": delta,
-                        "seq": seq,
-                        "reset": reset,
-                        "done": done,
-                    },
-                },
-                context,
-            )
-        except (ServiceError, RuntimeError, OSError):
-            return

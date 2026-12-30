@@ -2,12 +2,8 @@
 
 from __future__ import annotations
 
-import asyncio
 import re
-import ssl
 import xml.etree.ElementTree as ET
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Protocol, cast
@@ -15,6 +11,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 from serafima_plugin_api import JsonObject, ServiceError
+from serafima_plugin_sdk.http_pool import RotatingHttpClient
 
 from serafima_mail_calendar.contracts import MailCalendarConfig
 
@@ -462,25 +459,33 @@ def _build_calendar_query_xml(start: datetime, end: datetime) -> str:
     )
 
 
-class CalDavClient:
+class CalDavClient(RotatingHttpClient):
     def __init__(
         self,
         config: MailCalendarConfig,
         *,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
+        super().__init__(
+            error_prefix="caldav",
+            service_label="CalDAV",
+            base_url=config.caldav_url,
+            ca_file=config.ca_file,
+            connect_timeout_seconds=config.connect_timeout_seconds,
+            request_timeout_seconds=config.request_timeout_seconds,
+            max_response_bytes=config.max_response_bytes,
+            use_base_url=False,
+            transport=transport,
+        )
         self._config = config
-        self._caldav_url = config.caldav_url
         self._username = config.caldav_username
         self._password: str | None = None
-        self._ca_file = config.ca_file
-        self._transport = transport
-        self._client: httpx.AsyncClient | None = None
-        self._client_key: tuple[str, str | None] | None = None
-        self._inflight: dict[httpx.AsyncClient, int] = {}
-        self._retired: set[httpx.AsyncClient] = set()
-        self._lock = asyncio.Lock()
-        self._opened = False
+
+    def _has_credentials(self) -> bool:
+        return bool(self._base_url and self._username and self._password)
+
+    def _not_configured_message(self) -> str:
+        return "Сначала задай адрес CalDAV, логин и пароль"
 
     def configure_runtime(
         self,
@@ -490,123 +495,10 @@ class CalDavClient:
         password: str | None,
         ca_file: str | None,
     ) -> None:
-        self._caldav_url = caldav_url
+        self._base_url = caldav_url
         self._username = username
         self._password = password
         self._ca_file = ca_file
-
-    def _build_client(self, ca_file: str | None) -> httpx.AsyncClient:
-        verify: bool | ssl.SSLContext = True
-        if ca_file is not None:
-            try:
-                verify = ssl.create_default_context(cafile=ca_file)
-            except (OSError, ssl.SSLError, ValueError) as exc:
-                raise ServiceError(
-                    "caldav_tls_config",
-                    "Не удалось загрузить сертификат CA для CalDAV",
-                    {},
-                ) from exc
-        timeout = httpx.Timeout(
-            connect=self._config.connect_timeout_seconds,
-            read=self._config.request_timeout_seconds,
-            write=self._config.connect_timeout_seconds,
-            pool=self._config.connect_timeout_seconds,
-        )
-        return httpx.AsyncClient(
-            timeout=timeout,
-            verify=verify,
-            transport=self._transport,
-            follow_redirects=False,
-            trust_env=False,
-        )
-
-    async def open(self) -> None:
-        self._opened = True
-        if self._caldav_url is not None and self._client is None:
-            try:
-                self._client = self._build_client(self._ca_file)
-                self._client_key = (self._caldav_url, self._ca_file)
-            except ServiceError:
-                pass
-
-    @staticmethod
-    async def _aclose_all(clients: list[httpx.AsyncClient]) -> None:
-        first_exc: BaseException | None = None
-        for item in clients:
-            try:
-                await item.aclose()
-            except BaseException as exc:
-                if first_exc is None:
-                    first_exc = exc
-        if first_exc is not None:
-            raise first_exc
-
-    async def close(self) -> None:
-        to_close: list[httpx.AsyncClient] = []
-        async with self._lock:
-            self._opened = False
-            self._client_key = None
-            client = self._client
-            if client is not None:
-                self._client = None
-                if self._inflight.get(client, 0) > 0:
-                    self._retired.add(client)
-                else:
-                    to_close.append(client)
-            for retired in list(self._retired):
-                if self._inflight.get(retired, 0) <= 0:
-                    self._retired.discard(retired)
-                    to_close.append(retired)
-        await self._aclose_all(to_close)
-
-    @asynccontextmanager
-    async def _lease_client(
-        self,
-    ) -> AsyncIterator[tuple[httpx.AsyncClient, str, str, str]]:
-        to_close: list[httpx.AsyncClient] = []
-        async with self._lock:
-            if not self._opened:
-                raise ServiceError(
-                    "caldav_unavailable",
-                    "Клиент CalDAV не запущен",
-                    {},
-                )
-            if not self._caldav_url or not self._username or not self._password:
-                raise ServiceError(
-                    "caldav_not_configured",
-                    "Сначала задай адрес CalDAV, логин и пароль",
-                    {},
-                )
-            desired = (self._caldav_url, self._ca_file)
-            if self._client is None or self._client_key != desired:
-                built = self._build_client(self._ca_file)
-                old = self._client
-                if old is not None:
-                    if self._inflight.get(old, 0) > 0:
-                        self._retired.add(old)
-                    else:
-                        to_close.append(old)
-                self._client = built
-                self._client_key = desired
-            client = self._client
-            url = f"{self._caldav_url.rstrip('/')}/"
-            username = self._username
-            password = self._password
-            self._inflight[client] = self._inflight.get(client, 0) + 1
-        try:
-            yield client, url, username, password
-        finally:
-            async with self._lock:
-                remaining = self._inflight.get(client, 1) - 1
-                if remaining <= 0:
-                    self._inflight.pop(client, None)
-                    if client in self._retired:
-                        self._retired.discard(client)
-                        to_close.append(client)
-                else:
-                    self._inflight[client] = remaining
-            if to_close:
-                await self._aclose_all(to_close)
 
     async def _request_readonly(
         self,
@@ -622,70 +514,29 @@ class CalDavClient:
                 f"Метод {upper_method} запрещён в read-only клиенте CalDAV",
                 {},
             )
-        raw_buf = bytearray()
         try:
-            async with self._lease_client() as (client, url, username, password):
+            async with self._lease_raw_client() as (client, base_url):
+                url = f"{base_url.rstrip('/')}/"
                 async with client.stream(
                     upper_method,
                     url,
                     headers=headers,
                     content=content,
-                    auth=httpx.BasicAuth(username, password),
+                    auth=httpx.BasicAuth(
+                        cast(str, self._username), cast(str, self._password)
+                    ),
                 ) as response:
                     status = response.status_code
-                    if 300 <= status < 400:
-                        raise ServiceError(
-                            "caldav_auth_redirect",
-                            "Сервер CalDAV вернул перенаправление",
-                            {},
-                        )
-                    if status == 401:
-                        raise ServiceError(
-                            "caldav_auth_failed",
-                            "Сервер CalDAV не принял учётные данные",
-                            {},
-                        )
-                    if status == 403:
-                        raise ServiceError(
-                            "caldav_access_denied",
-                            "Нет доступа к календарю CalDAV",
-                            {},
-                        )
-                    if status == 404:
-                        raise ServiceError(
-                            "caldav_not_found",
-                            "Календарь CalDAV не найден",
-                            {},
-                        )
-                    if status == 429:
-                        raise ServiceError(
-                            "caldav_rate_limited",
-                            "Сервер CalDAV ограничил частоту запросов",
-                            {},
-                        )
-                    if status >= 400 and status != 405:
-                        raise ServiceError(
-                            "caldav_unavailable",
-                            f"Сервер CalDAV вернул HTTP {status}",
-                            {},
-                        )
-                    content_length = response.headers.get("content-length")
-                    if content_length is not None and content_length.isdigit():
-                        if int(content_length) > self._config.max_response_bytes:
-                            raise ServiceError(
-                                "caldav_response_too_large",
-                                "Ответ CalDAV превышает лимит размера",
-                                {},
-                            )
-                    async for chunk in response.aiter_bytes():
-                        if len(raw_buf) + len(chunk) > self._config.max_response_bytes:
-                            raise ServiceError(
-                                "caldav_response_too_large",
-                                "Ответ CalDAV превышает лимит размера",
-                                {},
-                            )
-                        raw_buf.extend(chunk)
-                    return status, bytes(raw_buf).decode("utf-8", errors="replace"), url
+                    self._raise_for_status(
+                        status,
+                        allowed_error_statuses=frozenset({405}),
+                        auth_message="Сервер CalDAV не принял учётные данные",
+                        access_message="Нет доступа к календарю CalDAV",
+                        not_found_message="Календарь CalDAV не найден",
+                        use_action_not_applied=False,
+                    )
+                    raw_bytes = await self._read_bounded_bytes(response)
+                    return status, raw_bytes.decode("utf-8", errors="replace"), url
         except ServiceError:
             raise
         except httpx.TimeoutException as exc:

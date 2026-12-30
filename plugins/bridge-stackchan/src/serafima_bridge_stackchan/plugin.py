@@ -10,6 +10,7 @@ from typing import cast
 
 from serafima_plugin_api import CallContext, JsonObject, PluginEnv, ServiceError
 from serafima_plugin_sdk import has_binding, load_ui_package
+from serafima_plugin_sdk.bindings import wait_stop_or_wake
 
 from serafima_bridge_stackchan.connection import (
     ManagedVoiceConnectionStore,
@@ -288,20 +289,7 @@ class StackchanBridgePlugin:
                 timeout: float | None = self._config.poll_interval_seconds
             else:
                 timeout = self._config.upload_ttl_seconds
-            stop_wait = asyncio.create_task(stop_event.wait())
-            wake_wait = asyncio.create_task(wake_event.wait())
-            try:
-                await asyncio.wait(
-                    {stop_wait, wake_wait},
-                    timeout=timeout,
-                    return_when=asyncio.FIRST_COMPLETED,
-                )
-            finally:
-                pending = [t for t in (stop_wait, wake_wait) if not t.done()]
-                for t in pending:
-                    t.cancel()
-                if pending:
-                    await asyncio.gather(*pending, return_exceptions=True)
+            await wait_stop_or_wake(stop_event, wake_event, timeout)
 
     async def close(self) -> None:
         if self._stop_event is not None:

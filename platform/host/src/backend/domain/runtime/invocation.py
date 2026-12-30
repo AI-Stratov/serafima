@@ -4,6 +4,8 @@ from dataclasses import dataclass
 
 from domain.runtime.status import CallState
 
+REDACTED_JSON = '{"redacted":true}'
+
 
 @dataclass(frozen=True)
 class CallRecord:

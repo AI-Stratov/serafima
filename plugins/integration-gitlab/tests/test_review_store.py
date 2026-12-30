@@ -5,6 +5,7 @@ import json
 import os
 
 import pytest
+from serafima_plugin_sdk.fs_security import is_posix
 
 from serafima_gitlab.domain.ports import ReportStorageError
 from serafima_gitlab.infrastructure.reports import ReportStore
@@ -23,7 +24,8 @@ def report(**changes):
 def test_saved_report_hash_and_private_mode_survive_reopen(tmp_path):
     value = ReportStore(tmp_path).save(report())
     path = tmp_path / "reviews" / f"{value['report_id']}.json"
-    assert path.stat().st_mode & 0o777 == 0o600
+    if is_posix():
+        assert path.stat().st_mode & 0o777 == 0o600
     assert ReportStore(tmp_path).latest(10, 7) == value
     assert ReportStore(tmp_path).save(report()) == value
     corrupted = {**json.loads(path.read_bytes()), "status": "partial"}

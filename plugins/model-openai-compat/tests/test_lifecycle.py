@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-import importlib
 import json
-import sys
 from collections.abc import AsyncIterator
 from functools import partial
 from pathlib import Path
@@ -30,7 +28,7 @@ from conftest import ALIAS, SYSTEM, USER, assemble_sse, data_bytes, text_input
 
 DISTRIBUTION = "serafima-model-openai-compat"
 ROOT_PACKAGE = "serafima_model_openai_compat"
-TOKEN_ENV = "SERAFIMA_MODEL_GLM_TEST_TOKEN"
+TOKEN_ENV = "SERAFIMA_MODEL_TEST_TOKEN"
 TOKEN = "canary-secret-token-123"
 
 PLUGIN_CONFIG: JsonObject = {
@@ -91,17 +89,7 @@ def mount_transport(monkeypatch: pytest.MonkeyPatch, body: Any) -> None:
 
 
 def agent_basic_module():
-    if "serafima_agent_basic" in sys.modules:
-        return sys.modules["serafima_agent_basic"]
-    source = Path(__file__).resolve().parents[2] / "agent-basic" / "src"
-    if not (source / "serafima_agent_basic").is_dir():
-        pytest.skip("agent-basic недоступен для path-import")
-    sys.path.insert(0, str(source))
-    try:
-        return importlib.import_module("serafima_agent_basic")
-    except ImportError:
-        sys.path.remove(str(source))
-        pytest.skip("serafima_agent_basic не импортируется")
+    return pytest.importorskip("serafima_agent_basic")
 
 
 def test_create_declares_plugin_metadata(
@@ -112,9 +100,9 @@ def test_create_declares_plugin_metadata(
     assert plugin.plugin_id == "model-openai-compat"
     assert plugin.api_version == "0.1"
     assert plugin.requires == {}
+    assert plugin.optional_requires == {"stream_push": "gateway.ui.push.v1"}
     assert set(plugin.provides) == {
         "model.complete.v0",
-        "model.complete.v1",
         "model.embed.v1",
     }
     assert len(plugin.contributions) == 1
@@ -349,3 +337,47 @@ async def test_agent_basic_composition(
 
 def _context() -> CallContext:
     return CallContext(run_id="run-1", call_id="call-1", parent_call_id=None)
+
+
+@pytest.mark.asyncio
+async def test_stream_push_bound_and_error_isolation(
+    monkeypatch: pytest.MonkeyPatch, artifact: PackageIdentity, tmp_path: Path
+) -> None:
+    monkeypatch.setenv(TOKEN_ENV, TOKEN)
+    mount_transport(monkeypatch, data_bytes("text_stop.sse"))
+    plugin, env = make_plugin(artifact, tmp_path)
+    pushes: list[tuple[str, JsonObject]] = []
+    fail_push = False
+
+    def has_binding(alias: str) -> bool:
+        return alias == "stream_push"
+
+    async def call(
+        alias: str, payload: JsonObject, context: CallContext | None = None
+    ) -> JsonObject:
+        if fail_push:
+            raise ServiceError("unavailable", "gateway down", {})
+        pushes.append((alias, payload))
+        return {"status": "ok"}
+
+    env.has_binding = has_binding  # type: ignore[attr-defined]
+    env.call = call  # type: ignore[attr-defined]
+    await plugin.open()
+    try:
+        payload = text_input()
+        payload["stream_target"] = {"conversation_id": "conv-1", "turn_id": "turn-1"}
+        out = await plugin.provides["model.complete.v0"](payload, _context())
+        assert out["finish_reason"] == "stop"
+        assert len(pushes) >= 2
+        assert pushes[0][0] == "stream_push"
+        assert pushes[0][1]["topic"] == "text.stream"
+        first_body = pushes[0][1]["payload"]
+        last_body = pushes[-1][1]["payload"]
+        assert isinstance(first_body, dict) and first_body["reset"] is True
+        assert isinstance(last_body, dict) and last_body["done"] is True
+
+        fail_push = True
+        out2 = await plugin.provides["model.complete.v0"](payload, _context())
+        assert out2["finish_reason"] == "stop"
+    finally:
+        await plugin.close()

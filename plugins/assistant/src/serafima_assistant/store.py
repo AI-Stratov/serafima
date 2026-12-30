@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sqlite3
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
@@ -15,14 +15,9 @@ from serafima_plugin_api import ConfigError, ServiceError
 from serafima_plugin_api.context import JsonObject, canonical_json
 from serafima_plugin_sdk import validate_sc_submit_input
 
-from .context import (
-    MATERIALIZATION_KEYS,
-    SOURCE_PROMPT,
-    canonical_list_bytes,
-    sha256_hex,
-)
-from .triggers import group_sha256
+from .models import MATERIALIZATION_KEYS, SOURCE_PROMPT, SCTurnRow
 from .schema import SCHEMA_V6 as SC_SCHEMA_STATEMENTS, check_schema, migrate_v4_to_v6
+from .triggers import canonical_list_bytes, group_sha256, sha256_hex
 
 SC_SCHEMA_VERSION = 6
 MAX_STARTUP_VERIFY_TURNS_PER_CONVERSATION = 50
@@ -72,9 +67,6 @@ def _safe_rollback(conn: sqlite3.Connection) -> None:
         pass
 
 
-_TURN_FIELDS = "t.*"
-_TURN_FROM = "FROM turns t"
-
 _SC_BODY_KEYS = (
     "accepted_at",
     "cancel_requested",
@@ -121,24 +113,6 @@ _SC_LIMIT_KEYS = {"max_history_turns", "max_context_chars", "max_prepared_chars"
 
 def sc_reply_id(provider_instance_id: str, conversation_id: str, turn_id: str) -> str:
     return f"{provider_instance_id}:{conversation_id}:{turn_id}:reply"
-
-
-@dataclass(frozen=True)
-class SCTurnRow:
-    turn_id: str
-    conversation_id: str
-    source_kind: str
-    input_id: str | None
-    accepted_seq: int
-    execution_seq: int | None
-    requested_mode: str
-    effective_mode: str
-    interrupt_target_turn_id: str | None
-    admission_result: str
-    state: str
-    handoff: str
-    body: JsonObject
-    request: JsonObject
 
 
 def _new_sc_body() -> JsonObject:
@@ -346,12 +320,47 @@ def _check_sc_materialization(
 
 
 class ConversationStore:
-    _turn_fields = _TURN_FIELDS
-    _turn_from = _TURN_FROM
-    _basis_kinds: tuple[str, ...] = ("user_input",)
-
     def _row(self, row: sqlite3.Row) -> SCTurnRow:
         return _turn_row(row)
+
+    @staticmethod
+    def _require_turn_in_conversation(
+        conn: sqlite3.Connection,
+        conversation_id: str,
+        turn_id: str,
+        *,
+        missing_is_error: bool = True,
+    ) -> sqlite3.Row | None:
+        conversation = conn.execute(
+            "SELECT 1 FROM conversations WHERE conversation_id = ?",
+            (conversation_id,),
+        ).fetchone()
+        if conversation is None:
+            raise ServiceError(
+                "conversation_not_found",
+                f"разговор {conversation_id} не найден",
+                {},
+            )
+        row = conn.execute(
+            "SELECT t.* FROM turns t WHERE t.turn_id = ? AND t.conversation_id = ?",
+            (turn_id, conversation_id),
+        ).fetchone()
+        if row is None:
+            if (
+                conn.execute(
+                    "SELECT 1 FROM turns WHERE turn_id = ?", (turn_id,)
+                ).fetchone()
+                is not None
+            ):
+                raise ServiceError(
+                    "turn_mismatch",
+                    f"ход {turn_id} принадлежит другому разговору",
+                    {},
+                )
+            if missing_is_error:
+                raise ServiceError("not_found", f"ход {turn_id} не найден", {})
+            return None
+        return cast(sqlite3.Row, row)
 
     def __init__(
         self,
@@ -388,8 +397,6 @@ class ConversationStore:
 
     def _init_schema(self) -> None:
         version = _query_one(self._conn, "PRAGMA user_version", ())[0]
-        if version == 5:
-            raise StoreError("Для хранилища требуется подтверждение подключения")
         tables = {
             row[0]
             for row in _query_all(
@@ -476,20 +483,16 @@ class ConversationStore:
                     f"context_revision разговора {conversation_id} "
                     "не равен числу terminal исполнений"
                 )
-        import os
-
         full_verify = (
             os.environ.get("SERAFIMA_ASSISTANT_FULL_VERIFY", "").strip() == "1"
         )
         if full_verify:
-            rows_to_check = _query_all(
-                self._conn, f"SELECT {self._turn_fields} {self._turn_from}", ()
-            )
+            rows_to_check = _query_all(self._conn, "SELECT t.* FROM turns t", ())
         else:
             rows_to_check = _query_all(
                 self._conn,
-                f"""
-                SELECT {self._turn_fields} {self._turn_from}
+                """
+                SELECT t.* FROM turns t
                 WHERE t.state IN ('queued', 'running')
                    OR t.handoff IN ('pending', 'offering')
                    OR t.turn_id IN (
@@ -527,27 +530,17 @@ class ConversationStore:
                 row["turn_id"],
                 row,
                 basis,
-                source_kinds=self._basis_kinds,
+                source_kinds=("user_input",),
             )
             materialization = body["context_materialization"]
             if materialization is not None:
                 _check_sc_materialization(row["turn_id"], basis, materialization)
 
     def verify_full_integrity(self) -> int:
-        rows = _query_all(
-            self._conn, f"SELECT {self._turn_fields} {self._turn_from}", ()
-        )
+        rows = _query_all(self._conn, "SELECT t.* FROM turns t", ())
         for row in rows:
             self._verify_turn_row(row)
         return len(rows)
-
-    def _conversation_ids(self) -> set[str]:
-        return {
-            cast(str, row["conversation_id"])
-            for row in _query_all(
-                self._conn, "SELECT conversation_id FROM conversations", ()
-            )
-        }
 
     def _check_user_request(self, row: sqlite3.Row) -> None:
         request = _validated_request(
@@ -583,15 +576,7 @@ class ConversationStore:
                 )
 
     def close(self) -> None:
-        try:
-            self._conn.close()
-        finally:
-            lease = getattr(self, "_directory_lease", None)
-            self._directory_lease = None
-            if lease is not None:
-                import os
-
-                os.close(lease)
+        self._conn.close()
 
     def ensure(self, conversation_id: str) -> None:
         with _immediate_transaction(self._conn) as conn:
@@ -599,16 +584,6 @@ class ConversationStore:
                 "INSERT OR IGNORE INTO conversations (conversation_id) VALUES (?)",
                 (conversation_id,),
             )
-
-    def conversation_exists(self, conversation_id: str) -> bool:
-        return (
-            _query_one(
-                self._conn,
-                "SELECT 1 FROM conversations WHERE conversation_id = ?",
-                (conversation_id,),
-            )
-            is not None
-        )
 
     def admit(self, request: JsonObject) -> JsonObject:
         with _immediate_transaction(self._conn):
@@ -767,8 +742,7 @@ class ConversationStore:
                 {},
             )
         requested = conn.execute(
-            f"SELECT {self._turn_fields} {self._turn_from} "
-            "WHERE t.turn_id = ? AND t.conversation_id = ?",
+            "SELECT t.* FROM turns t WHERE t.turn_id = ? AND t.conversation_id = ?",
             (turn_id, conversation_id),
         ).fetchone()
         if requested is None:
@@ -851,7 +825,7 @@ class ConversationStore:
     ) -> JsonObject:
         terminal = ",".join("?" * len(TERMINAL_STATES))
         rows = conn.execute(
-            f"SELECT {self._turn_fields} {self._turn_from} "
+            "SELECT t.* FROM turns t "
             "WHERE t.conversation_id = ? AND t.execution_seq IS NOT NULL "
             f"AND t.execution_seq < ? AND t.state IN ({terminal}) "
             "ORDER BY t.execution_seq",
@@ -938,9 +912,7 @@ class ConversationStore:
                 f"разговор {conversation_id} не найден",
                 {},
             )
-        sql = (
-            f"SELECT {self._turn_fields} {self._turn_from} WHERE t.conversation_id = ?"
-        )
+        sql = "SELECT t.* FROM turns t WHERE t.conversation_id = ?"
         params: list[object] = [conversation_id]
         if before_accepted_seq is not None:
             sql += " AND t.accepted_seq < ?"
@@ -972,7 +944,7 @@ class ConversationStore:
     def pending_replies(self) -> list[SCTurnRow]:
         rows = _query_all(
             self._conn,
-            f"SELECT {self._turn_fields} {self._turn_from} "
+            "SELECT t.* FROM turns t "
             "WHERE t.handoff IN ('pending', 'offering') "
             "ORDER BY t.conversation_id, t.execution_seq",
             (),
@@ -1009,7 +981,7 @@ class ConversationStore:
                 (handoff, canonical_json(body), turn_id),
             )
             updated = conn.execute(
-                f"SELECT {self._turn_fields} {self._turn_from} WHERE t.turn_id = ?",
+                "SELECT t.* FROM turns t WHERE t.turn_id = ?",
                 (turn_id,),
             ).fetchone()
             return self._row(cast(sqlite3.Row, updated))
@@ -1046,33 +1018,12 @@ class ConversationStore:
 
     def cancel(self, conversation_id: str, turn_id: str) -> JsonObject:
         with _immediate_transaction(self._conn) as conn:
-            conversation = conn.execute(
-                "SELECT 1 FROM conversations WHERE conversation_id = ?",
-                (conversation_id,),
-            ).fetchone()
-            if conversation is None:
-                raise ServiceError(
-                    "conversation_not_found",
-                    f"разговор {conversation_id} не найден",
-                    {},
-                )
-            row = conn.execute(
-                "SELECT * FROM turns WHERE turn_id = ? AND conversation_id = ?",
-                (turn_id, conversation_id),
-            ).fetchone()
-            if row is None:
-                if (
-                    conn.execute(
-                        "SELECT 1 FROM turns WHERE turn_id = ?", (turn_id,)
-                    ).fetchone()
-                    is not None
-                ):
-                    raise ServiceError(
-                        "turn_mismatch",
-                        f"ход {turn_id} принадлежит другому разговору",
-                        {},
-                    )
-                raise ServiceError("not_found", f"ход {turn_id} не найден", {})
+            row = cast(
+                sqlite3.Row,
+                self._require_turn_in_conversation(
+                    conn, conversation_id, turn_id, missing_is_error=True
+                ),
+            )
             body = _load_sc_body(turn_id, row["body_json"])
             state = cast(str, row["state"])
             if state in ("queued", "running"):
@@ -1148,38 +1099,16 @@ class ConversationStore:
             (conversation_id,),
         )
         updated = conn.execute(
-            f"SELECT {self._turn_fields} {self._turn_from} WHERE t.turn_id = ?",
+            "SELECT t.* FROM turns t WHERE t.turn_id = ?",
             (turn_id,),
         ).fetchone()
         return self._row(cast(sqlite3.Row, updated))
 
     def get_turn(self, conversation_id: str, turn_id: str) -> SCTurnRow | None:
-        conversation = _query_one(
-            self._conn,
-            "SELECT 1 FROM conversations WHERE conversation_id = ?",
-            (conversation_id,),
-        )
-        if conversation is None:
-            raise ServiceError(
-                "conversation_not_found",
-                f"разговор {conversation_id} не найден",
-                {},
+        try:
+            row = self._require_turn_in_conversation(
+                self._conn, conversation_id, turn_id, missing_is_error=False
             )
-        row = _query_one(
-            self._conn,
-            f"SELECT {self._turn_fields} {self._turn_from} "
-            "WHERE t.turn_id = ? AND t.conversation_id = ?",
-            (turn_id, conversation_id),
-        )
-        if row is None:
-            foreign = _query_one(
-                self._conn, "SELECT 1 FROM turns WHERE turn_id = ?", (turn_id,)
-            )
-            if foreign is not None:
-                raise ServiceError(
-                    "turn_mismatch",
-                    f"ход {turn_id} принадлежит другому разговору",
-                    {},
-                )
-            return None
-        return self._row(row)
+        except sqlite3.Error as exc:
+            raise StoreError(str(exc)) from exc
+        return self._row(row) if row is not None else None

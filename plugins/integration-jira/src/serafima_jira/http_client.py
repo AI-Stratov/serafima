@@ -7,6 +7,7 @@ from typing import cast
 
 import httpx
 from serafima_plugin_api import JsonObject, ServiceError
+from serafima_plugin_sdk.contracts._primitives import truncate_ellipsis
 from serafima_plugin_sdk.http_pool import RotatingBearerJsonClient
 
 from serafima_jira.contracts import JiraConfig
@@ -30,12 +31,7 @@ def _user_name(raw: object) -> str | None:
 def _truncate(text: object, limit: int) -> str:
     if not isinstance(text, str):
         return ""
-    cleaned = text.strip()
-    if len(cleaned) <= limit:
-        return cleaned
-    if limit <= 3:
-        return cleaned[:limit]
-    return f"{cleaned[: limit - 3].rstrip()}..."
+    return truncate_ellipsis(text, limit, collapse_whitespace=False)
 
 
 def _as_dict(value: object) -> dict[str, object]:

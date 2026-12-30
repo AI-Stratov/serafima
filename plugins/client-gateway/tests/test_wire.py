@@ -4,12 +4,14 @@ import json
 import pytest
 from starlette.websockets import WebSocketDisconnect
 
-from serafima_client_gateway.wire import (
-    CLOSE_PROTOCOL_ERROR,
+from serafima_client_gateway.receive_budget import (
     CLOSE_TOO_BIG,
     CLOSE_UNSUPPORTED_DATA,
-    MAX_INFLIGHT,
     REQUEST_CAP,
+)
+from serafima_client_gateway.wire import (
+    CLOSE_PROTOCOL_ERROR,
+    MAX_INFLIGHT,
     TextSession,
 )
 

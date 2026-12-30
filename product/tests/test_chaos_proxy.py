@@ -1,4 +1,4 @@
-"""Tests for the deterministic L0 Chaos and Trace-Replay loopback proxy."""
+"""Tests for the deterministic Chaos and Trace-Replay loopback proxy."""
 
 from __future__ import annotations
 
@@ -7,34 +7,20 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from serafima_model_openai_compat.client import OpenAICompatClient
-from serafima_model_openai_compat.config import parse_config
 from serafima_plugin_api import JsonObject, ServiceError
 
 from evals.chaos_proxy import (
     ChaosOpenAIProxy,
     ScriptedResponse,
     _json_bytes,
+    _make_client,
     _sse_tool_calls_response,
     run_benchmark,
 )
 
 
-def _client(base_url: str) -> OpenAICompatClient:
-    cfg = parse_config(
-        {
-            "endpoint_url": base_url,
-            "model_alias": "test-model",
-            "ca_file": None,
-            "connect_timeout_seconds": 2.0,
-            "read_idle_timeout_seconds": 2.0,
-            "request_deadline_seconds": 5.0,
-            "max_concurrent_requests": 2,
-            "max_request_bytes": 512_000,
-            "max_response_bytes": 1_048_576,
-        }
-    )
-    return OpenAICompatClient(cfg, token=None)
+def _client(base_url: str):
+    return _make_client(base_url, deadline_seconds=5.0)
 
 
 def _prompt() -> JsonObject:

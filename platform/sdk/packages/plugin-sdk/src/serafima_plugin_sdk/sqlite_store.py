@@ -200,6 +200,14 @@ class CommandReceiptStore:
         fp, receipt = self._decode_row(row)
         return True, fp, receipt
 
+    def lookup_or_unknown(
+        self, conn: sqlite3.Connection, request_id: str
+    ) -> JsonObject:
+        exists, _, receipt = self.lookup(conn, request_id)
+        if not exists or receipt is None:
+            return {"status": "unknown", "request_id": request_id}
+        return receipt
+
     def check(
         self,
         conn: sqlite3.Connection,

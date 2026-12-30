@@ -7,7 +7,8 @@ import json
 from importlib.resources import as_file, files
 from pathlib import Path, PurePosixPath
 from typing import Literal
-from urllib.parse import unquote, urlparse
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 from .contributions import PackageIdentity, ResourceRef
 from .errors import ConfigError
@@ -16,6 +17,15 @@ from .errors import ConfigError
 def _module_candidates(module_name: str) -> list[str]:
     base = module_name.replace(".", "/")
     return [f"{base}.py", f"{base}/__init__.py"]
+
+
+def _file_uri_to_path(url: str) -> Path | None:
+    parsed = urlparse(url)
+    if parsed.scheme != "file":
+        return None
+    if parsed.netloc and parsed.netloc.lower() != "localhost":
+        return Path(url2pathname(f"//{parsed.netloc}{parsed.path}"))
+    return Path(url2pathname(parsed.path))
 
 
 def _editable_source(dist: importlib.metadata.Distribution) -> Path | None:
@@ -31,16 +41,13 @@ def _editable_source(dist: importlib.metadata.Distribution) -> Path | None:
         or (data.get("dir_info") or {}).get("editable") is not True
     ):
         return None
-    parsed = urlparse(str(data.get("url", "")))
-    if parsed.scheme != "file":
-        return None
-    return Path(unquote(parsed.path))
+    return _file_uri_to_path(str(data.get("url", "")))
 
 
 def _installed_module_path(
     dist: importlib.metadata.Distribution, candidates: list[str]
 ) -> tuple[str, Path] | None:
-    recorded = {str(item): item for item in (dist.files or [])}
+    recorded = {item.as_posix(): item for item in (dist.files or [])}
     for relative in candidates:
         item = recorded.get(relative)
         if item is not None:
@@ -130,7 +137,7 @@ def identify_package(distribution_name: str, module_name: str) -> PackageIdentit
     )
 
 
-def _read_verified_resource_bytes(
+def read_verified_resource_bytes(
     package: str, path: str, owner: PackageIdentity
 ) -> bytes:
     if package not in (owner.distribution, owner.root_package):
@@ -176,7 +183,7 @@ def _read_verified_resource_bytes(
 
 
 def read_package_resource(ref: ResourceRef, owner: PackageIdentity) -> bytes:
-    data = _read_verified_resource_bytes(ref.package, ref.path, owner)
+    data = read_verified_resource_bytes(ref.package, ref.path, owner)
     if hashlib.sha256(data).hexdigest() != ref.sha256.lower():
         raise ConfigError(f"digest ресурса не совпал: {ref.path}")
     return data

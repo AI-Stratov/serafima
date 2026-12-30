@@ -2,7 +2,7 @@
 import {flushPromises, mount} from '@vue/test-utils';
 import {defineComponent} from 'vue';
 import {describe, expect, it, vi} from 'vitest';
-import {useCabinetForm} from '../../front/src/forms/cabinet';
+import {useCabinetForm} from '../../front/src/tray/connections/connectionForm';
 import SettingsWindow from '../../front/src/tray/SettingsWindow.vue';
 import {TrayController} from '../../front/src/tray/client';
 import type {ConnectionTransport, ConnectionView} from '../../front/src/tray/connections/types';

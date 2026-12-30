@@ -134,13 +134,6 @@ def _read_manifest(package: str, path: str, *, owner: PackageIdentity) -> JsonOb
     return cast(JsonObject, data)
 
 
-def manifest_version(package: str, path: str, *, owner: PackageIdentity) -> int:
-    version = _read_manifest(package, path, owner=owner)["manifest_version"]
-    if isinstance(version, bool) or not isinstance(version, int):
-        raise ConfigError(f"manifest_version должен быть числом: {version!r}")
-    return version
-
-
 def _parse_entry(
     entry: object,
     parsers: dict[str, tuple[ManifestEntryParser, str]],

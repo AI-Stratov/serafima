@@ -159,18 +159,11 @@ def build_personal_assistant_profile(
         company_context_wiring["memory_append"] = "memory_ledger"
 
     resolved_model = model
-    model_wiring: dict[str, str] | None = None
-    if (
-        use_personal_gateway
-        and model.distribution == "serafima-model-openai-compat"
-        and model.factory == "serafima_model_openai_compat.plugin:create"
-    ):
-        resolved_model = Provider(
-            model.distribution,
-            "serafima_model_openai_compat.plugin:create_streaming",
-            model.config,
-        )
-        model_wiring = {"stream_push": "gateway"}
+    model_wiring: dict[str, str] | None = (
+        {"stream_push": "gateway"}
+        if use_personal_gateway and model.distribution == "serafima-model-openai-compat"
+        else None
+    )
 
     plugins: list[JsonObject] = [entry("model", resolved_model, model_wiring)]
     if include_memory:
@@ -579,7 +572,7 @@ def build_personal_assistant_profile(
                 "tools_router",
                 Provider(
                     "serafima-tools-router",
-                    "serafima_tools_router.available:create",
+                    "serafima_tools_router.plugin:create",
                     router_config,
                 ),
                 router_wiring,

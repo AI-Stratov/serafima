@@ -597,20 +597,26 @@ onUnmounted(() => {
         <div v-if="uiState.blockedPrompt" class="tray-banner tray-banner--error" role="status">
           {{ uiState.blockedPrompt.message }}
           <button
-            v-if="uiState.blockedPrompt.action === 'retry'"
             type="button"
             class="tray-quiet-link"
+            :disabled="Boolean(uiState.blockedPrompt.action)"
             @click="controller.resolveBlockedPrompt('retry')"
           >
             Повторить
           </button>
           <button
-            v-else-if="uiState.blockedPrompt.action === 'discard'"
             type="button"
             class="tray-quiet-link"
+            :disabled="Boolean(uiState.blockedPrompt.action)"
             @click="controller.resolveBlockedPrompt('discard')"
           >
             Сбросить
+          </button>
+        </div>
+        <div v-if="uiState.textPollError" class="tray-banner tray-banner--error" role="status">
+          Не удалось обновить статус ответа. {{ uiState.textPollError }}
+          <button type="button" class="tray-quiet-link" @click="controller.pollActiveTurn()">
+            Повторить
           </button>
         </div>
         <div v-if="uiState.error" class="tray-banner tray-banner--error" role="status">

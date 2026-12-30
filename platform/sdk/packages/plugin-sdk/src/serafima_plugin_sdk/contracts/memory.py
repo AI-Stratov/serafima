@@ -16,6 +16,69 @@ from serafima_plugin_api.context import JsonObject, JsonValue
 from . import _allowed_keys, _exact_keys, _integer
 
 MEMORY_RECALL_TAG_PREFIX = "serafima:recall:"
+REDACTED_MARKER = "[REDACTED]"
+
+_JIRA_ISSUE_RE = re.compile(r"(?<![A-Z0-9])([A-Z][A-Z0-9]{1,15}-\d+)\b")
+_IGNORED_ISSUE_PREFIXES = frozenset(
+    {
+        "AES",
+        "ANSI",
+        "ASCII",
+        "CP",
+        "CVE",
+        "ECDSA",
+        "HMAC",
+        "HTTP",
+        "HTTPS",
+        "IEEE",
+        "ISO",
+        "JWT",
+        "KOI8",
+        "OIDC",
+        "PEP",
+        "RFC",
+        "RSA",
+        "SAML",
+        "SHA",
+        "SSL",
+        "TLS",
+        "UTF",
+        "WIN",
+    }
+)
+_CANONICAL_REF_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(repo|service|issue|mr|pr):([A-Za-z0-9](?:[A-Za-z0-9._/-]{0,126}[A-Za-z0-9])?(?:[!#]\d{1,8})?)"
+)
+_GITLAB_MR_URL_RE = re.compile(r"https?://[^\s/]+/([^\s?#]+?)/-/merge_requests/(\d+)\b")
+_GITHUB_PR_URL_RE = re.compile(r"https?://[^\s/]+/([^/\s]+/[^/\s]+)/pull/(\d+)\b")
+_MR_BANG_RE = re.compile(r"(?<![A-Za-z0-9])!(\d{1,8})\b")
+
+
+def extract_entity_tuples(text: str) -> list[tuple[str, str, str]]:
+    """Extract raw (entity_type, entity_id, raw_match) references from text."""
+    if not text:
+        return []
+    out: list[tuple[str, str, str]] = []
+    for match in _CANONICAL_REF_RE.finditer(text):
+        out.append((match.group(1), match.group(2), match.group(0)))
+    for match in _JIRA_ISSUE_RE.finditer(text):
+        issue = match.group(1)
+        prefix = issue.split("-", 1)[0]
+        if prefix in _IGNORED_ISSUE_PREFIXES:
+            continue
+        out.append(("issue", issue, issue))
+    for match in _GITLAB_MR_URL_RE.finditer(text):
+        repo, mr_iid = match.group(1), match.group(2)
+        out.append(("repo", repo, repo))
+        out.append(("mr", f"{repo}!{mr_iid}", f"!{mr_iid}"))
+    for match in _GITHUB_PR_URL_RE.finditer(text):
+        repo, pr_num = match.group(1), match.group(2)
+        out.append(("repo", repo, repo))
+        out.append(("pr", f"{repo}#{pr_num}", f"#{pr_num}"))
+    for match in _MR_BANG_RE.finditer(text):
+        out.append(("mr", match.group(1), f"!{match.group(1)}"))
+    return out
+
 
 UNIT_TYPES: tuple[str, ...] = ("observation", "correction", "rule", "tombstone")
 TRUST_TIERS: tuple[str, ...] = (

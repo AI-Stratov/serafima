@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from typing import cast
 
 import httpx
 from serafima_plugin_api import JsonObject, JsonValue, ServiceError
+from serafima_plugin_sdk.contracts._primitives import truncate_ellipsis
 from serafima_plugin_sdk.contracts.action_gate import ActionNotAppliedError
 from serafima_plugin_sdk.http_pool import RotatingBearerJsonClient
 
@@ -25,12 +25,11 @@ def _as_list(value: object) -> list[object]:
 def _truncate(text: object, limit: int) -> str:
     if not isinstance(text, str):
         return ""
-    cleaned = text.replace("\u2014", "-").replace("\u2013", "-").strip()
-    if len(cleaned) <= limit:
-        return cleaned
-    if limit <= 3:
-        return cleaned[:limit]
-    return f"{cleaned[: limit - 3].rstrip()}..."
+    return truncate_ellipsis(
+        text.replace("\u2014", "-").replace("\u2013", "-"),
+        limit,
+        collapse_whitespace=False,
+    )
 
 
 def _safe_int(value: object) -> int:
@@ -292,98 +291,7 @@ class SentryHttpClient(RotatingBearerJsonClient):
     async def _get_json_list(
         self, path: str, *, params: dict[str, str | int] | None = None
     ) -> tuple[list[object], str, dict[str, str] | None]:
-        raw_buf = bytearray()
-        try:
-            async with self._lease_client() as (client, token, base_url):
-                async with client.stream(
-                    "GET",
-                    path,
-                    params=params,
-                    headers={"Authorization": f"Bearer {token}"},
-                ) as response:
-                    status = response.status_code
-                    if 300 <= status < 400:
-                        raise ServiceError(
-                            "sentry_auth_redirect",
-                            "Сервер Sentry вернул перенаправление",
-                            {},
-                        )
-                    if status == 401:
-                        raise ServiceError(
-                            "sentry_auth_failed",
-                            "Сервер Sentry не принял токен доступа",
-                            {},
-                        )
-                    if status == 403:
-                        raise ServiceError(
-                            "sentry_access_denied",
-                            "Нет доступа к ресурсу Sentry",
-                            {},
-                        )
-                    if status == 404:
-                        raise ServiceError(
-                            "sentry_not_found",
-                            "Ресурс Sentry не найден",
-                            {},
-                        )
-                    if status == 429:
-                        raise ServiceError(
-                            "sentry_rate_limited",
-                            "Сервер Sentry ограничил частоту запросов",
-                            {},
-                        )
-                    if status >= 400:
-                        raise ServiceError(
-                            "sentry_unavailable",
-                            f"Сервер Sentry вернул HTTP {status}",
-                            {},
-                        )
-                    content_length = response.headers.get("content-length")
-                    if content_length is not None and content_length.isdigit():
-                        if int(content_length) > self._max_response_bytes:
-                            raise ServiceError(
-                                "sentry_response_too_large",
-                                "Ответ Sentry превышает лимит размера",
-                                {},
-                            )
-                    async for chunk in response.aiter_bytes():
-                        if len(raw_buf) + len(chunk) > self._max_response_bytes:
-                            raise ServiceError(
-                                "sentry_response_too_large",
-                                "Ответ Sentry превышает лимит размера",
-                                {},
-                            )
-                        raw_buf.extend(chunk)
-        except ServiceError:
-            raise
-        except httpx.TimeoutException as exc:
-            raise ServiceError(
-                "sentry_timeout",
-                "Превышено время ожидания ответа от Sentry",
-                {},
-            ) from exc
-        except (httpx.HTTPError, RuntimeError) as exc:
-            raise ServiceError(
-                "sentry_unavailable",
-                "Не удалось выполнить запрос к Sentry",
-                {},
-            ) from exc
-
-        try:
-            parsed = json.loads(bytes(raw_buf).decode("utf-8"))
-        except (UnicodeDecodeError, ValueError) as exc:
-            raise ServiceError(
-                "sentry_bad_response",
-                "Сервер Sentry вернул некорректный JSON",
-                {},
-            ) from exc
-        if not isinstance(parsed, list):
-            raise ServiceError(
-                "sentry_bad_response",
-                "Ответ Sentry должен быть JSON-массивом",
-                {},
-            )
-        return cast(list[object], parsed), base_url, response.links.get("next")
+        return await super()._get_json_list(path, params=params)
 
     async def probe(self) -> JsonObject:
         raw, base_url = await self._get_json("/api/0/")

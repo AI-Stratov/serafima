@@ -31,3 +31,8 @@ async def call(
     except ConfigError as exc:
         raise ServiceError(protocol_error, str(exc), {}) from exc
     return result
+
+
+def correlate(condition: bool, protocol_error: str, message: str) -> None:
+    if not condition:
+        raise ServiceError(protocol_error, message, {})

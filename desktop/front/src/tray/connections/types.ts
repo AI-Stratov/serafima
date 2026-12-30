@@ -1,4 +1,4 @@
-import type {CabinetCommandResult, CabinetFormPayload} from '../../forms/cabinet';
+import type {CabinetCommandResult, CabinetFormPayload} from './connectionForm';
 
 export interface CatalogVersion {
   readonly host_epoch: string;

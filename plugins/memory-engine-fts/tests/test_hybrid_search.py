@@ -93,7 +93,7 @@ def test_stopwords_prevent_false_abstention_while_preserving_tech_acronyms(
     assert sanitize_fts5_query("на в и с") is None
     assert sanitize_fts5_query("go db mr ci") == '"go" OR "db" OR "mr" OR "ci"'
 
-    with pytest.raises(NotImplementedError, match="MEM-2.0"):
+    with pytest.raises(NotImplementedError, match="не поддерживается"):
         FtsMemoryEngine(tmp_path / "remote", embedding_mode="remote")
 
 

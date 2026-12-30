@@ -86,7 +86,6 @@ def test_chat_has_no_work_dependencies_or_result_services(tmp_path):
         "assistant.history.v2",
         "assistant.cancel.v1",
         "assistant.process.v1",
-        "assistant.context.collect.v1",
     }
 
 

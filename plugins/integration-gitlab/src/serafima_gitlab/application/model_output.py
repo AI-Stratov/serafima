@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-import json
-from typing import NoReturn, cast
+from typing import cast
+
+from serafima_plugin_sdk.contracts._primitives import strict_json
 
 from ..domain.findings import Candidate, Decision, Severity, Verdict
 from ..domain.models import Side
@@ -11,31 +12,15 @@ class ModelOutputError(ValueError):
     pass
 
 
-def _constant(value: str) -> NoReturn:
-    raise ModelOutputError("invalid_json")
-
-
 def _json(text: str) -> dict:
-    def pairs(items: list[tuple[str, object]]) -> dict:
-        result: dict = {}
-        for key, value in items:
-            if key in result:
-                raise ModelOutputError("duplicate_json_key")
-            result[key] = value
-        return result
-
     if isinstance(text, str):
         stripped = text.strip()
         lines = stripped.split("\n")
         if lines[0] in {"```json", "```json\r"} and lines[-1] == "```":
             text = "\n".join(lines[1:-1])
     try:
-        value = json.loads(
-            text,
-            object_pairs_hook=pairs,
-            parse_constant=_constant,
-        )
-    except (json.JSONDecodeError, RecursionError, TypeError) as exc:
+        value = strict_json(text)
+    except (ValueError, RecursionError, TypeError) as exc:
         raise ModelOutputError("invalid_json") from exc
     if not isinstance(value, dict):
         raise ModelOutputError("invalid_json_root")

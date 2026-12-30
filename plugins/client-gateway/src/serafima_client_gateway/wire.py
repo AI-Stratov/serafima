@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from typing import TYPE_CHECKING, cast
 
 from serafima_plugin_api import CallContext, ConfigError, ServiceError
@@ -10,8 +9,14 @@ from serafima_plugin_sdk import validate_text_request, validate_text_response
 from starlette.websockets import WebSocket
 
 from .config import GatewayConfig
-from .receive_budget import CLOSE_TOO_BIG, CLOSE_UNSUPPORTED_DATA, REQUEST_CAP
-from .session import SessionSocket, spawn_rpc
+from .session import (
+    CLOSE_PROTOCOL_ERROR,
+    SessionSocket,
+    cancel_inflight,
+    decode_ws_json_frame,
+    spawn_rpc,
+    track_inflight,
+)
 
 if TYPE_CHECKING:
     from serafima_plugin_api import PluginEnv
@@ -32,10 +37,6 @@ def text_ws_path(protocol: str) -> str:
         }[protocol]
     except KeyError as error:
         raise ConfigError("Не поддерживается текстовый протокол") from error
-
-
-CLOSE_PROTOCOL_ERROR = 1002
-CLOSE_INTERNAL = 1011
 
 
 class TextSession:
@@ -96,25 +97,10 @@ class TextSession:
         )
 
     async def _accept_frame(self, message: dict) -> bool:
-        if self._socket.closed:
+        decoded = await decode_ws_json_frame(self._socket, message)
+        if decoded is None:
             return True
-        raw = message.get("bytes")
-        text = message.get("text")
-        if isinstance(text, list):
-            text = "".join(cast("list[str]", text))
-        if raw is not None or not isinstance(text, str):
-            await self._close(CLOSE_UNSUPPORTED_DATA, "binary frame")
-            return True
-        if len(text.encode("utf-8")) > REQUEST_CAP:
-            await self._close(CLOSE_TOO_BIG, "request exceeds 64KiB")
-            return True
-        try:
-            parsed = json.loads(text)
-        except ValueError:
-            parsed = None
-        if not isinstance(parsed, dict):
-            await self._close(CLOSE_PROTOCOL_ERROR, "malformed frame")
-            return True
+        parsed, _text = decoded
         request_id = parsed.get("request_id")
         if not isinstance(request_id, str) or not request_id:
             await self._close(CLOSE_PROTOCOL_ERROR, "malformed frame")
@@ -138,8 +124,7 @@ class TextSession:
             )
             return False
         task = spawn_rpc(self._env, self._handle(request_id, json_copy(parsed)))
-        self._inflight[request_id] = task
-        task.add_done_callback(lambda done: self._inflight.pop(request_id, None))
+        track_inflight(self._inflight, request_id, task)
         return False
 
     async def _handle(self, request_id: str, request: JsonObject) -> None:
@@ -203,7 +188,4 @@ class TextSession:
         await self._socket.close(code, reason)
 
     async def _cancel_inflight(self) -> None:
-        tasks = list(self._inflight.values())
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+        await cancel_inflight(self._inflight)

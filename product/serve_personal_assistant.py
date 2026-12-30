@@ -13,11 +13,8 @@ from pathlib import Path
 from types import ModuleType
 
 ROOT = Path(__file__).resolve().parent
-BACKEND_CANDIDATES = (
-    ROOT / "src" / "backend",
-    ROOT.parent / "platform" / "host" / "src" / "backend",
-)
-for candidate in (ROOT, *BACKEND_CANDIDATES):
+HOST_BACKEND = ROOT.parent / "platform" / "host" / "src" / "backend"
+for candidate in (ROOT, HOST_BACKEND):
     text = str(candidate)
     if candidate.is_dir() and text not in sys.path:
         sys.path.insert(0, text)
@@ -39,6 +36,7 @@ from composition.personal_assistant import (  # noqa: E402
 )
 from infrastructure.container.runtime import Runtime  # noqa: E402
 from infrastructure.runtime.profile import build_profile  # noqa: E402
+from settings import SerafimaSettings, load_settings  # noqa: E402
 
 
 def load_overlay_module(module_name: str | None = None) -> ModuleType | None:
@@ -135,18 +133,6 @@ def _read_release_label() -> str:
     return "0.0.0-dev"
 
 
-def _read_secret_file_into_env(file_var: str, target_var: str) -> None:
-    if os.environ.get(target_var):
-        return
-    path_raw = os.environ.get(file_var, "").strip()
-    if not path_raw:
-        return
-    os.environ[target_var] = Path(path_raw).read_text(encoding="utf-8").strip()
-
-
-from settings import SerafimaSettings, load_settings  # noqa: E402
-
-
 def _model_provider(settings: SerafimaSettings | None = None) -> Provider:
     resolved = load_settings() if settings is None else settings
     endpoint = resolved.resolve_model_endpoint()
@@ -176,18 +162,12 @@ def _model_provider(settings: SerafimaSettings | None = None) -> Provider:
 
 
 async def _serve() -> int:
-    os.environ.setdefault("SERAFIMA_HOST_TRACE_PAYLOADS", "0")
-    _read_secret_file_into_env("SERAFIMA_MODEL_KEY_FILE", "SERAFIMA_MODEL_API_KEY")
-    _read_secret_file_into_env("SERAFIMA_BEARER_FILE", "SERAFIMA_NEXT_BEARER")
-    _read_secret_file_into_env(
-        "SERAFIMA_STACKCHAN_BEARER_FILE", "SERAFIMA_STACKCHAN_BEARER"
-    )
-    _read_secret_file_into_env("SERAFIMA_STT_KEY_FILE", "SERAFIMA_STT_TOKEN")
-
-    overlay_module = load_overlay_module()
+    overlay_module = load_overlay_module(os.environ.get("SERAFIMA_OVERLAY_MODULE", ""))
     apply_overlay_defaults(overlay_module)
 
     settings = load_settings()
+    os.environ.setdefault("SERAFIMA_HOST_TRACE_PAYLOADS", settings.host_trace_payloads)
+    settings.apply_secret_files()
     data_dir = settings.resolve_data_dir()
     knowledge_dir = settings.resolve_knowledge_dir()
     data_dir.mkdir(parents=True, exist_ok=True)
@@ -278,8 +258,9 @@ async def _serve() -> int:
     mcp_servers: list[JsonObject] | None = settings.parse_mcp_servers()
     agent_engine = settings.agent_engine
     mem_dist, mem_factory = settings.resolve_memory_engine()
+    memory_engine_name = settings.memory_engine.strip() or "fts"
     memory_engine_provider = (
-        Provider(mem_dist, mem_factory, {}) if settings.memory_engine != "fts" else None
+        Provider(mem_dist, mem_factory, {}) if memory_engine_name != "fts" else None
     )
 
     raw_profile = build_personal_assistant_profile(

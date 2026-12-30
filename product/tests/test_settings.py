@@ -71,3 +71,31 @@ def test_settings_openai_fallbacks_and_validation(
     monkeypatch.setenv("SERAFIMA_MCP_SERVERS_JSON", "{not-json")
     with pytest.raises(ConfigError):
         load_settings().parse_mcp_servers()
+
+
+def test_settings_blank_alias_fallthrough_and_secret_files(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    monkeypatch.setenv("SERAFIMA_MODEL_ENDPOINT_URL", "   ")
+    monkeypatch.setenv("SERAFIMA_MODEL_BASE_URL", "http://localhost:11434/v1")
+    monkeypatch.setenv("SERAFIMA_MODEL_NAME", "")
+    monkeypatch.setenv("SERAFIMA_MODEL_ALIAS", "qwen-local")
+    monkeypatch.setenv("SERAFIMA_AGENT_ENGINE", " BASIC ")
+    monkeypatch.setenv("SERAFIMA_GATEWAY_PORT", "")
+
+    s = load_settings()
+    assert s.resolve_model_endpoint() == "http://localhost:11434/v1"
+    assert s.resolve_model_alias() == "qwen-local"
+    assert s.agent_engine == "basic"
+    assert s.gateway_port == 8787
+
+    monkeypatch.setenv("SERAFIMA_AGENT_ENGINE", "")
+    assert load_settings().agent_engine == "langgraph"
+
+    secret_file = tmp_path / "model.key"
+    secret_file.write_text("secret-from-file\n", encoding="utf-8")
+    monkeypatch.setenv("SERAFIMA_MODEL_KEY_FILE", str(secret_file))
+    monkeypatch.setenv("SERAFIMA_MODEL_CREDENTIAL_ENV", "CUSTOM_LLM_KEY")
+    env: dict[str, str] = {"CUSTOM_LLM_KEY": "   "}
+    load_settings().apply_secret_files(env)
+    assert env["CUSTOM_LLM_KEY"] == "secret-from-file"

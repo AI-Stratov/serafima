@@ -1,9 +1,18 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
+from typing import TYPE_CHECKING, Any, TypedDict
 
 from application.runtime.clock import Clock
+
+if TYPE_CHECKING:
+    from domain.runtime.instance import LoadedInstance
+
+
+class DeferredClose(TypedDict):
+    instance: LoadedInstance
+    task: asyncio.Task[Any]
 
 
 async def _race(*waitables: Awaitable[object]) -> None:
@@ -24,8 +33,8 @@ async def _race(*waitables: Awaitable[object]) -> None:
                 task.cancel()
 
 
-def _set_on_done(done: asyncio.Event):
-    def callback(_task: asyncio.Task) -> None:
+def _set_on_done(done: asyncio.Event) -> Callable[[asyncio.Task[Any]], None]:
+    def callback(_task: asyncio.Task[Any]) -> None:
         done.set()
 
     return callback
@@ -45,7 +54,7 @@ class Supervisor:
         self._grace_seconds = grace_seconds
         self._cancel_seconds = cancel_seconds
         self._close_seconds = close_seconds
-        self._close_tasks: dict[str, asyncio.Task] = {}
+        self._close_tasks: dict[str, asyncio.Task[Any]] = {}
 
     async def wait_grace(self, calls_idle: asyncio.Event) -> None:
         if calls_idle.is_set():
@@ -53,13 +62,17 @@ class Supervisor:
         deadline = self._clock.monotonic() + self._grace_seconds
         await _race(calls_idle.wait(), self._clock.wait_until(deadline))
 
-    async def cancel_tasks(self, tasks: Iterable[asyncio.Task]) -> set[asyncio.Task]:
+    async def cancel_tasks(
+        self, tasks: Iterable[asyncio.Task[Any]]
+    ) -> set[asyncio.Task[Any]]:
         remaining = {task for task in tasks if not task.done()}
         for task in remaining:
             task.cancel()
         return await self.wait_tasks(remaining)
 
-    async def wait_tasks(self, tasks: Iterable[asyncio.Task]) -> set[asyncio.Task]:
+    async def wait_tasks(
+        self, tasks: Iterable[asyncio.Task[Any]]
+    ) -> set[asyncio.Task[Any]]:
         remaining = {task for task in tasks if not task.done()}
         if not remaining:
             return set()
@@ -76,11 +89,11 @@ class Supervisor:
 
     async def close_instances(
         self,
-        instances: Iterable,
+        instances: Iterable[LoadedInstance],
         closed_ids: set[str],
         *,
         retain_errors: bool = False,
-    ) -> tuple[list[str], list]:
+    ) -> tuple[list[str], list[DeferredClose]]:
 
         errors: list[str] = []
         pending = [

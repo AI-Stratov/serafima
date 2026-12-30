@@ -4,7 +4,7 @@ import hashlib
 from pathlib import PurePosixPath
 
 from serafima_plugin_api import ConfigError, PackageIdentity, ResourceRef
-from serafima_plugin_api.artifacts import _read_verified_resource_bytes
+from serafima_plugin_api.artifacts import read_verified_resource_bytes
 
 _DECLARATION_KEYS = {"package", "path", "media_type"}
 
@@ -39,7 +39,7 @@ def resolve_resource(declaration: object, *, owner: PackageIdentity) -> Resource
         raise ConfigError("media_type ресурса должен быть непустой строкой")
     if package not in (owner.distribution, owner.root_package):
         raise ConfigError(f"ресурс {path} принадлежит другой distribution: {package}")
-    data = _read_verified_resource_bytes(package, path, owner)
+    data = read_verified_resource_bytes(package, path, owner)
     return ResourceRef(
         package=package,
         path=path,

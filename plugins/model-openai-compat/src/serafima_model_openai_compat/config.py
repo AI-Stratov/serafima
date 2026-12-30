@@ -157,16 +157,9 @@ def parse_config(config: JsonObject) -> ModelConfig:
 
 
 def load_credential(env_name: str | None) -> str | None:
-    if env_name is None:
-        return None
-    value = os.environ.get(env_name)
-    if value is None:
-        raise ConfigError(f"переменная окружения {env_name} не задана")
-    if not value or value.strip() != value or "\n" in value or "\r" in value:
-        raise ConfigError(
-            f"значение {env_name} пустое либо содержит пробелы по краям или перевод строки"
-        )
-    return value
+    from serafima_plugin_sdk.contracts._primitives import load_env_secret
+
+    return load_env_secret(env_name)
 
 
 def _endpoint_url(value: object, field_name: str) -> str:

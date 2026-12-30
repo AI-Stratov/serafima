@@ -141,25 +141,6 @@ export function createTauriTrayTransport(): TrayTransport {
     checkTelegram: () => invoke<TelegramCheckResult>('ui_tray_telegram_check'),
     pollTelegramNow: () => invoke<WorkSourcePollResponse>('ui_tray_telegram_poll'),
     actionGate: input => invoke<ActionGateResponse>('ui_tray_action_gate', {input}),
-    postSourceComment: ({source_kind, target, body, confirmed, preview_token, content_hash}) =>
-      invoke<Record<string, unknown>>('ui_tray_source_comment', {
-        input: {
-          source_kind,
-          target,
-          body,
-          confirmed,
-          preview_token: preview_token ?? null,
-          content_hash: content_hash ?? null,
-        },
-      }),
-    postGitLabReact: ({mr_url, emoji, confirmed, preview_token, content_hash}) =>
-      invoke<Record<string, unknown>>('ui_tray_gitlab_react', {
-        mrUrl: mr_url,
-        emoji,
-        confirmed,
-        previewToken: preview_token ?? null,
-        contentHash: content_hash ?? null,
-      }),
     mutateCard: async (suggestionId, action, snoozeMinutes) => {
       const res = await invoke<{feed?: TrayFeedResponse}>('ui_tray_mutate', {
         suggestionId,

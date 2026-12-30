@@ -29,8 +29,9 @@ from application.runtime.lifecycle import (
     admission_error,
 )
 from application.runtime.ports import RuntimeComponents, TraceWriteError, TraceWriter
+from application.runtime.supervisor import DeferredClose
 from domain.runtime.instance import LoadedInstance
-from domain.runtime.invocation import CallRecord
+from domain.runtime.invocation import REDACTED_JSON, CallRecord
 from domain.runtime.profile import PluginSpec, Profile
 from domain.runtime.status import CallState
 
@@ -270,16 +271,6 @@ class RuntimeEngine:
             self._lock_acquired
             or self._trace is not None
             or (startup is not None and not startup.done())
-        )
-
-    @property
-    def cleanup_phase(self) -> str:
-        return "startup" if self._startup_error is not None else "shutdown"
-
-    @property
-    def cleanup_cause(self) -> BaseException:
-        return self._startup_error or RuntimeError(
-            self.fatal_cause or "shutdown_cleanup_pending"
         )
 
     async def drain_startup_cleanup(self, seconds: float) -> bool:
@@ -532,7 +523,7 @@ class RuntimeEngine:
         self,
         cause: str,
         tasks: Iterable[asyncio.Task],
-        close_items: Iterable[dict] = (),
+        close_items: Iterable[DeferredClose] = (),
     ) -> None:
         tracked = set(tasks)
         tracked.update(item["task"] for item in close_items)
@@ -831,9 +822,7 @@ class RuntimeEngine:
         try:
             handler_input = json_copy(payload)
             canonical_input = (
-                canonical_json(handler_input)
-                if stores_payloads
-                else '{"redacted":true}'
+                canonical_json(handler_input) if stores_payloads else REDACTED_JSON
             )
         except ValueError as exc:
             raise ServiceError(
@@ -938,7 +927,7 @@ class RuntimeEngine:
         try:
             result_copy = json_copy(raw)
             canonical_result = (
-                canonical_json(result_copy) if stores_payloads else '{"redacted":true}'
+                canonical_json(result_copy) if stores_payloads else REDACTED_JSON
             )
         except ValueError as exc:
             wrapped = ServiceError("failed", f"результат не является JSON: {exc}", {})

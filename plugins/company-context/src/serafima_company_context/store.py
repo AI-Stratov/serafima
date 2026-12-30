@@ -8,6 +8,7 @@ import sqlite3
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from importlib.resources import files
 from pathlib import Path
 
 from serafima_plugin_api import JsonObject, ServiceError
@@ -93,11 +94,7 @@ class RuleStore:
         }
 
     def lookup_request(self, request_id: str) -> JsonObject:
-        conn = self._require()
-        exists, _, receipt = self._receipts.lookup(conn, request_id)
-        if not exists or receipt is None:
-            return {"status": "unknown", "request_id": request_id}
-        return receipt
+        return self._receipts.lookup_or_unknown(self._require(), request_id)
 
     @staticmethod
     def _fingerprint(payload: dict[str, object]) -> str:
@@ -319,10 +316,7 @@ class KnowledgeLoader:
                 continue
             truncated = len(raw) > MAX_DOC_BYTES
             clipped = raw[:MAX_DOC_BYTES]
-            try:
-                text = clipped.decode("utf-8", errors="ignore").strip()
-            except UnicodeError:
-                continue
+            text = clipped.decode("utf-8", errors="ignore").strip()
             if not text:
                 continue
             items.append(
@@ -336,8 +330,6 @@ class KnowledgeLoader:
         return items
 
     def load_skills(self) -> list[JsonObject]:
-        from importlib.resources import files
-
         by_id: dict[str, JsonObject] = {}
         try:
             bundled = files("serafima_company_context").joinpath("resources", "skills")

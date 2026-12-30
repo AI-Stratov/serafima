@@ -154,10 +154,6 @@ export interface ThemeModeTokens {
   confluence?: string | null;
   mail?: string | null;
   danger?: string | null;
-  orb_light?: string | null;
-  orb_mid?: string | null;
-  orb_deep?: string | null;
-  orb_line?: string | null;
   shadow?: string | null;
 }
 
@@ -417,21 +413,6 @@ export interface TrayTransport extends WorkSourcesTransportSlice {
   removeVoiceToken?: (token_revision: string) => Promise<VoiceSourceStatus>;
   checkVoice?: () => Promise<Record<string, unknown>>;
   actionGate?: (input: ActionGateRequest) => Promise<ActionGateResponse>;
-  postSourceComment?: (input: {
-    source_kind: 'jira' | 'gitlab';
-    target: string;
-    body: string;
-    confirmed: boolean;
-    preview_token?: string;
-    content_hash?: string;
-  }) => Promise<Record<string, unknown>>;
-  postGitLabReact?: (input: {
-    mr_url: string;
-    emoji: GitLabReactEmoji;
-    confirmed: boolean;
-    preview_token?: string;
-    content_hash?: string;
-  }) => Promise<Record<string, unknown>>;
   mutateCard(
     suggestionId: string,
     action: 'dismiss' | 'mark_acted' | 'snooze',

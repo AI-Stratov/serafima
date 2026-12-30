@@ -23,22 +23,16 @@ from .config import (
     read_secret_env,
     read_server_id,
 )
-from .dispatch import DispatchService, ConversationAuthorizer
+from .dispatch import DispatchService
 from .receipts import ReceiptStore, StoreUnavailable
 from .server import create_app
 from .transport import TransportServer, await_shutdown
 from .ui_server import create_ui_app
-from .ui_wire import build_ui_hello, d_hello, DirectoryHandler
+from .ui_wire import build_ui_hello, d_hello
 from .wire import PROTOCOL
-
-_PACKAGE = "serafima_client_gateway"
-_MANIFEST = "resources/contributions.toml"
 
 
 class GatewayPlugin:
-    _outcomes = False
-    _change_outcomes = False
-    _model_selection = False
     _text_protocol = PROTOCOL
     _dispatch_contract = "text.dispatch.v0"
     api_version = "0.1"
@@ -323,9 +317,6 @@ class UiGatewayPlugin:
 
 
 class UiTextGatewayPlugin(UiGatewayPlugin):
-    _outcomes = False
-    _change_outcomes = False
-    _model_selection = False
     _text_protocol = PROTOCOL
     _dispatch_contract = "text.dispatch.v0"
 
@@ -369,28 +360,16 @@ class UiTextGatewayPlugin(UiGatewayPlugin):
         self._dispatch = DispatchService(
             self._env,
             self._text_config,
-            authorize=self._dispatch_authorizer(),
-            ensure_conversation=self._ensure_issued_conversations(),
         )
-
-    def _ensure_issued_conversations(self) -> bool:
-        return True
 
     def _receipt_destinations(self) -> frozenset[str] | None:
         return cast(GatewayConfig, self._text_config).conversation_ids
-
-    def _dispatch_authorizer(self) -> ConversationAuthorizer | None:
-        return None
-
-    def _directory_handler(self) -> DirectoryHandler | None:
-        return None
 
     def _build_app(self, bearer: str) -> FastAPI:
         text_config = cast(GatewayConfig, self._text_config)
         hello = build_ui_hello(
             self._require_server_id(),
             d_hello(text_config, self._text_protocol),
-            directory_enabled=self._directory_handler() is not None,
         )
         return create_ui_app(
             self._env,
@@ -398,7 +377,6 @@ class UiTextGatewayPlugin(UiGatewayPlugin):
             bearer,
             d_config=text_config,
             text_protocol=self._text_protocol,
-            directory_handler=self._directory_handler(),
         )
 
     async def _dispatch_handler(

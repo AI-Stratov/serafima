@@ -435,6 +435,93 @@ class SqliteActionReceiptStore:
         return self._ledger.lookup(self._conn_getter(), request_id)
 
 
+class CallableContextResolver:
+    def __init__(
+        self,
+        caller: Callable[[JsonObject, CallContext | None], Awaitable[JsonObject]],
+    ) -> None:
+        self._caller = caller
+
+    async def resolve(
+        self, payload: JsonObject, context: CallContext | None = None
+    ) -> JsonObject:
+        return await self._caller(payload, context)
+
+
+class PrefixedReceiptBackend(Protocol):
+    def check_receipt(
+        self,
+        request_id: str,
+        fingerprint: str,
+        *,
+        conflict_message: str,
+        in_progress_message: str,
+    ) -> JsonObject | None: ...
+
+    def reserve_receipt(
+        self,
+        request_id: str,
+        fingerprint: str,
+        *,
+        conflict_message: str,
+        in_progress_message: str,
+    ) -> JsonObject | None: ...
+
+    def finalize_receipt(
+        self, request_id: str, fingerprint: str, receipt: JsonObject
+    ) -> None: ...
+
+    def clear_receipt(self, request_id: str, fingerprint: str) -> None: ...
+
+
+class PrefixedActionReceiptStore:
+    def __init__(
+        self,
+        store: PrefixedReceiptBackend,
+        prefix: str,
+    ) -> None:
+        self._store = store
+        self._prefix = prefix
+
+    def check(
+        self,
+        request_id: str,
+        fingerprint: str,
+        *,
+        conflict_message: str,
+        in_progress_message: str,
+    ) -> JsonObject | None:
+        return self._store.check_receipt(
+            f"{self._prefix}{request_id}",
+            fingerprint,
+            conflict_message=conflict_message,
+            in_progress_message=in_progress_message,
+        )
+
+    def reserve(
+        self,
+        request_id: str,
+        fingerprint: str,
+        *,
+        conflict_message: str,
+        in_progress_message: str,
+    ) -> JsonObject | None:
+        return self._store.reserve_receipt(
+            f"{self._prefix}{request_id}",
+            fingerprint,
+            conflict_message=conflict_message,
+            in_progress_message=in_progress_message,
+        )
+
+    def finalize(self, request_id: str, fingerprint: str, receipt: JsonObject) -> None:
+        self._store.finalize_receipt(
+            f"{self._prefix}{request_id}", fingerprint, receipt
+        )
+
+    def clear(self, request_id: str, fingerprint: str) -> None:
+        self._store.clear_receipt(f"{self._prefix}{request_id}", fingerprint)
+
+
 def _unknown_outcome(request_id: str) -> ServiceError:
     return ServiceError(
         "outcome_unknown",
@@ -1068,6 +1155,48 @@ class ActionGateEngine:
         self._store.finish_dispatch(request_id, executed=True)
         return response
 
+    async def _execute_direct(
+        self,
+        *,
+        clean_req_id: str,
+        spec: ActionSpec,
+        executor: ActionExecutor,
+        conflict_message: str,
+        in_progress_message: str,
+    ) -> JsonObject:
+        now = self._now()
+        digest = action_content_hash(
+            source_kind=spec.source_kind,
+            action_kind=spec.action_kind,
+            target=spec.target,
+            payload=spec.payload,
+        )
+        direct_draft = ActionDraft(
+            preview_token=None,
+            content_hash=digest,
+            revision=1,
+            source_kind=spec.source_kind,
+            action_kind=spec.action_kind,
+            project_key=spec.project_key,
+            target=spec.target,
+            target_label=spec.target_label,
+            action_label=spec.action_label,
+            preview_text=spec.preview_text,
+            payload=dict(spec.payload),
+            created_at=now.isoformat(),
+            expires_at=None,
+            ttl_seconds=0,
+        )
+        return await self._execute_reserved(
+            request_id=clean_req_id,
+            draft=direct_draft,
+            policy_mode="direct",
+            critic_summary=None,
+            executor=executor,
+            conflict_message=conflict_message,
+            in_progress_message=in_progress_message,
+        )
+
     async def preview(
         self,
         *,
@@ -1087,34 +1216,9 @@ class ActionGateEngine:
             project_key=spec.project_key, action_kind=spec.action_kind
         )
         if mode == "direct":
-            now = self._now()
-            digest = action_content_hash(
-                source_kind=spec.source_kind,
-                action_kind=spec.action_kind,
-                target=spec.target,
-                payload=spec.payload,
-            )
-            direct_draft = ActionDraft(
-                preview_token=None,
-                content_hash=digest,
-                revision=1,
-                source_kind=spec.source_kind,
-                action_kind=spec.action_kind,
-                project_key=spec.project_key,
-                target=spec.target,
-                target_label=spec.target_label,
-                action_label=spec.action_label,
-                preview_text=spec.preview_text,
-                payload=dict(spec.payload),
-                created_at=now.isoformat(),
-                expires_at=None,
-                ttl_seconds=0,
-            )
-            return await self._execute_reserved(
-                request_id=clean_req_id,
-                draft=direct_draft,
-                policy_mode="direct",
-                critic_summary=None,
+            return await self._execute_direct(
+                clean_req_id=clean_req_id,
+                spec=spec,
                 executor=executor,
                 conflict_message=conflict_message,
                 in_progress_message=in_progress_message,
@@ -1528,34 +1632,9 @@ class ActionGateEngine:
 
         mode = self.resolve_mode(project_key=project_key, action_kind=action_kind)
         if mode == "direct" and preview_token is None and direct_spec is not None:
-            now = self._now()
-            digest = action_content_hash(
-                source_kind=direct_spec.source_kind,
-                action_kind=direct_spec.action_kind,
-                target=direct_spec.target,
-                payload=direct_spec.payload,
-            )
-            direct_draft = ActionDraft(
-                preview_token=None,
-                content_hash=digest,
-                revision=1,
-                source_kind=direct_spec.source_kind,
-                action_kind=direct_spec.action_kind,
-                project_key=direct_spec.project_key,
-                target=direct_spec.target,
-                target_label=direct_spec.target_label,
-                action_label=direct_spec.action_label,
-                preview_text=direct_spec.preview_text,
-                payload=dict(direct_spec.payload),
-                created_at=now.isoformat(),
-                expires_at=None,
-                ttl_seconds=0,
-            )
-            return await self._execute_reserved(
-                request_id=clean_req_id,
-                draft=direct_draft,
-                policy_mode="direct",
-                critic_summary=None,
+            return await self._execute_direct(
+                clean_req_id=clean_req_id,
+                spec=direct_spec,
                 executor=executor,
                 conflict_message=conflict_message,
                 in_progress_message=in_progress_message,

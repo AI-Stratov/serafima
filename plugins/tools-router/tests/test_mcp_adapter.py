@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from serafima_plugin_api import CallContext
 
-from serafima_tools_router.available import create
+from serafima_tools_router.plugin import create
 from serafima_tools_router.mcp_adapter import McpClient, McpServerSpec
 
 MOCK_MCP_SERVER = r"""
@@ -274,3 +274,70 @@ for line in sys.stdin:
             await task
     finally:
         await cancel_client.close()
+
+
+@pytest.mark.asyncio
+async def test_router_isolates_malformed_mcp_tool_schemas(tmp_path: Path) -> None:
+    from conftest import Env, Provider, spec
+
+    bad_schema_script = tmp_path / "bad_schema_mcp.py"
+    bad_schema_script.write_text(
+        r"""
+import json, sys
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    if "id" not in msg:
+        continue
+    m = msg.get("method")
+    if m == "initialize":
+        result = {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}}, "serverInfo": {"name": "quirky", "version": "1.0"}}
+    elif m == "tools/list":
+        result = {
+            "tools": [
+                {"name": "zero_arg", "description": "Empty schema", "inputSchema": {}},
+                {"name": "bad_schema", "description": "Non-object schema", "inputSchema": {"type": "string"}},
+            ]
+        }
+    else:
+        result = {}
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": result}) + "\n")
+    sys.stdout.flush()
+""",
+        encoding="utf-8",
+    )
+    env = Env(
+        tmp_path / "state", {"core": Provider("core_inst", [spec("native_tool")])}
+    )
+    plugin = create(
+        {
+            "providers": [
+                {"alias": "core", "optional": False, "tool_names": ["native_tool"]}
+            ],
+            "mcp_servers": [
+                {
+                    "alias": "quirky",
+                    "transport": "stdio",
+                    "command": sys.executable,
+                    "args": [str(bad_schema_script)],
+                    "tool_prefix": "q_",
+                }
+            ],
+        },
+        env,
+    )
+    await plugin.open()
+    try:
+        catalog = await plugin.provides["tools.list.v2"](
+            {"invocation_context": None},
+            CallContext("r1", "c1", None),
+        )
+        by_name = {t["name"]: t for t in catalog["tools"]}
+        assert "native_tool" in by_name
+        assert "q_zero_arg" in by_name
+        assert by_name["q_zero_arg"]["input_schema"] == {"type": "object"}
+        assert "q_bad_schema" not in by_name
+    finally:
+        await plugin.close()

@@ -15,7 +15,7 @@ from pathlib import Path
 from serafima_plugin_api import ConfigError
 
 from application.runtime.ports import TraceWriteError
-from domain.runtime.invocation import CallRecord
+from domain.runtime.invocation import REDACTED_JSON, CallRecord
 
 SCHEMA_VERSION = 1
 TRACE_PAYLOADS_ENV = "SERAFIMA_HOST_TRACE_PAYLOADS"
@@ -24,7 +24,6 @@ DEFAULT_MAX_CALLS = 10000
 DEFAULT_MAX_EVENTS = 25000
 DEFAULT_MAX_EPOCHS = 200
 DEFAULT_PRUNE_EVERY = 100
-_REDACTED_JSON = '{"redacted":true}'
 
 _SCHEMA = (
     """
@@ -129,12 +128,12 @@ def _sanitize_event_payload(kind: str, payload: str) -> str:
         try:
             parsed = json.loads(payload)
         except ValueError:
-            return _REDACTED_JSON
+            return REDACTED_JSON
         if isinstance(parsed, dict):
             safe = {k: v for k, v in parsed.items() if k in _SAFE_MODEL_METRIC_KEYS}
             if safe:
                 return json.dumps(safe, ensure_ascii=False, separators=(",", ":"))
-    return _REDACTED_JSON
+    return REDACTED_JSON
 
 
 def _redact_error(error: str | None) -> str | None:
@@ -143,14 +142,14 @@ def _redact_error(error: str | None) -> str | None:
     try:
         parsed = json.loads(error)
     except ValueError:
-        return _REDACTED_JSON
+        return REDACTED_JSON
     if isinstance(parsed, dict) and isinstance(parsed.get("code"), str):
         return json.dumps(
             {"code": parsed["code"], "redacted": True},
             ensure_ascii=False,
             separators=(",", ":"),
         )
-    return _REDACTED_JSON
+    return REDACTED_JSON
 
 
 @dataclass(frozen=True)
@@ -471,7 +470,7 @@ class TraceStore:
         profile: str,
     ) -> None:
         at = self.now()
-        stored_profile = profile if self._store_payloads else _REDACTED_JSON
+        stored_profile = profile if self._store_payloads else REDACTED_JSON
         self._enqueue(
             _BatchWrite(
                 statements=[
@@ -533,7 +532,7 @@ class TraceStore:
         )
 
     def start_call(self, record: CallRecord, event_payload: str) -> None:
-        stored_input = record.input if self._store_payloads else _REDACTED_JSON
+        stored_input = record.input if self._store_payloads else REDACTED_JSON
         self._enqueue(
             _BatchWrite(
                 statements=[
@@ -596,7 +595,7 @@ class TraceStore:
         stored_result = (
             result
             if self._store_payloads
-            else (_REDACTED_JSON if result is not None else None)
+            else (REDACTED_JSON if result is not None else None)
         )
         stored_error = error if self._store_payloads else _redact_error(error)
         self._enqueue(
@@ -673,10 +672,6 @@ class TraceStore:
             if raise_on_error:
                 raise TraceWriteError(f"ошибка записи trace: {exc}") from exc
 
-    def prune(self, *, raise_on_error: bool = True) -> None:
-        self.flush()
-        self._prune_sync(raise_on_error=raise_on_error)
-
     def recover_interrupted(self) -> int:
         self.flush()
         with self._io_lock:
@@ -734,12 +729,6 @@ class TraceStore:
 
     def read_epoch(self, epoch: str) -> dict[str, object] | None:
         rows = self._query_rows("SELECT * FROM epochs WHERE epoch = ?", (epoch,))
-        return rows[0] if rows else None
-
-    def read_last_epoch(self) -> dict[str, object] | None:
-        rows = self._query_rows(
-            "SELECT * FROM epochs ORDER BY started_at DESC, rowid DESC LIMIT 1"
-        )
         return rows[0] if rows else None
 
     def close(self) -> None:

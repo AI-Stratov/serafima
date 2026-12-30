@@ -17,8 +17,10 @@ from serafima_plugin_sdk.action_gate import (
     ActionGateEngine,
     ActionGateStore,
     ActionSpec,
+    CallableContextResolver,
     CriticCallback,
     ModelCriticAndRewriter,
+    PrefixedActionReceiptStore,
     RewriterCallback,
 )
 from serafima_plugin_sdk.clients.memory import MemoryLedgerClient
@@ -54,57 +56,6 @@ _SENTRY_CRITIC_SYSTEM_PROMPT = (
     '"revised_body":"исправленный текст или null","reason":"причина или null"}. '
     "Если всё безопасно и соответствует правилам, верни verdict=approved и пустой issues."
 )
-
-
-class _SentryContextResolver:
-    def __init__(self, caller: PluginCaller) -> None:
-        self._caller = caller
-
-    async def resolve(
-        self, payload: JsonObject, context: CallContext | None = None
-    ) -> JsonObject:
-        return await self._caller(payload, context)
-
-
-class _SentryUpdateReceiptAdapter:
-    def __init__(self, store: SentryStore) -> None:
-        self._store = store
-
-    def check(
-        self,
-        request_id: str,
-        fingerprint: str,
-        *,
-        conflict_message: str,
-        in_progress_message: str,
-    ) -> JsonObject | None:
-        return self._store.check_receipt(
-            f"update:{request_id}",
-            fingerprint,
-            conflict_message=conflict_message,
-            in_progress_message=in_progress_message,
-        )
-
-    def reserve(
-        self,
-        request_id: str,
-        fingerprint: str,
-        *,
-        conflict_message: str,
-        in_progress_message: str,
-    ) -> JsonObject | None:
-        return self._store.reserve_receipt(
-            f"update:{request_id}",
-            fingerprint,
-            conflict_message=conflict_message,
-            in_progress_message=in_progress_message,
-        )
-
-    def finalize(self, request_id: str, fingerprint: str, receipt: JsonObject) -> None:
-        self._store.finalize_receipt(f"update:{request_id}", fingerprint, receipt)
-
-    def clear(self, request_id: str, fingerprint: str) -> None:
-        self._store.clear_receipt(f"update:{request_id}", fingerprint)
 
 
 def _is_regressed_issue(issue: JsonObject, previous: JsonObject | None) -> bool:
@@ -297,7 +248,7 @@ class SentryService:
 
     def _action_gate(self) -> ActionGateEngine:
         resolver = (
-            _SentryContextResolver(self._company_context)
+            CallableContextResolver(self._company_context)
             if self._company_context is not None
             else None
         )
@@ -317,7 +268,7 @@ class SentryService:
         return ActionGateEngine(
             self._action_gate_store,
             self._config.action_gate,
-            receipt_store=_SentryUpdateReceiptAdapter(self._store),
+            receipt_store=PrefixedActionReceiptStore(self._store, "update:"),
             context_resolver=resolver,
             critic=critic,
             rewriter=rewriter,

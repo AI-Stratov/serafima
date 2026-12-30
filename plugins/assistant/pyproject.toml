@@ -20,17 +20,6 @@ pytest-asyncio = "0.26.0"
 [tool.pytest.ini_options]
 asyncio_default_fixture_loop_scope = "function"
 
-[tool.flake8]
-max-line-length = 140
-select = ["C", "E", "F", "W", "B", "B9"]
-ignore = ["E203", "E501", "W503", "C812", "E731", "F811", "B008", "E701", "E704", "B903"]
-
-[tool.mypy]
-python_version = "3.13"
-explicit_package_bases = true
-ignore_missing_imports = true
-mypy_path = "src"
-
 [build-system]
 requires = ["poetry-core==2.2.1"]
 build-backend = "poetry.core.masonry.api"

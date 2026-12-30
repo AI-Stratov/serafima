@@ -9,13 +9,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-BACKEND_CANDIDATES = (
-    ROOT / "src" / "backend",
-    ROOT.parent / "platform" / "host" / "src" / "backend",
-)
-for candidate in BACKEND_CANDIDATES:
-    if candidate.is_dir() and str(candidate) not in sys.path:
-        sys.path.insert(0, str(candidate))
+HOST_BACKEND = ROOT.parent / "platform" / "host" / "src" / "backend"
+if HOST_BACKEND.is_dir() and str(HOST_BACKEND) not in sys.path:
+    sys.path.insert(0, str(HOST_BACKEND))
 
 from infrastructure.runtime.observability import (  # noqa: E402
     export_jsonl,

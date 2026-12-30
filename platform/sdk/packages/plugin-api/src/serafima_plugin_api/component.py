@@ -57,6 +57,8 @@ class PluginEnv(Protocol):
 
     def availability(self) -> AvailabilitySnapshot: ...
 
+    def has_binding(self, alias: str) -> bool: ...
+
 
 class ServiceCaller(Protocol):
     async def __call__(

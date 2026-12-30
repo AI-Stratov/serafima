@@ -17,7 +17,6 @@ import openai
 
 from serafima_plugin_api import ServiceError
 from serafima_plugin_api.context import JsonObject, JsonValue
-from serafima_plugin_sdk import validate_complete_output
 
 from .config import ModelConfig
 from .diagnostics import (
@@ -27,7 +26,7 @@ from .diagnostics import (
     response_event,
 )
 from .request import build_request
-from .response import AssemblyResult, ResponseAssembler
+from .response import AssemblyResult, ResponseAssembler, assemble_json_completion
 from .sse import SseEvent, SseFramer
 
 Emit = Callable[[str, JsonObject], Awaitable[None]]
@@ -59,174 +58,11 @@ _STATUS_ERRORS: dict[int, tuple[str, str]] = {
     429: ("model_rate_limited", "превышен лимит запросов провайдера"),
 }
 
-_FINISH_MAP = {
-    "stop": "stop",
-    "tool_calls": "tool_calls",
-    "length": "length",
-    "content_filter": "filtered",
-}
-
 
 @dataclass(frozen=True)
 class CallResult:
     output: JsonObject
     diagnostics: CallDiagnostics
-
-
-def _assemble_json_completion(
-    raw_bytes: bytes, diag: CallDiagnostics
-) -> AssemblyResult:
-    try:
-        parsed = json.loads(raw_bytes.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError) as exc:
-        raise ServiceError(
-            "model_protocol_error", "ответ JSON не удалось разобрать", {}
-        ) from exc
-    if not isinstance(parsed, dict):
-        raise ServiceError(
-            "model_protocol_error", "ответ должен быть JSON-объектом", {}
-        )
-    if "error" in parsed:
-        raise ServiceError(
-            "model_provider_error", "провайдер вернул ошибку в ответе", {}
-        )
-    choices = parsed.get("choices")
-    if not isinstance(choices, list) or len(choices) != 1:
-        raise ServiceError(
-            "model_protocol_error", "choices должен содержать ровно один элемент", {}
-        )
-    choice = choices[0]
-    if not isinstance(choice, dict):
-        raise ServiceError("model_protocol_error", "choice должен быть объектом", {})
-    msg = choice.get("message")
-    if not isinstance(msg, dict):
-        raise ServiceError(
-            "model_protocol_error", "choice.message должен быть объектом", {}
-        )
-    raw_finish = choice.get("finish_reason")
-    if not isinstance(raw_finish, str) or not raw_finish:
-        raise ServiceError(
-            "model_protocol_error", "finish_reason должен быть непустой строкой", {}
-        )
-    finish_reason = _FINISH_MAP.get(raw_finish, "other")
-    content = msg.get("content")
-    if content is not None and not isinstance(content, str):
-        raise ServiceError(
-            "model_protocol_error", "message.content должен быть строкой или null", {}
-        )
-    tool_calls_out: list[JsonObject] = []
-    seen_ids: set[str] = set()
-    raw_tools = msg.get("tool_calls") or []
-    if not isinstance(raw_tools, list):
-        raise ServiceError(
-            "model_protocol_error", "message.tool_calls должен быть массивом", {}
-        )
-    for item in raw_tools:
-        if not isinstance(item, dict):
-            raise ServiceError(
-                "model_protocol_error", "tool_call должен быть объектом", {}
-            )
-        fn = item.get("function")
-        if not isinstance(fn, dict):
-            raise ServiceError(
-                "model_protocol_error", "tool_call.function должен быть объектом", {}
-            )
-        call_id = item.get("id")
-        name = fn.get("name")
-        args_raw = fn.get("arguments", "{}")
-        if (
-            not isinstance(call_id, str)
-            or not call_id
-            or not isinstance(name, str)
-            or not name
-        ):
-            raise ServiceError(
-                "model_protocol_error", "tool_call требует id и function.name", {}
-            )
-        if call_id in seen_ids:
-            raise ServiceError(
-                "model_protocol_error",
-                f"дублирующийся tool_call_id: {call_id}",
-                {},
-            )
-        seen_ids.add(call_id)
-        if isinstance(args_raw, str):
-            try:
-                args_obj = json.loads(args_raw)
-            except ValueError as exc:
-                raise ServiceError(
-                    "model_protocol_error", "arguments не является JSON", {}
-                ) from exc
-        elif isinstance(args_raw, dict):
-            args_obj = args_raw
-        else:
-            raise ServiceError(
-                "model_protocol_error",
-                "arguments должен быть JSON-строкой или объектом",
-                {},
-            )
-        if not isinstance(args_obj, dict):
-            raise ServiceError(
-                "model_protocol_error", "arguments должен быть JSON-объектом", {}
-            )
-        tool_calls_out.append(
-            {"id": call_id, "name": name, "arguments": cast(JsonObject, args_obj)}
-        )
-    output: JsonObject = {
-        "message": {
-            "role": "assistant",
-            "content": content,
-            "tool_calls": cast(list[JsonValue], tool_calls_out),
-        },
-        "finish_reason": finish_reason,
-    }
-    validate_complete_output(output, "output")
-    usage_raw = parsed.get("usage")
-    usage: JsonObject | None = None
-    if isinstance(usage_raw, dict):
-        prompt_details = usage_raw.get("prompt_tokens_details")
-        completion_details = usage_raw.get("completion_tokens_details")
-        cached_raw = (
-            prompt_details.get("cached_tokens")
-            if isinstance(prompt_details, dict)
-            else None
-        )
-        reasoning_raw = (
-            completion_details.get("reasoning_tokens")
-            if isinstance(completion_details, dict)
-            else None
-        )
-        usage = {
-            "prompt_tokens": _opt_int(usage_raw.get("prompt_tokens")),
-            "completion_tokens": _opt_int(usage_raw.get("completion_tokens")),
-            "total_tokens": _opt_int(usage_raw.get("total_tokens")),
-            "cached_prompt_tokens": _opt_int(cached_raw),
-            "reasoning_tokens": _opt_int(reasoning_raw),
-        }
-    model = parsed.get("model") if isinstance(parsed.get("model"), str) else None
-    fp = (
-        parsed.get("system_fingerprint")
-        if isinstance(parsed.get("system_fingerprint"), str)
-        else None
-    )
-    diag.response_bytes = len(raw_bytes)
-    diag.response_sha256 = hashlib.sha256(raw_bytes).hexdigest()
-    diag.stream_complete = False
-    return AssemblyResult(
-        output=output,
-        usage=usage,
-        observed_model=model,
-        system_fingerprint=fp,
-        reasoning_seen=False,
-        provider_finish_reason=raw_finish,
-        discarded_partial_calls=0,
-    )
-
-
-def _opt_int(value: object) -> int | None:
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        return None
-    return value
 
 
 class OpenAICompatClient:
@@ -350,7 +186,10 @@ class OpenAICompatClient:
                             elapsed = _ms(time.monotonic() - send_started)
                             diag.first_event_ms = elapsed
                             diag.first_content_ms = elapsed
-                            result = _assemble_json_completion(raw_bytes, diag)
+                            diag.response_bytes = len(raw_bytes)
+                            diag.response_sha256 = hashlib.sha256(raw_bytes).hexdigest()
+                            diag.stream_complete = False
+                            result = assemble_json_completion(raw_bytes)
                             content_text = cast(
                                 "str | None",
                                 cast(JsonObject, result.output["message"]).get(

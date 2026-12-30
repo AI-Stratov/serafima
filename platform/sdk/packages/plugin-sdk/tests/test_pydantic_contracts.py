@@ -173,3 +173,28 @@ def test_memory_pydantic_schemas_roundtrip_canonical_runtime_objects() -> None:
         MemoryQueryRequestSchema, {"query_text": "lock_timeout"}, "query"
     )
     assert default_q.include_conflicts is True
+    assert default_q.min_trust_tier == "team_peer"
+
+    with pytest.raises(ConfigError, match="ошибка схемы"):
+        validate_model(
+            ModelCompleteRequestSchema,
+            {
+                "messages": [{"role": "user", "content": "hi", "tool_call_id": "bad"}],
+                "tools": [],
+                "max_output_tokens": 16,
+            },
+            "input",
+        )
+    with pytest.raises(ConfigError, match="ошибка схемы"):
+        validate_model(
+            MemoryUnitSchema, {**unit_json, "source_system": "x" * 65}, "unit"
+        )
+    with pytest.raises(ConfigError, match="ошибка схемы"):
+        validate_model(
+            MemoryContextPackSchema,
+            {
+                **pack_json,
+                "items": [{**pack_json["items"][0], "token_count": 0}],
+            },
+            "pack",
+        )

@@ -401,3 +401,22 @@ def test_identify_editable_shadow_copy_rejected(
     assert nested.source_kind == "editable"
     assert nested.root_package == "serafima_k1_editable"
     assert nested.code_sha256 == root_identity.code_sha256
+
+
+def test_file_uri_to_path_handles_posix_encoded_and_windows_uris(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import nturl2path
+    import serafima_plugin_api.artifacts as artifacts_mod
+
+    assert artifacts_mod._file_uri_to_path("https://example.com/pkg") is None
+    assert artifacts_mod._file_uri_to_path("file:///tmp/my%20plugin") == Path(
+        "/tmp/my plugin"
+    )
+    assert artifacts_mod._file_uri_to_path("file://localhost/tmp/plugin") == Path(
+        "/tmp/plugin"
+    )
+    monkeypatch.setattr(artifacts_mod, "url2pathname", nturl2path.url2pathname)
+    win_path = artifacts_mod._file_uri_to_path("file:///D:/a/serafima/serafima")
+    assert win_path is not None
+    assert str(win_path) == r"D:\a\serafima\serafima"

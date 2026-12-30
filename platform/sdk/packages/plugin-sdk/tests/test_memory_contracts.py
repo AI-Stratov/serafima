@@ -198,3 +198,23 @@ def test_memory_engine_protocol_is_runtime_checkable() -> None:
             return {"entity_id": canonical_entity_id}
 
     assert isinstance(_DummyEngine(), MemoryEngine)
+
+
+def test_extract_entity_tuples_roundtrip_and_filtering() -> None:
+    from serafima_plugin_sdk.contracts.memory import extract_entity_tuples
+
+    assert ("mr", "core/billing!42", "mr:core/billing!42") in extract_entity_tuples(
+        "Check mr:core/billing!42."
+    )
+    assert ("pr", "org/repo#12", "pr:org/repo#12") in extract_entity_tuples(
+        "See pr:org/repo#12,"
+    )
+    assert ("service", "billing", "service:billing") in extract_entity_tuples(
+        "Fix service:billing."
+    )
+    issues = [
+        eid
+        for etype, eid, _ in extract_entity_tuples("UTF-8 SHA-256 ISO-8601 APP-101")
+        if etype == "issue"
+    ]
+    assert issues == ["APP-101"]

@@ -2,18 +2,20 @@
 
 from __future__ import annotations
 
-import os
 import re
 from dataclasses import dataclass
-from typing import cast
 
 from serafima_plugin_api import ConfigError, ServiceError
 from serafima_plugin_sdk.connection_store import normalize_ca_file, normalize_http_url
+from serafima_plugin_sdk.contracts._primitives import (
+    load_env_secret,
+    validate_empty_input,
+    validate_request_lookup_input as _sdk_validate_request_lookup_input,
+)
 
 _ENV_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}\Z")
 _PAGE_ID_RE = re.compile(r"[1-9][0-9]{0,19}\Z")
 _SPACE_RE = re.compile(r"[A-Za-z0-9_-]{1,32}\Z")
-_ID_RE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}\Z")
 
 _CONFIG_KEYS = frozenset(
     {
@@ -153,16 +155,7 @@ def parse_config(raw: object) -> ConfluenceConfig:
 
 
 def load_token(env_name: str, *, allow_missing: bool = False) -> str | None:
-    value = os.environ.get(env_name)
-    if value is None:
-        if allow_missing:
-            return None
-        raise ConfigError(f"переменная окружения {env_name} не задана")
-    if not value or value.strip() != value or "\n" in value or "\r" in value:
-        raise ConfigError(
-            f"переменная {env_name} пустая или содержит недопустимые пробелы/переносы"
-        )
-    return value
+    return load_env_secret(env_name, allow_missing=allow_missing)
 
 
 def validate_page_get_input(payload: object) -> str:
@@ -203,14 +196,8 @@ def validate_search_input(payload: object) -> tuple[str, str | None, int]:
 
 
 def validate_status_input(payload: object) -> None:
-    if not isinstance(payload, dict) or payload:
-        raise _bad_request("status принимает пустой объект")
+    validate_empty_input(payload)
 
 
 def validate_request_lookup_input(payload: object) -> str:
-    if not isinstance(payload, dict) or set(payload) != {"request_id"}:
-        raise _bad_request("Ожидается единственное поле request_id")
-    raw = payload["request_id"]
-    if not isinstance(raw, str) or _ID_RE.fullmatch(raw) is None:
-        raise _bad_request("request_id должен быть непустым идентификатором")
-    return cast(str, raw)
+    return _sdk_validate_request_lookup_input(payload)

@@ -1,5 +1,4 @@
-import type {SourcesHost} from './sourcesClient';
-import type {SourcesStatus} from './types';
+import {updateSourceSlice, type SourcesHost} from './sourcesClient';
 import type {
   MailCalendarCheckResult,
   MailCalendarSaveInput,
@@ -12,21 +11,6 @@ import type {
   TelegramFullSourceStatus,
   WorkSourcesActions,
 } from './workSourcesTypes';
-
-async function mutateSlice<
-  K extends keyof SourcesStatus,
-  T extends NonNullable<SourcesStatus[K]>,
->(host: SourcesHost, key: K, action: () => Promise<T>): Promise<T> {
-  let next: T;
-  try {
-    next = await action();
-  } catch (err) {
-    await host.loadSources();
-    throw err;
-  }
-  await host.applySources({[key]: next} as Partial<SourcesStatus>);
-  return next;
-}
 
 export function formatSentryCheckMessage(res: SentryCheckResult): string {
   const parts: string[] = [];
@@ -72,7 +56,7 @@ export function formatTelegramCheckMessage(res: TelegramCheckResult): string {
   return `Связь с Telegram есть${who}${count}`;
 }
 
-export async function saveSentrySource(
+async function saveSentrySource(
   host: SourcesHost,
   input: SentrySaveInput,
 ): Promise<SentrySourceStatus> {
@@ -81,7 +65,7 @@ export async function saveSentrySource(
     throw new Error('Настройка Sentry недоступна');
   }
   const current = host.state.sources?.sentry;
-  return await mutateSlice(host, 'sentry', () =>
+  return await updateSourceSlice(host, 'sentry', () =>
     saveFn({
       ...input,
       settings_revision: current?.settings_revision ?? 's1',
@@ -90,7 +74,7 @@ export async function saveSentrySource(
   );
 }
 
-export async function removeSentryTokenSource(
+async function removeSentryTokenSource(
   host: SourcesHost,
 ): Promise<SentrySourceStatus> {
   const removeFn = host.transport.removeSentryToken;
@@ -98,10 +82,10 @@ export async function removeSentryTokenSource(
     throw new Error('Настройка Sentry недоступна');
   }
   const token_revision = host.state.sources?.sentry?.token_revision ?? 'n1';
-  return await mutateSlice(host, 'sentry', () => removeFn(token_revision));
+  return await updateSourceSlice(host, 'sentry', () => removeFn(token_revision));
 }
 
-export async function checkSentrySource(host: SourcesHost): Promise<SentryCheckResult> {
+async function checkSentrySource(host: SourcesHost): Promise<SentryCheckResult> {
   const checkFn = host.transport.checkSentry;
   if (!checkFn) {
     throw new Error('Проверка Sentry недоступна');
@@ -109,7 +93,7 @@ export async function checkSentrySource(host: SourcesHost): Promise<SentryCheckR
   return await checkFn();
 }
 
-export async function pollSentryNowSource(
+async function pollSentryNowSource(
   host: SourcesHost,
 ): Promise<Record<string, unknown>> {
   const pollFn = host.transport.pollSentryNow;
@@ -123,7 +107,7 @@ export async function pollSentryNowSource(
   return out.poll;
 }
 
-export async function saveMailCalendarSource(
+async function saveMailCalendarSource(
   host: SourcesHost,
   input: MailCalendarSaveInput,
 ): Promise<MailCalendarSourceStatus> {
@@ -132,7 +116,7 @@ export async function saveMailCalendarSource(
     throw new Error('Настройка почты и календаря недоступна');
   }
   const current = host.state.sources?.mail_calendar;
-  return await mutateSlice(host, 'mail_calendar', () =>
+  return await updateSourceSlice(host, 'mail_calendar', () =>
     saveFn({
       ...input,
       settings_revision: current?.settings_revision ?? 's1',
@@ -141,7 +125,7 @@ export async function saveMailCalendarSource(
   );
 }
 
-export async function removeMailCalendarSecretSource(
+async function removeMailCalendarSecretSource(
   host: SourcesHost,
 ): Promise<MailCalendarSourceStatus> {
   const removeFn = host.transport.removeMailCalendarSecret;
@@ -149,10 +133,10 @@ export async function removeMailCalendarSecretSource(
     throw new Error('Настройка почты и календаря недоступна');
   }
   const token_revision = host.state.sources?.mail_calendar?.token_revision ?? 'm1';
-  return await mutateSlice(host, 'mail_calendar', () => removeFn(token_revision));
+  return await updateSourceSlice(host, 'mail_calendar', () => removeFn(token_revision));
 }
 
-export async function checkMailCalendarSource(
+async function checkMailCalendarSource(
   host: SourcesHost,
 ): Promise<MailCalendarCheckResult> {
   const checkFn = host.transport.checkMailCalendar;
@@ -162,7 +146,7 @@ export async function checkMailCalendarSource(
   return await checkFn();
 }
 
-export async function pollMailCalendarNowSource(
+async function pollMailCalendarNowSource(
   host: SourcesHost,
 ): Promise<Record<string, unknown>> {
   const pollFn = host.transport.pollMailCalendarNow;
@@ -176,7 +160,7 @@ export async function pollMailCalendarNowSource(
   return out.poll;
 }
 
-export async function saveTelegramFullSource(
+async function saveTelegramFullSource(
   host: SourcesHost,
   input: TelegramFullSaveInput,
 ): Promise<TelegramFullSourceStatus> {
@@ -186,7 +170,7 @@ export async function saveTelegramFullSource(
   }
   const raw = host.state.sources?.telegram;
   const current = raw && !('error' in raw) ? raw : undefined;
-  return await mutateSlice(host, 'telegram', () =>
+  return await updateSourceSlice(host, 'telegram', () =>
     saveFn({
       ...input,
       settings_revision: current?.settings_revision ?? 's1',
@@ -195,7 +179,7 @@ export async function saveTelegramFullSource(
   );
 }
 
-export async function removeTelegramSessionSource(
+async function removeTelegramSessionSource(
   host: SourcesHost,
 ): Promise<TelegramFullSourceStatus> {
   const removeFn = host.transport.removeTelegramSession;
@@ -205,10 +189,10 @@ export async function removeTelegramSessionSource(
   const raw = host.state.sources?.telegram;
   const current = raw && !('error' in raw) ? raw : undefined;
   const token_revision = current?.token_revision ?? 't1';
-  return await mutateSlice(host, 'telegram', () => removeFn(token_revision));
+  return await updateSourceSlice(host, 'telegram', () => removeFn(token_revision));
 }
 
-export async function checkTelegramSource(
+async function checkTelegramSource(
   host: SourcesHost,
 ): Promise<TelegramCheckResult> {
   const checkFn = host.transport.checkTelegram;
@@ -218,7 +202,7 @@ export async function checkTelegramSource(
   return await checkFn();
 }
 
-export async function pollTelegramNowSource(
+async function pollTelegramNowSource(
   host: SourcesHost,
 ): Promise<Record<string, unknown>> {
   const pollFn = host.transport.pollTelegramNow;

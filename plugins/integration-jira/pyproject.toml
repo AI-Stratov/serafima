@@ -1,7 +1,7 @@
 [project]
 name = "serafima-integration-jira"
 version = "0.1.0"
-description = "Read-only интеграция Jira Server / Data Center для контекста и саджешенов Серафимы"
+description = "Интеграция Jira Server / Data Center для контекста, саджешенов и комментариев через Action Gate"
 authors = [{ name = "Serafima maintainers", email = "maintainers@example.org" }]
 requires-python = ">=3.13,<3.14"
 dependencies = [
