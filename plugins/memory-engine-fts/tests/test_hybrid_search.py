@@ -7,7 +7,14 @@ from serafima_plugin_sdk.contracts.memory import MemoryUnit, QueryRequest
 from serafima_memory_engine_fts.engine import FtsMemoryEngine
 
 
-def _unit(seq: int, unit_id: str, body: str, *, unit_type: str = "observation", target: str | None = None) -> MemoryUnit:
+def _unit(
+    seq: int,
+    unit_id: str,
+    body: str,
+    *,
+    unit_type: str = "observation",
+    target: str | None = None,
+) -> MemoryUnit:
     return MemoryUnit(
         seq=seq,
         unit_id=unit_id,
@@ -31,7 +38,9 @@ def _unit(seq: int, unit_id: str, body: str, *, unit_type: str = "observation", 
     )
 
 
-def test_hybrid_rrf_retrieves_morphological_ru_match_missed_by_fts(tmp_path: Path) -> None:
+def test_hybrid_rrf_retrieves_morphological_ru_match_missed_by_fts(
+    tmp_path: Path,
+) -> None:
     units = [
         _unit(1, "u1", "Оптимизация индексации базы данных при миграции схем."),
         _unit(2, "u2", "Процедура деплоя фронтенд-сборки на тестовый стенд."),

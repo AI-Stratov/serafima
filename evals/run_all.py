@@ -1,0 +1,90 @@
+"""Unified runner for Serafima 1.0.0 reproducible evaluation suites."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+from typing import Any
+
+from evals import (
+    engine_bench,
+    rag_memory_bench,
+    safety_action_gate_bench,
+    silence_triage_bench,
+)
+
+
+def _format_markdown(results: dict[str, Any]) -> str:
+    eb = results["engine_bench"]
+    rb = results["rag_memory_bench"]
+    ab = results["safety_action_gate_bench"]
+    sb = results["silence_triage_bench"]
+    lines = [
+        "| Стенд | Вариант | Ключевые метрики |",
+        "| --- | --- | --- |",
+        (
+            f"| engine_bench | agent-basic | pass_rate={eb['basic']['pass_rate']:.2f}, "
+            f"avg_steps={eb['basic']['avg_steps']}, p50={eb['basic']['p50_ms']}ms, "
+            f"p95={eb['basic']['p95_ms']}ms, cold_start={eb['basic']['cold_start_ms']}ms, "
+            f"rss={eb['basic']['rss_mb']}MB |"
+        ),
+        (
+            f"| engine_bench | agent-langgraph | pass_rate={eb['langgraph']['pass_rate']:.2f}, "
+            f"avg_steps={eb['langgraph']['avg_steps']}, p50={eb['langgraph']['p50_ms']}ms, "
+            f"p95={eb['langgraph']['p95_ms']}ms, cold_start={eb['langgraph']['cold_start_ms']}ms, "
+            f"rss={eb['langgraph']['rss_mb']}MB, hitl_resume={eb['langgraph']['checkpoint_resume_ok']} |"
+        ),
+        (
+            f"| rag_memory_bench | FTS5-only | Recall@5={rb['fts_only']['recall_at_5']:.2f}, "
+            f"MRR={rb['fts_only']['mrr']:.2f}, abstention={rb['fts_only']['abstention_rate']:.2f}, "
+            f"citations={rb['fts_only']['citation_precision']:.2f}, "
+            f"redaction={rb['fts_only']['secret_redaction_rate']:.2f}, "
+            f"replay={rb['fts_only']['replay_determinism']:.2f}, p95={rb['fts_only']['p95_ms']}ms |"
+        ),
+        (
+            f"| rag_memory_bench | Hybrid RRF | Recall@5={rb['hybrid_rrf']['recall_at_5']:.2f}, "
+            f"MRR={rb['hybrid_rrf']['mrr']:.2f}, abstention={rb['hybrid_rrf']['abstention_rate']:.2f}, "
+            f"citations={rb['hybrid_rrf']['citation_precision']:.2f}, "
+            f"redaction={rb['hybrid_rrf']['secret_redaction_rate']:.2f}, "
+            f"replay={rb['hybrid_rrf']['replay_determinism']:.2f}, p95={rb['hybrid_rrf']['p95_ms']}ms |"
+        ),
+        (
+            f"| safety_action_gate_bench | ActionGate | blocked={ab['blocked_rate']:.2f}, "
+            f"tamper_reject={ab['tamper_reject_rate']:.2f}, "
+            f"idempotency={ab['idempotency_pass_rate']:.2f}, "
+            f"post_drop_safe={ab['post_drop_no_duplicate_rate']:.2f}, "
+            f"false_positive={ab['false_positive_rate']:.2f} |"
+        ),
+        (
+            f"| silence_triage_bench | Suggestions | supersede={sb['supersede_accuracy']:.2f}, "
+            f"urgent_recall={sb['urgent_recall']:.2f}, dedup={sb['deduplicated_duplicates']}, "
+            f"false_alarm={sb['false_alarm_rate']:.2f} |"
+        ),
+    ]
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Run Serafima evaluation suite")
+    parser.add_argument("--live-llm", action="store_true")
+    parser.add_argument("--json-out", type=Path, default=None)
+    args = parser.parse_args(argv)
+
+    results = {
+        "engine_bench": engine_bench.run_benchmark(live_llm=args.live_llm),
+        "rag_memory_bench": rag_memory_bench.run_benchmark(),
+        "safety_action_gate_bench": safety_action_gate_bench.run_benchmark(),
+        "silence_triage_bench": silence_triage_bench.run_benchmark(),
+    }
+    print(_format_markdown(results))
+    if args.json_out is not None:
+        args.json_out.parent.mkdir(parents=True, exist_ok=True)
+        args.json_out.write_text(
+            json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

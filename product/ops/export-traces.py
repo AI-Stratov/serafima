@@ -50,7 +50,11 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--output is required for jsonl and otlp formats")
         if args.format == "jsonl":
             count = export_jsonl(store, args.output, epoch=args.epoch)
-            print(json.dumps({"format": "jsonl", "records": count, "path": str(args.output)}))
+            print(
+                json.dumps(
+                    {"format": "jsonl", "records": count, "path": str(args.output)}
+                )
+            )
             return 0
         otlp = export_otlp_json(store, args.output, epoch=args.epoch)
         print(

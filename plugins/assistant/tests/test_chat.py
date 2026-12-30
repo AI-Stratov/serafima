@@ -2,7 +2,7 @@ import asyncio
 import hashlib
 
 import pytest
-from serafima_plugin_api import ConfigError, ServiceError
+from serafima_plugin_api import ConfigError
 from serafima_plugin_api.context import canonical_json, json_copy
 
 from conftest import (
@@ -11,10 +11,7 @@ from conftest import (
     EnvStub,
     Gate,
     ensure_submit,
-    event_payload,
-    make_plugin,
     stub_agent,
-    work_stub,
 )
 from serafima_assistant.plugin import create_chat
 from serafima_assistant.static_context import create as create_context

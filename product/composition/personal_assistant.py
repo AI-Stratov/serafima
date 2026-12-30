@@ -575,16 +575,18 @@ def build_personal_assistant_profile(
             ),
             entry(
                 "agent",
-                Provider(
-                    "serafima-agent-langgraph",
-                    "serafima_agent_langgraph.plugin:create",
-                    resolved_agent_limits,
-                )
-                if agent_engine == "langgraph"
-                else Provider(
-                    "serafima-agent-basic",
-                    "serafima_agent_basic.plugin:create_available",
-                    resolved_agent_limits,
+                (
+                    Provider(
+                        "serafima-agent-langgraph",
+                        "serafima_agent_langgraph.plugin:create",
+                        resolved_agent_limits,
+                    )
+                    if agent_engine == "langgraph"
+                    else Provider(
+                        "serafima-agent-basic",
+                        "serafima_agent_basic.plugin:create_available",
+                        resolved_agent_limits,
+                    )
                 ),
                 {
                     "model": "model",

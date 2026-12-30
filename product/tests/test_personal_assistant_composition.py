@@ -22,7 +22,11 @@ def _gateway_config() -> dict:
 
 def test_profile_excludes_coding_and_workspace_packages(tmp_path: Path) -> None:
     profile = build_personal_assistant_profile(
-        model=Provider("serafima-model-openai-compat", "serafima_model_openai_compat.plugin:create", {}),
+        model=Provider(
+            "serafima-model-openai-compat",
+            "serafima_model_openai_compat.plugin:create",
+            {},
+        ),
         gitlab_config={"connection_dir_env": "SERAFIMA_GITLAB_CONN_DIR"},
         gateway_config=_gateway_config(),
         company_context_config={"knowledge_dir": str(tmp_path / "knowledge")},
@@ -47,7 +51,11 @@ def test_profile_validates_failure_areas_and_isolates_integrations(
     tmp_path: Path, host_env
 ) -> None:
     raw_profile = build_personal_assistant_profile(
-        model=Provider("serafima-model-openai-compat", "serafima_model_openai_compat.plugin:create", {}),
+        model=Provider(
+            "serafima-model-openai-compat",
+            "serafima_model_openai_compat.plugin:create",
+            {},
+        ),
         gitlab_config={"connection_dir_env": "SERAFIMA_GITLAB_CONN_DIR"},
         jira_config={"connection_dir_env": "SERAFIMA_JIRA_CONN_DIR"},
         confluence_config={"connection_dir_env": "SERAFIMA_CONFLUENCE_CONN_DIR"},
@@ -86,7 +94,11 @@ def test_profile_validates_failure_areas_and_isolates_integrations(
         assert areas[isolated_id].instance_ids == (isolated_id,)
 
     static_gl = build_personal_assistant_profile(
-        model=Provider("serafima-model-openai-compat", "serafima_model_openai_compat.plugin:create", {}),
+        model=Provider(
+            "serafima-model-openai-compat",
+            "serafima_model_openai_compat.plugin:create",
+            {},
+        ),
         gitlab_config={
             "base_url": "https://gitlab.example.com",
             "credential_env": "SERAFIMA_GITLAB_TOKEN",
@@ -113,7 +125,11 @@ def test_profile_rejects_forbidden_distribution_in_non_model_slot(
             )
 
     profile = build_personal_assistant_profile(
-        model=Provider("serafima-model-openai-compat", "serafima_model_openai_compat.plugin:create", {}),
+        model=Provider(
+            "serafima-model-openai-compat",
+            "serafima_model_openai_compat.plugin:create",
+            {},
+        ),
         gateway_config=_gateway_config(),
         company_context_config={"knowledge_dir": str(tmp_path / "knowledge")},
     )
@@ -129,7 +145,11 @@ def test_profile_rejects_forbidden_distribution_in_non_model_slot(
     assert "gitlab" not in {row["id"] for row in profile["plugins"]}
 
     no_mem_profile = build_personal_assistant_profile(
-        model=Provider("serafima-model-openai-compat", "serafima_model_openai_compat.plugin:create", {}),
+        model=Provider(
+            "serafima-model-openai-compat",
+            "serafima_model_openai_compat.plugin:create",
+            {},
+        ),
         gateway_config=_gateway_config(),
         company_context_config={"knowledge_dir": str(tmp_path / "knowledge")},
         include_memory=False,
@@ -155,7 +175,9 @@ def test_profile_checks_all_plugin_entries_against_forbidden_distributions(
     with pytest.raises(ConfigError, match="serafima-procedures"):
         pa_mod.build_personal_assistant_profile(
             model=Provider(
-                "serafima-model-openai-compat", "serafima_model_openai_compat.plugin:create", {}
+                "serafima-model-openai-compat",
+                "serafima_model_openai_compat.plugin:create",
+                {},
             ),
             gateway_config=_gateway_config(),
             company_context_config={"knowledge_dir": str(tmp_path / "knowledge")},
@@ -221,7 +243,9 @@ async def test_serve_personal_assistant_separates_bearer_and_fails_fast(
     with pytest.raises(ConfigError):
         build_personal_assistant_profile(
             model=Provider(
-                "serafima-model-openai-compat", "serafima_model_openai_compat.plugin:create", {}
+                "serafima-model-openai-compat",
+                "serafima_model_openai_compat.plugin:create",
+                {},
             ),
             gitlab_config={"connection_dir_env": "SERAFIMA_GITLAB_CONN_DIR"},
             gateway_config=_gateway_config(),
@@ -529,7 +553,11 @@ def test_profile_extra_plugins_isolation_and_guards(tmp_path: Path, host_env) ->
         {},
     )
     raw_profile = build_personal_assistant_profile(
-        model=Provider("serafima-model-openai-compat", "serafima_model_openai_compat.plugin:create", {}),
+        model=Provider(
+            "serafima-model-openai-compat",
+            "serafima_model_openai_compat.plugin:create",
+            {},
+        ),
         gateway_config=_gateway_config(),
         company_context_config={"knowledge_dir": str(tmp_path / "knowledge")},
         extra_plugins=[("overlay_formatter", formatter_provider)],
@@ -546,7 +574,9 @@ def test_profile_extra_plugins_isolation_and_guards(tmp_path: Path, host_env) ->
     with pytest.raises(ConfigError, match="Дублирующийся id"):
         build_personal_assistant_profile(
             model=Provider(
-                "serafima-model-openai-compat", "serafima_model_openai_compat.plugin:create", {}
+                "serafima-model-openai-compat",
+                "serafima_model_openai_compat.plugin:create",
+                {},
             ),
             gateway_config=_gateway_config(),
             extra_plugins=[("suggestions", formatter_provider)],
@@ -555,7 +585,9 @@ def test_profile_extra_plugins_isolation_and_guards(tmp_path: Path, host_env) ->
     with pytest.raises(ConfigError, match="непустой строкой"):
         build_personal_assistant_profile(
             model=Provider(
-                "serafima-model-openai-compat", "serafima_model_openai_compat.plugin:create", {}
+                "serafima-model-openai-compat",
+                "serafima_model_openai_compat.plugin:create",
+                {},
             ),
             gateway_config=_gateway_config(),
             extra_plugins=[("  ", formatter_provider)],
@@ -565,7 +597,9 @@ def test_profile_extra_plugins_isolation_and_guards(tmp_path: Path, host_env) ->
         with pytest.raises(ConfigError, match=forbidden):
             build_personal_assistant_profile(
                 model=Provider(
-                    "serafima-model-openai-compat", "serafima_model_openai_compat.plugin:create", {}
+                    "serafima-model-openai-compat",
+                    "serafima_model_openai_compat.plugin:create",
+                    {},
                 ),
                 gateway_config=_gateway_config(),
                 extra_plugins=[

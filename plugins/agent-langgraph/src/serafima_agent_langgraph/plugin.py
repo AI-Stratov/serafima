@@ -2,7 +2,13 @@ from __future__ import annotations
 
 from typing import cast
 
-from serafima_plugin_api import CallContext, ConfigError, JsonObject, PluginEnv, ServiceError
+from serafima_plugin_api import (
+    CallContext,
+    ConfigError,
+    JsonObject,
+    PluginEnv,
+    ServiceError,
+)
 from serafima_plugin_sdk import Caller, ModelClient, ToolsV2Client
 
 from .engine import LangGraphAgentService
@@ -71,7 +77,9 @@ class AgentLangGraphPlugin:
     ) -> JsonObject:
         thread_id = payload.get("thread_id")
         if not isinstance(thread_id, str) or not thread_id.strip():
-            raise ServiceError("bad_request", "thread_id должен быть непустой строкой", {})
+            raise ServiceError(
+                "bad_request", "thread_id должен быть непустой строкой", {}
+            )
         messages = payload.get("messages")
         if not isinstance(messages, list):
             raise ServiceError("bad_request", "messages должен быть списком", {})
@@ -84,7 +92,9 @@ class AgentLangGraphPlugin:
             )
         return await self._service.run_checkpointed(
             messages=cast("list[JsonObject]", messages),
-            invocation_context=cast("JsonObject | None", payload.get("invocation_context")),
+            invocation_context=cast(
+                "JsonObject | None", payload.get("invocation_context")
+            ),
             thread_id=thread_id,
             interrupt_before_tools=cast("list[str]", interrupt_raw),
             context=context,
@@ -96,7 +106,9 @@ class AgentLangGraphPlugin:
         thread_id = payload.get("thread_id")
         decision = payload.get("decision")
         if not isinstance(thread_id, str) or not thread_id.strip():
-            raise ServiceError("bad_request", "thread_id должен быть непустой строкой", {})
+            raise ServiceError(
+                "bad_request", "thread_id должен быть непустой строкой", {}
+            )
         if not isinstance(decision, dict):
             raise ServiceError("bad_request", "decision должен быть объектом", {})
         return await self._service.resume(
@@ -105,9 +117,7 @@ class AgentLangGraphPlugin:
             context=context,
         )
 
-    async def _mermaid(
-        self, payload: JsonObject, context: CallContext
-    ) -> JsonObject:
+    async def _mermaid(self, payload: JsonObject, context: CallContext) -> JsonObject:
         _ = payload, context
         return {"engine": "langgraph", "mermaid": self._service.mermaid()}
 

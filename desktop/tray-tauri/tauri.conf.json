@@ -1,6 +1,6 @@
 {
   "productName": "Серафима",
-  "version": "1.0.0-rc.2",
+  "version": "1.0.0",
   "identifier": "dev.serafima.tray",
   "build": {
     "frontendDist": "../dist",

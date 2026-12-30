@@ -1060,6 +1060,7 @@ async def test_jira_action_gate_auto_escalation_rewrite_and_memory_ledger(
 ) -> None:
     import json
     from serafima_plugin_sdk.clients.memory import MemoryLedgerClient
+
     monkeypatch.setenv("TEST_JIRA_AG_TOKEN", "pat-ag-1")
     base_cfg = {
         "base_url": "https://jira.example.com",

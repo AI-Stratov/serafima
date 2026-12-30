@@ -64,7 +64,9 @@ class CallResult:
     diagnostics: CallDiagnostics
 
 
-def _assemble_json_completion(raw_bytes: bytes, diag: CallDiagnostics) -> AssemblyResult:
+def _assemble_json_completion(
+    raw_bytes: bytes, diag: CallDiagnostics
+) -> AssemblyResult:
     try:
         parsed = json.loads(raw_bytes.decode("utf-8"))
     except (UnicodeDecodeError, ValueError) as exc:
@@ -142,7 +144,9 @@ def _assemble_json_completion(raw_bytes: bytes, diag: CallDiagnostics) -> Assemb
             args_obj = args_raw
         else:
             raise ServiceError(
-                "model_protocol_error", "arguments должен быть JSON-строкой или объектом", {}
+                "model_protocol_error",
+                "arguments должен быть JSON-строкой или объектом",
+                {},
             )
         if not isinstance(args_obj, dict):
             raise ServiceError(
@@ -275,9 +279,7 @@ class OpenAICompatClient:
                         diag.provider_request_id = _request_id(response)
                         if response.status_code != 200:
                             raise _status_error(response.status_code)
-                        content_type = (
-                            response.headers.get("content-type", "").lower()
-                        )
+                        content_type = response.headers.get("content-type", "").lower()
                         if "application/json" in content_type:
                             raw_bytes = await self._read_json_bytes(response)
                             elapsed = _ms(time.monotonic() - send_started)
@@ -319,9 +321,7 @@ class OpenAICompatClient:
             await emit("model.response", response_event(diag))
         return CallResult(output=result.output, diagnostics=diag)
 
-    async def embed(
-        self, payload: JsonObject, emit: Emit | None = None
-    ) -> JsonObject:
+    async def embed(self, payload: JsonObject, emit: Emit | None = None) -> JsonObject:
         config = self._config
         raw_texts = payload.get("input")
         if (
@@ -404,9 +404,7 @@ class OpenAICompatClient:
             )
         ordered = sorted(
             data,
-            key=lambda item: (
-                item.get("index", 0) if isinstance(item, dict) else 0
-            ),
+            key=lambda item: (item.get("index", 0) if isinstance(item, dict) else 0),
         )
         embeddings: list[list[float]] = []
         dims: int | None = None
@@ -420,7 +418,9 @@ class OpenAICompatClient:
             vec_raw = row["embedding"]
             if not vec_raw:
                 raise ServiceError(
-                    "model_protocol_error", "вектор эмбеддинга не должен быть пустым", {}
+                    "model_protocol_error",
+                    "вектор эмбеддинга не должен быть пустым",
+                    {},
                 )
             vec: list[float] = []
             for num in vec_raw:

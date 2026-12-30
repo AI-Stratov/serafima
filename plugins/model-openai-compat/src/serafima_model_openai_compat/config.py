@@ -158,9 +158,7 @@ def _endpoint_url(value: object, field_name: str) -> str:
     if not parts.netloc or parts.username is not None or parts.password is not None:
         raise ConfigError(f"config.{field_name} должен быть URL без userinfo")
     if parts.query or parts.fragment:
-        raise ConfigError(
-            f"config.{field_name} не должен содержать query и fragment"
-        )
+        raise ConfigError(f"config.{field_name} не должен содержать query и fragment")
     if not parts.path:
         raise ConfigError(f"config.{field_name} должен содержать путь endpoint'а")
     return value

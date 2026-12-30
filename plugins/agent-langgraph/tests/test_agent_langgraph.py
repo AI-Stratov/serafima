@@ -43,9 +43,11 @@ def _tools_list_stub(available: bool = True):
                     "provider_instance_id": "tools_router",
                     "tool_names": ["repo_lookup"],
                     "status": "available" if available else "unavailable",
-                    "reason": None
-                    if available
-                    else {"code": "instance_unavailable", "area_id": "core"},
+                    "reason": (
+                        None
+                        if available
+                        else {"code": "instance_unavailable", "area_id": "core"}
+                    ),
                 }
             ],
         }

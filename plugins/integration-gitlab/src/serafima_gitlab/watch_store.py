@@ -69,7 +69,9 @@ class WatchStore:
                 raise WatchStorageError("Watch state path is not owned")
             if is_posix():
                 self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
-                parent = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                parent = os.open(
+                    self.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+                )
                 try:
                     try:
                         os.mkdir("watch", mode=0o700, dir_fd=parent)

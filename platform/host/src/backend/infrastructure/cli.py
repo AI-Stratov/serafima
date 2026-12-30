@@ -164,7 +164,9 @@ def _install_signal_handlers(
         except NotImplementedError:
             if sig == signal.SIGINT:
 
-                def _fallback(_signum: int, _frame: object, _name: str = sig.name) -> None:
+                def _fallback(
+                    _signum: int, _frame: object, _name: str = sig.name
+                ) -> None:
                     loop.call_soon_threadsafe(_on_signal, _name)
 
                 signal.signal(sig, _fallback)

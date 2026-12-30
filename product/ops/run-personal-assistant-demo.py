@@ -9,7 +9,6 @@ import hashlib
 import json
 import os
 import shutil
-import signal
 import ssl
 import sys
 import tempfile

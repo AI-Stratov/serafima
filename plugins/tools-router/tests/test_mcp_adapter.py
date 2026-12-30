@@ -85,7 +85,9 @@ async def test_available_router_merges_mcp_and_isolates_failure(tmp_path: Path) 
     server_script = tmp_path / "mock_mcp.py"
     server_script.write_text(MOCK_MCP_SERVER, encoding="utf-8")
 
-    env = Env(tmp_path / "state", {"core": Provider("core_inst", [spec("native_tool")])})
+    env = Env(
+        tmp_path / "state", {"core": Provider("core_inst", [spec("native_tool")])}
+    )
     config = {
         "providers": [
             {"alias": "core", "optional": False, "tool_names": ["native_tool"]}

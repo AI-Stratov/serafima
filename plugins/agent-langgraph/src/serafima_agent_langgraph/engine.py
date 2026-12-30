@@ -435,9 +435,7 @@ class LangGraphAgentService:
         if raw_interrupts:
             first = raw_interrupts[0]
             value = getattr(first, "value", first)
-            pending = (
-                value.get("pending_tools", []) if isinstance(value, dict) else []
-            )
+            pending = value.get("pending_tools", []) if isinstance(value, dict) else []
             return {
                 "status": "interrupted",
                 "thread_id": thread_id,

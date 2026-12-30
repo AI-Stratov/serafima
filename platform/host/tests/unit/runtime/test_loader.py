@@ -493,7 +493,13 @@ def test_optional_requires_validation_and_has_binding():
     # RuntimeEnv.has_binding works before registry installation.
     from application.runtime.invoke import RuntimeEnv
 
-    env = RuntimeEnv(SimpleNamespace(_registry={}), "cons", Path("."), artifact, bindings={"opt": "prov"})
+    env = RuntimeEnv(
+        SimpleNamespace(_registry={}),
+        "cons",
+        Path("."),
+        artifact,
+        bindings={"opt": "prov"},
+    )
     assert env.has_binding("opt") is True
     assert env.has_binding("other") is False
     assert env.bound_aliases == frozenset({"opt"})

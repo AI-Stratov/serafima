@@ -33,7 +33,12 @@ def resolve_connection_directory(
     if not isinstance(name, str) or ENV_NAME_RE.fullmatch(name) is None:
         raise ConfigError("connection_dir_env должен быть именем переменной окружения")
     value = (os.environ if environ is None else environ).get(name)
-    if not isinstance(value, str) or not value or "\x00" in value or not Path(value).is_absolute():
+    if (
+        not isinstance(value, str)
+        or not value
+        or "\x00" in value
+        or not Path(value).is_absolute()
+    ):
         raise ConfigError(f"Каталог {label} не задан абсолютным путём")
     return Path(value)
 

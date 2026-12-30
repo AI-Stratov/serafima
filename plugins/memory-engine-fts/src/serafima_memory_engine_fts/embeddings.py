@@ -95,9 +95,7 @@ class RemoteEmbedder:
                         raise ValueError("empty embedding")
                     vec = [float(x) for x in cast(list[float], row)]
                     norm = math.sqrt(sum(v * v for v in vec))
-                    out.append(
-                        [v / norm for v in vec] if norm > 0.0 else vec
-                    )
+                    out.append([v / norm for v in vec] if norm > 0.0 else vec)
                 return out
         except Exception:
             pass

@@ -179,7 +179,9 @@ def _model_provider() -> Provider:
             ),
             None,
         )
-    embeddings_url = os.environ.get("SERAFIMA_EMBEDDING_ENDPOINT_URL", "").strip() or None
+    embeddings_url = (
+        os.environ.get("SERAFIMA_EMBEDDING_ENDPOINT_URL", "").strip() or None
+    )
     embedding_model = os.environ.get("SERAFIMA_EMBEDDING_MODEL", "").strip() or None
     ca_file = os.environ.get("SERAFIMA_MODEL_CA_FILE") or None
     return Provider(

@@ -304,9 +304,7 @@ async def test_review_service_forwards_linked_jira_issues_and_handles_errors(
         ),
     )
     env.has_binding = lambda alias: alias == "issue_context"
-    plugin = create_assistant(
-        {"connection_dir_env": "TEST_GITLAB_JIRA_CONN_DIR"}, env
-    )
+    plugin = create_assistant({"connection_dir_env": "TEST_GITLAB_JIRA_CONN_DIR"}, env)
     assert plugin.optional_requires["issue_context"] == "jira.issue.context.v1"
 
     published: list[dict] = []

@@ -133,7 +133,11 @@ class McpClient:
             self._initialized = True
 
     async def _notify_locked(self, method: str, params: JsonObject) -> None:
-        if self._spec.transport != "stdio" or self._proc is None or self._proc.stdin is None:
+        if (
+            self._spec.transport != "stdio"
+            or self._proc is None
+            or self._proc.stdin is None
+        ):
             return
         payload = json.dumps(
             {"jsonrpc": "2.0", "method": method, "params": params},
@@ -222,9 +226,7 @@ class McpClient:
             )
         return specs, None
 
-    async def call_tool(
-        self, name: str, arguments: JsonObject
-    ) -> JsonObject:
+    async def call_tool(self, name: str, arguments: JsonObject) -> JsonObject:
         prefix = self._spec.tool_prefix
         remote_name = (
             name[len(prefix) :] if prefix and name.startswith(prefix) else name
@@ -237,7 +239,13 @@ class McpClient:
                         "tools/call",
                         {"name": remote_name, "arguments": arguments},
                     )
-            except (OSError, TimeoutError, RuntimeError, ValueError, httpx.HTTPError) as exc:
+            except (
+                OSError,
+                TimeoutError,
+                RuntimeError,
+                ValueError,
+                httpx.HTTPError,
+            ) as exc:
                 return {
                     "status": "error",
                     "code": "unavailable",
