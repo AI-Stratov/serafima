@@ -150,6 +150,7 @@ def test_latest_pointer_symlink_never_changes_foreign_file(tmp_path):
     assert foreign.read_bytes() == b"unrelated sentinel"
 
 
+@pytest.mark.skipif(not is_posix(), reason="POSIX dir_fd open descriptor check")
 def test_directory_replaced_after_open_cannot_redirect_publication(
     tmp_path, monkeypatch
 ):
@@ -216,6 +217,8 @@ def test_latest_rejects_unbounded_or_nonregular_files(tmp_path, leaf, kind):
     elif kind == "directory":
         path.mkdir()
     else:
+        if not hasattr(os, "mkfifo"):
+            pytest.skip("POSIX FIFO only")
         os.mkfifo(path)
     with pytest.raises(ReportStorageError):
         ReportStore(tmp_path).latest(10, 7)

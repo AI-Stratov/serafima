@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import os
 import re
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
@@ -67,13 +68,13 @@ def parse_config(value: JsonObject) -> GitLabConfig:
         raise ConfigError("credential_env должен быть именем переменной окружения")
     if credential_file is not None and (
         not isinstance(credential_file, str)
-        or not credential_file.startswith("/")
+        or not os.path.isabs(credential_file)
         or "\x00" in credential_file
     ):
         raise ConfigError("credential_file должен быть абсолютным путём")
     ca_file = value.get("ca_file")
     if ca_file is not None and (
-        not isinstance(ca_file, str) or not ca_file.startswith("/")
+        not isinstance(ca_file, str) or not os.path.isabs(ca_file)
     ):
         raise ConfigError("ca_file должен быть абсолютным путём или null")
     arguments: dict = {

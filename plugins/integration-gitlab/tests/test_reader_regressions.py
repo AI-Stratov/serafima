@@ -91,6 +91,7 @@ async def test_pr1_leaf_symlink_preserves_foreign_data(tmp_path):
     assert list((state / "snapshots").glob("*.json")) == []
 
 
+@pytest.mark.skipif(not is_posix(), reason="POSIX dir_fd open descriptor check")
 def test_pr1_open_directory_descriptor_does_not_follow_replaced_parent(tmp_path):
     from serafima_gitlab.infrastructure.state_files import state_directory
 
@@ -119,6 +120,8 @@ def test_pr1_owned_leaf_reads_are_regular_bounded_and_never_followed(tmp_path, k
     elif kind == "directory":
         path.mkdir()
     elif kind == "fifo":
+        if not hasattr(os, "mkfifo"):
+            pytest.skip("POSIX FIFO only")
         os.mkfifo(path)
     else:
         path.write_bytes(b"123456")

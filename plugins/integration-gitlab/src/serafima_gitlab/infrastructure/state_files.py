@@ -88,11 +88,13 @@ class StateFiles:
                         raise ValueError("invalid_state_file")
                     os.replace(temporary_path, target)
                 else:
-                    if target.exists() or target.is_symlink():
+                    if target.is_symlink():
+                        raise ValueError("invalid_state_file")
+                    try:
+                        os.link(temporary_path, target)
+                    except FileExistsError:
                         if self.read(name, len(data)) != data:
                             raise ValueError("state_file_conflict")
-                    else:
-                        os.replace(temporary_path, target)
             finally:
                 try:
                     temporary_path.unlink()
@@ -158,8 +160,11 @@ def state_directory(
             current = current / _name(part)
             if create:
                 current = ensure_private_dir(current)
-            elif current.is_symlink() or not current.is_dir():
-                raise FileNotFoundError(current)
+            else:
+                if current.is_symlink():
+                    raise ValueError("invalid_state_directory")
+                if not current.is_dir():
+                    raise FileNotFoundError(current)
         yield StateFiles(current)
         return
     if create:
