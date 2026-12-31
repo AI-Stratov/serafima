@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from serafima_plugin_api import ConfigError
 
@@ -31,9 +33,10 @@ def test_full_config_parses() -> None:
     assert config.max_response_bytes == 4194304
 
 
-def test_ca_file_absolute_path() -> None:
-    config = parse_config({**CONFIG, "ca_file": "/etc/ssl/corp-ca.pem"})
-    assert config.ca_file == "/etc/ssl/corp-ca.pem"
+def test_ca_file_absolute_path(tmp_path: Path) -> None:
+    ca_path = str((tmp_path / "corp-ca.pem").resolve())
+    config = parse_config({**CONFIG, "ca_file": ca_path})
+    assert config.ca_file == ca_path
     with pytest.raises(ConfigError):
         parse_config({**CONFIG, "ca_file": "relative/ca.pem"})
     with pytest.raises(ConfigError):
