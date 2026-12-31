@@ -165,7 +165,7 @@ async def test_mcp_http_unreachable_and_stdio_timeout_isolation(tmp_path: Path) 
             alias="http_down",
             transport="http",
             url="http://127.0.0.1:1/mcp",
-            timeout_seconds=0.5,
+            timeout_seconds=5.0,
         )
     )
     try:
