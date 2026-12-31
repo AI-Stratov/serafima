@@ -137,6 +137,10 @@ def _format_markdown(results: dict[str, Any]) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description="Run Serafima evaluation suite")
     parser.add_argument("--live-llm", action="store_true")
     parser.add_argument("--json-out", type=Path, default=None)

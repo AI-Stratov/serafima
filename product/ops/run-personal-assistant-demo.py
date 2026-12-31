@@ -502,6 +502,10 @@ async def _run_demo(*, port: int, smoke: bool, runtime_dir: Path | None) -> Json
 
 
 def main() -> int:
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description="Personal Serafima demo runner")
     parser.add_argument(
         "--port", type=int, default=0, help="WSS gateway port (0 = random)"

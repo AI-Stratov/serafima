@@ -1093,6 +1093,7 @@ def test_script_wrapper_help() -> None:
         [sys.executable, str(script), "--help"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
     )
     assert proc.returncode == 0

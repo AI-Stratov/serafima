@@ -297,6 +297,14 @@ def main(
     stdout: TextIO | None = None,
     stderr: TextIO | None = None,
 ) -> int:
+    if stdout is None:
+        reconfigure = getattr(sys.stdout, "reconfigure", None)
+        if callable(reconfigure):
+            reconfigure(encoding="utf-8", errors="replace")
+    if stderr is None:
+        reconfigure = getattr(sys.stderr, "reconfigure", None)
+        if callable(reconfigure):
+            reconfigure(encoding="utf-8", errors="replace")
     parser = _build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
     err = stderr if stderr is not None else sys.stderr

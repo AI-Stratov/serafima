@@ -171,7 +171,9 @@ async def test_broken_resource_reference_rejected_before_open(
     (broken_root / "resources" / "docs" / "usage").mkdir(parents=True)
     (broken_root / "__init__.py").write_text("")
     package_dir = Path(plugin_module.__file__).parent
-    original = (package_dir / "resources" / "contributions.toml").read_text()
+    original = (package_dir / "resources" / "contributions.toml").read_text(
+        encoding="utf-8"
+    )
     broken = original.replace(
         'package = "serafima_example_formatter"',
         'package = "serafima_example_formatter_broken"',
@@ -180,7 +182,9 @@ async def test_broken_resource_reference_rejected_before_open(
         'path = "resources/docs/usage/missing.md"',
     )
     assert broken != original
-    (broken_root / "resources" / "contributions-broken.toml").write_text(broken)
+    (broken_root / "resources" / "contributions-broken.toml").write_text(
+        broken, encoding="utf-8"
+    )
     monkeypatch.syspath_prepend(str(tmp_path))
     monkeypatch.setattr(plugin_module, "_PACKAGE", "serafima_example_formatter_broken")
     monkeypatch.setattr(
