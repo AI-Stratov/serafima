@@ -278,6 +278,8 @@ def _normalize_timezone(raw: object) -> str:
     try:
         ZoneInfo(tz_name)
     except ZoneInfoNotFoundError as exc:
+        if tz_name in ("UTC", "Etc/UTC"):
+            return tz_name
         raise ConfigError(f"Неизвестный часовой пояс: {tz_name}") from exc
     return tz_name
 

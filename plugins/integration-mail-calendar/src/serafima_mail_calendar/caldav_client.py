@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Protocol, cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -178,7 +178,7 @@ def _split_property_line(line: str) -> tuple[str, dict[str, str], str] | None:
     return name, params, value
 
 
-def _resolve_tz(tzid: str | None, default_tz: str) -> ZoneInfo:
+def _resolve_tz(tzid: str | None, default_tz: str) -> tzinfo:
     candidates: list[str] = []
     if tzid:
         cleaned = tzid.strip().strip('"')
@@ -194,8 +194,10 @@ def _resolve_tz(tzid: str | None, default_tz: str) -> ZoneInfo:
         try:
             return ZoneInfo(candidate)
         except ZoneInfoNotFoundError:
+            if candidate in ("UTC", "Etc/UTC"):
+                return UTC
             continue
-    return ZoneInfo("UTC")
+    return UTC
 
 
 def _parse_ical_datetime(
