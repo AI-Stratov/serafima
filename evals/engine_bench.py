@@ -269,12 +269,14 @@ async def _run_engine_scenarios(
 
     if live_model_harness is None:
         seen_system: list[str] = []
+        seen_user: list[str] = []
 
         async def notice_model(
             ref: Any, payload: JsonObject, ctx: CallContext | None
         ) -> JsonObject:
             _ = ref, ctx
             seen_system.append(str(payload["messages"][0]["content"]))
+            seen_user.append(str(payload["messages"][-1]["content"]))
             return {
                 "message": {
                     "role": "assistant",
@@ -310,7 +312,12 @@ async def _run_engine_scenarios(
             )
             latencies.append((time.perf_counter() - t0) * 1000.0)
             steps.append(int(out["model_calls"]) + int(out["tool_calls"]))
-            if seen_system and "недоступны" in seen_system[0]:
+            if (
+                seen_system
+                and seen_system[0] == "Ты ассистент Серафима."
+                and seen_user
+                and "недоступны" in seen_user[0]
+            ):
                 passed += 1
 
         async with PluginHarness(

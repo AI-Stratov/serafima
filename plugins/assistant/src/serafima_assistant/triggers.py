@@ -82,9 +82,8 @@ def turn_group(row: SCTurnRow) -> list[JsonObject]:
                 f"materialization хода {row.turn_id} без user",
                 {},
             )
-        user_text = cast(str, users[-1]["content"])
         return [
-            {"role": "user", "content": user_text},
+            trigger_message(row),
             *cast("list[JsonObject]", output.get("appended_messages", [])),
         ]
     if row.state in TURN_STATUS_TEXT:

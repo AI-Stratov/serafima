@@ -12,6 +12,12 @@ from typing import TYPE_CHECKING, cast
 from serafima_plugin_api import CallContext, JsonObject, ServiceError
 from serafima_plugin_api.context import canonical_json
 from serafima_plugin_sdk import ModelClient
+from serafima_plugin_sdk.intent_ledger import (
+    IntentEntry,
+    ProvenanceTaint,
+    TrustedIntentLedger,
+    evaluate_deterministic_gate,
+)
 
 from .application.review import ReviewService
 from .domain.models import Revision
@@ -596,6 +602,38 @@ class Watcher:
                     await self._verify_scope(item, selected, policy)
                 report = await self._analyze_item(item, selected, policy["revision"])
                 if policy["auto_publish"] and report["status"] == "reviewed":
+                    mr_target = str(item.get("mr_url") or "")
+                    project_resource = (
+                        mr_target.split("/-/merge_requests/", 1)[0]
+                        if "/-/merge_requests/" in mr_target
+                        else str(item["project"]["project_id"])
+                    )
+                    decision = evaluate_deterministic_gate(
+                        action_kind="mr_review_publish",
+                        target=mr_target or str(item["project"]["project_id"]),
+                        preview_text=str(
+                            report.get("markdown") or report.get("summary") or ""
+                        ),
+                        taint=ProvenanceTaint(
+                            tainted=True, sources=("gitlab_mr_diff",)
+                        ),
+                        ledger=TrustedIntentLedger(
+                            entries=(
+                                IntentEntry(
+                                    action_kind="mr_review_publish",
+                                    resource=project_resource,
+                                    source="explicit_policy",
+                                ),
+                            )
+                        ),
+                        mode="intent_ledger",
+                    )
+                    if not decision.allowed:
+                        raise ServiceError(
+                            "rejected_before_execution",
+                            decision.reason,
+                            {"issues": list(decision.issues)},
+                        )
                     async with self.plugin._operation(selected) as (_, reader):
                         await publish_review(
                             reader,

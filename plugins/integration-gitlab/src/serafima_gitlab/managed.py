@@ -463,9 +463,8 @@ class AssistantGitLabPlugin(ManagedGitLabPlugin):
     def _action_gate(self) -> ActionGateEngine:
         has_env_call = callable(getattr(self._env, "call", None))
         resolver = self._context_resolver() if has_env_call else None
-        critic = self._action_gate_critic
         rewriter = self._action_gate_rewriter
-        if has_env_call and (critic is None or rewriter is None):
+        if has_env_call and rewriter is None:
 
             async def call_model(
                 payload: JsonObject, context: CallContext | None
@@ -478,8 +477,6 @@ class AssistantGitLabPlugin(ManagedGitLabPlugin):
                 max_body_chars=2000,
                 critic_system_prompt=_GITLAB_CRITIC_SYSTEM_PROMPT,
             )
-            if critic is None:
-                critic = model_helper.critique
             if rewriter is None:
                 rewriter = model_helper.rewrite
 
@@ -488,7 +485,7 @@ class AssistantGitLabPlugin(ManagedGitLabPlugin):
             self._config.action_gate,
             receipt_store=self._action_receipts,
             context_resolver=resolver,
-            critic=critic,
+            critic=None,
             rewriter=rewriter,
             now_fn=self._action_gate_now,
         )

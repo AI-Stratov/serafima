@@ -77,10 +77,15 @@ class RotatingHttpClient:
             write=self._connect_timeout_seconds,
             pool=self._connect_timeout_seconds,
         )
+        transport = (
+            self._transport
+            if self._transport is not None
+            else httpx.AsyncHTTPTransport(retries=0, verify=verify)
+        )
         kwargs: dict[str, object] = {
             "timeout": timeout,
             "verify": verify,
-            "transport": self._transport,
+            "transport": transport,
             "follow_redirects": False,
             "trust_env": False,
         }

@@ -25,7 +25,16 @@ _REQUIRED_KEYS = {
     "max_request_bytes",
     "max_response_bytes",
 }
-_OPTIONAL_KEYS = {"credential_env", "embeddings_url", "embedding_model"}
+_OPTIONAL_KEYS = {
+    "credential_env",
+    "embeddings_url",
+    "embedding_model",
+    "reasoning_echo",
+    "reasoning_wire_field",
+    "include_stream_usage",
+    "temperature",
+}
+_REASONING_WIRE_FIELDS = ("reasoning_content", "reasoning")
 _CONFIG_KEYS = _REQUIRED_KEYS | _OPTIONAL_KEYS
 
 
@@ -43,6 +52,10 @@ class ModelConfig:
     max_response_bytes: int
     embeddings_url: str | None = None
     embedding_model: str | None = None
+    reasoning_echo: bool = True
+    reasoning_wire_field: str = "reasoning_content"
+    include_stream_usage: bool = False
+    temperature: float | None = None
 
     @property
     def chat_endpoint_url(self) -> str:
@@ -128,6 +141,31 @@ def parse_config(config: JsonObject) -> ModelConfig:
         if embedding_model_raw is None
         else _model_alias(embedding_model_raw, "embedding_model")
     )
+    reasoning_echo_raw = config.get("reasoning_echo", True)
+    if type(reasoning_echo_raw) is not bool:
+        raise ConfigError("config.reasoning_echo должен быть булевым")
+    reasoning_field_raw = config.get("reasoning_wire_field", "reasoning_content")
+    if (
+        not isinstance(reasoning_field_raw, str)
+        or reasoning_field_raw not in _REASONING_WIRE_FIELDS
+    ):
+        raise ConfigError(
+            "config.reasoning_wire_field должен быть reasoning_content или reasoning"
+        )
+    stream_usage_raw = config.get("include_stream_usage", False)
+    if type(stream_usage_raw) is not bool:
+        raise ConfigError("config.include_stream_usage должен быть булевым")
+    temperature_raw = config.get("temperature")
+    temperature: float | None = None
+    if temperature_raw is not None:
+        if (
+            isinstance(temperature_raw, bool)
+            or not isinstance(temperature_raw, (int, float))
+            or not math.isfinite(float(temperature_raw))
+            or not 0.0 <= float(temperature_raw) <= 2.0
+        ):
+            raise ConfigError("config.temperature должен быть числом 0.0..2.0 или null")
+        temperature = float(temperature_raw)
     return ModelConfig(
         endpoint_url=endpoint,
         model_alias=_model_alias(config["model_alias"], "model_alias"),
@@ -153,6 +191,10 @@ def parse_config(config: JsonObject) -> ModelConfig:
         ),
         embeddings_url=embeddings_url,
         embedding_model=embedding_model,
+        reasoning_echo=reasoning_echo_raw,
+        reasoning_wire_field=reasoning_field_raw,
+        include_stream_usage=stream_usage_raw,
+        temperature=temperature,
     )
 
 

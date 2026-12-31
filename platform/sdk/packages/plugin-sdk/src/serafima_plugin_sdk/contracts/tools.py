@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from typing import cast
+from typing import Literal, cast
 
 from serafima_plugin_api import ConfigError
 from serafima_plugin_api.context import JsonObject, canonical_json
@@ -10,6 +10,16 @@ from . import _exact_keys
 
 TOOL_NAME_PATTERN = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
 INVOCATION_CONTEXT_MAX_BYTES = 8192
+EXECUTION_STATES: tuple[str, ...] = (
+    "rejected_before_execution",
+    "ambiguous_execution_timeout",
+    "failed_during_execution",
+)
+ExecutionState = Literal[
+    "rejected_before_execution",
+    "ambiguous_execution_timeout",
+    "failed_during_execution",
+]
 
 
 def _nonempty(value: object, where: str) -> str:
@@ -48,9 +58,24 @@ def validate_tool_result(value: object, where: str) -> JsonObject:
         if not isinstance(value["content"], str):
             raise ConfigError(f"{where}.content должен быть строкой")
     elif status == "error":
-        _exact_keys(value, {"status", "code", "message"}, where)
+        required = {"status", "code", "message"}
+        allowed = required | {"execution_state"}
+        keys = set(value)
+        missing = sorted(required - keys)
+        unknown = sorted(keys - allowed)
+        if missing:
+            raise ConfigError(f"{where}: отсутствуют поля: {', '.join(missing)}")
+        if unknown:
+            raise ConfigError(f"{where}: неизвестные поля: {', '.join(unknown)}")
         _nonempty(value["code"], f"{where}.code")
         _nonempty(value["message"], f"{where}.message")
+        if "execution_state" in value:
+            exec_state = value["execution_state"]
+            if not isinstance(exec_state, str) or exec_state not in EXECUTION_STATES:
+                raise ConfigError(
+                    f"{where}.execution_state должен быть одним из: "
+                    f"{', '.join(EXECUTION_STATES)}"
+                )
     else:
         raise ConfigError(f"{where}.status должен быть ok или error")
     return cast(JsonObject, value)

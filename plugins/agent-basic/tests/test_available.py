@@ -70,8 +70,9 @@ async def test_known_unavailable_result_without_advertising_or_dispatch_and_exha
     models = [row for kind, row in services.records if kind == "model.complete.v0"]
     assert models[0]["tools"] == TOOLS
     assert models[1]["tools"] == []
-    assert "сейчас недоступны" in models[0]["messages"][0]["content"]
-    assert models[0]["messages"][1:] == original[1:]
+    assert models[0]["messages"][0] == original[0]
+    assert "сейчас недоступны" in models[0]["messages"][-1]["content"]
+    assert models[0]["messages"][1]["content"].startswith(original[1]["content"])
     assert original == history()
     assert (
         json.loads(output["appended_messages"][1]["content"])["code"] == "unavailable"

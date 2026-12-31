@@ -153,10 +153,14 @@ def _model_provider(settings: SerafimaSettings | None = None) -> Provider:
             "ca_file": ca_file,
             "connect_timeout_seconds": 15.0,
             "read_idle_timeout_seconds": 120.0,
-            "request_deadline_seconds": 180.0,
+            "request_deadline_seconds": resolved.model_request_deadline_seconds,
             "max_concurrent_requests": 2,
             "max_request_bytes": 1048576,
             "max_response_bytes": 4194304,
+            "reasoning_echo": resolved.a1_reasoning_echo,
+            "reasoning_wire_field": resolved.a1_reasoning_wire_field,
+            "include_stream_usage": True,
+            "temperature": resolved.model_temperature,
         },
     )
 
@@ -262,10 +266,21 @@ async def _serve() -> int:
     memory_engine_provider = (
         Provider(mem_dist, mem_factory, {}) if memory_engine_name != "fts" else None
     )
+    router_gate_mode = (
+        settings.a4_gate_mode
+        if settings.a4_gate_mode in ("taint_only", "off")
+        else "intent_ledger"
+    )
 
     raw_profile = build_personal_assistant_profile(
         model=_model_provider(settings),
         agent_engine=agent_engine,
+        agent_limits={
+            "max_model_calls": settings.agent_max_model_calls,
+            "max_tool_calls": settings.agent_max_tool_calls,
+            "max_output_tokens": settings.model_max_output_tokens,
+        },
+        memory_engine_config={"preserve_conflict_pairs": settings.a5_conflict_pairs},
         memory_engine_provider=memory_engine_provider,
         gitlab_config=gitlab_config,
         jira_config=jira_config,
@@ -275,6 +290,12 @@ async def _serve() -> int:
         mail_calendar_config=mail_calendar_config,
         telegram_config=telegram_config,
         mcp_servers=mcp_servers,
+        tools_router_options={
+            "gate_mode": router_gate_mode,
+            "idempotency_guard": settings.a2_idempotency_guard,
+            "microcompact": settings.a3_microcompact,
+        },
+        verify_citations=settings.a6_verify_citations,
         extra_plugins=extra_plugins,
         gateway_config=build_ui_gateway_config(
             server_id_env=settings.server_id_env,
@@ -287,7 +308,11 @@ async def _serve() -> int:
         company_context_config={"knowledge_dir": str(knowledge_dir)},
     )
     profile = build_profile(raw_profile)
-    runtime = Runtime(profile=profile, data_dir=data_dir)
+    runtime = Runtime(
+        profile=profile,
+        data_dir=data_dir,
+        trace_db_path=settings.resolve_trace_db_path(data_dir),
+    )
     await runtime.start()
 
     stop_event = asyncio.Event()

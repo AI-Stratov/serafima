@@ -47,6 +47,7 @@ class Limits:
     max_context_chars: int
     max_prepared_chars: int
     max_active_conversations: int
+    verify_citations: bool = True
 
 
 def _positive_int(value: object, key: str) -> int:
@@ -205,6 +206,7 @@ class AssistantPlugin:
                     agent_client=self._agent_client,
                     context=context,
                     register_cancel_event=register_cancel_event,
+                    verify_citations=self._limits.verify_citations,
                 )
             )
             waiter = asyncio.create_task(wake.wait())
@@ -378,15 +380,22 @@ def _process_output(result: object) -> JsonObject:
 def _limits(config: JsonObject) -> Limits:
     if not isinstance(config, dict):
         raise ConfigError("config должен быть объектом")
-    if set(config) != set(CONFIG_KEYS):
+    required = set(CONFIG_KEYS)
+    allowed = required | {"verify_citations"}
+    if not required.issubset(config) or not set(config).issubset(allowed):
         raise ConfigError(
-            f"config должен содержать ровно ключи {', '.join(CONFIG_KEYS)}"
+            f"config должен содержать ключи {', '.join(CONFIG_KEYS)} "
+            "(необязательный: verify_citations)"
         )
+    verify_citations = config.get("verify_citations", True)
+    if type(verify_citations) is not bool:
+        raise ConfigError("config.verify_citations должен быть булевым")
     return Limits(
         _positive_int(config["max_history_turns"], "max_history_turns"),
         _positive_int(config["max_context_chars"], "max_context_chars"),
         _positive_int(config["max_prepared_chars"], "max_prepared_chars"),
         _positive_int(config["max_active_conversations"], "max_active_conversations"),
+        verify_citations=verify_citations,
     )
 
 

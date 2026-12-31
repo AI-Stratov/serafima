@@ -286,7 +286,7 @@ def test_marker_exact_text_both_variants() -> None:
     assert messages == [
         {
             "role": "system",
-            "content": PROMPT + "\n\nКонтекст разговора: опущенных исполнений нет.",
+            "content": PROMPT,
         },
         {"role": "user", "content": "текущий"},
     ]
@@ -300,10 +300,10 @@ def test_marker_exact_text_both_variants() -> None:
         max_context_chars=4000,
         max_prepared_chars=24000,
     )
-    assert messages[0] == {
-        "role": "system",
-        "content": PROMPT + "\n\nКонтекст разговора: опущены исполнения 1..2.",
-    }
+    assert messages[0] == {"role": "system", "content": PROMPT}
+    assert messages[-1]["content"] == (
+        "текущий\n\nКонтекст разговора: опущены исполнения 1..2."
+    )
     assert used == []
 
 
@@ -328,10 +328,8 @@ def test_marker_combines_basis_range_and_budget_drops() -> None:
         max_context_chars=4000,
         max_prepared_chars=1300,
     )
-    assert (
-        messages[0]["content"]
-        == PROMPT + "\n\nКонтекст разговора: опущены исполнения 1..2."
-    )
+    assert messages[0]["content"] == PROMPT
+    assert "Контекст разговора: опущены исполнения 1..2." in messages[-1]["content"]
     assert used == ["t3"]
 
 
@@ -359,7 +357,10 @@ def test_chars_budget_drops_whole_groups_only() -> None:
     assert len(messages) == 4
     assert messages[1]["content"] == "т" * 900
     assert messages[2]["content"] == "о" * 900
-    assert messages[3] == {"role": "user", "content": "текущий"}
+    assert messages[3] == {
+        "role": "user",
+        "content": "текущий\n\nКонтекст разговора: опущены исполнения 1..3.",
+    }
     assert used == ["t4"]
 
 

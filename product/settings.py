@@ -123,6 +123,25 @@ class SerafimaSettings(BaseSettings):
     agent_engine: AgentEngineKind = "langgraph"
     memory_engine: str = "fts"
     host_trace_payloads: str = "0"
+    trace_dir: str = ""
+
+    model_max_output_tokens: int = Field(default=32768, ge=256)
+    model_request_deadline_seconds: float = Field(default=240.0, gt=0)
+    model_temperature: float | None = Field(default=None, ge=0.0, le=2.0)
+    agent_max_model_calls: int = Field(default=12, ge=1)
+    agent_max_tool_calls: int = Field(default=12, ge=1)
+
+    a1_reasoning_echo: bool = True
+    a1_reasoning_wire_field: Literal["reasoning_content", "reasoning"] = (
+        "reasoning_content"
+    )
+    a2_idempotency_guard: bool = True
+    a3_microcompact: bool = True
+    a4_gate_mode: Literal["confirm", "autonomous_gated", "taint_only", "off"] = (
+        "confirm"
+    )
+    a5_conflict_pairs: bool = True
+    a6_verify_citations: bool = True
 
     def resolve_model_endpoint(self) -> str:
         endpoint = self.model_endpoint_url.strip()
@@ -159,6 +178,14 @@ class SerafimaSettings(BaseSettings):
     def resolve_knowledge_dir(self) -> Path:
         raw = self.knowledge_dir.strip()
         return (Path(raw) if raw else default_knowledge_dir()).resolve()
+
+    def resolve_trace_db_path(self, data_dir: Path) -> Path:
+        raw = self.trace_dir.strip()
+        if raw:
+            trace_root = Path(raw).resolve()
+            trace_root.mkdir(parents=True, exist_ok=True)
+            return trace_root / "host.sqlite3"
+        return data_dir / "host.sqlite3"
 
     def apply_secret_files(self, env: MutableMapping[str, str] | None = None) -> None:
         target = os.environ if env is None else env

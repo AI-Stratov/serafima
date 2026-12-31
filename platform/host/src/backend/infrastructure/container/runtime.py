@@ -22,10 +22,16 @@ class Runtime(RuntimeEngine):
         *,
         profile: Profile,
         data_dir: Path,
+        trace_db_path: Path | None = None,
         artifact_manifest: ArtifactManifest | None = None,
         clock: Clock | None = None,
     ) -> None:
         data_dir = Path(data_dir)
+        resolved_trace_db = (
+            Path(trace_db_path)
+            if trace_db_path is not None
+            else data_dir / "host.sqlite3"
+        )
         runtime_clock = clock if clock is not None else SystemClock()
         components = RuntimeComponents(
             lock=RuntimeLock(data_dir),
@@ -36,7 +42,7 @@ class Runtime(RuntimeEngine):
                 cancel_seconds=profile.host.cancel_seconds,
                 close_seconds=profile.host.close_seconds,
             ),
-            open_trace=lambda: TraceStore.open_writer(data_dir / "host.sqlite3"),
+            open_trace=lambda: TraceStore.open_writer(resolved_trace_db),
             load_instances=lambda env_factory: load_instances(
                 profile, env_factory, artifact_manifest
             ),
@@ -48,12 +54,14 @@ async def open_runtime(
     *,
     profile: Profile,
     data_dir: Path,
+    trace_db_path: Path | None = None,
     artifact_manifest: ArtifactManifest | None = None,
     clock: Clock | None = None,
 ) -> Runtime:
     runtime = Runtime(
         profile=profile,
         data_dir=data_dir,
+        trace_db_path=trace_db_path,
         artifact_manifest=artifact_manifest,
         clock=clock,
     )

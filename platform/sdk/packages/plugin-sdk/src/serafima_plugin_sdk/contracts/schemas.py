@@ -46,14 +46,21 @@ class ModelMessageSchema(_StrictModel):
     content: str | None = None
     tool_calls: list[ToolCallSchema] | None = None
     tool_call_id: str | None = None
+    reasoning_content: str | None = None
 
     @model_validator(mode="after")
     def _validate_role_fields(self) -> ModelMessageSchema:
         if self.role in ("system", "user"):
             if not isinstance(self.content, str) or not self.content:
                 raise ValueError(f"{self.role} требует непустой content")
-            if self.tool_calls is not None or self.tool_call_id is not None:
-                raise ValueError(f"{self.role} не допускает tool_calls/tool_call_id")
+            if (
+                self.tool_calls is not None
+                or self.tool_call_id is not None
+                or self.reasoning_content is not None
+            ):
+                raise ValueError(
+                    f"{self.role} не допускает tool_calls/tool_call_id/reasoning_content"
+                )
         elif self.role == "assistant":
             if self.tool_calls is None or self.tool_call_id is not None:
                 raise ValueError(
@@ -65,9 +72,10 @@ class ModelMessageSchema(_StrictModel):
                 or not isinstance(self.tool_call_id, str)
                 or not self.tool_call_id
                 or self.tool_calls is not None
+                or self.reasoning_content is not None
             ):
                 raise ValueError(
-                    "tool требует str content, непустой tool_call_id и без tool_calls"
+                    "tool требует str content, непустой tool_call_id и без tool_calls/reasoning_content"
                 )
         return self
 

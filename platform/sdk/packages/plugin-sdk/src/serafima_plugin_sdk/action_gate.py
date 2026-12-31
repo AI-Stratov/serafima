@@ -31,6 +31,12 @@ from .contracts.action_gate import (
     validate_rewrite_instruction,
 )
 from .contracts.memory import sanitize_memory_text
+from .intent_ledger import (
+    GateEvalMode,
+    ProvenanceTaint,
+    TrustedIntentLedger,
+    evaluate_deterministic_gate,
+)
 from .sqlite_store import CommandReceiptStore, immediate_transaction, open_plugin_sqlite
 
 _CONTEXT_RESOLVE_TIMEOUT_SECONDS = 5.0
@@ -69,6 +75,9 @@ class ActionSpec:
     action_label: str
     preview_text: str
     payload: JsonObject
+    taint: ProvenanceTaint | None = None
+    trusted_intent: TrustedIntentLedger | None = None
+    recipient: str | None = None
 
 
 @dataclass(frozen=True)
@@ -879,8 +888,13 @@ class ActionGateStore:
         conn = self.open()
         with immediate_transaction(conn):
             row = conn.execute(
-                "SELECT request_id, fingerprint FROM action_gate_dispatches WHERE request_id = ? OR preview_token = ?",
-                (request_id, preview_token),
+                """
+                SELECT request_id, fingerprint FROM action_gate_dispatches
+                WHERE request_id = ?
+                   OR (preview_token IS NOT NULL AND preview_token = ?)
+                   OR (preview_token IS NULL AND fingerprint = ?)
+                """,
+                (request_id, preview_token, fingerprint),
             ).fetchone()
             if row is not None:
                 if (
@@ -1013,7 +1027,7 @@ class ActionGateStore:
 
 
 class ActionGateEngine:
-    """Unified Action Gate engine for confirm, auto (critic + rewrite), and direct modes."""
+    """Unified Action Gate engine for confirm, auto, autonomous_gated, and direct modes."""
 
     def __init__(
         self,
@@ -1024,6 +1038,7 @@ class ActionGateEngine:
         context_resolver: ContextResolverPort | None = None,
         critic: CriticCallback | None = None,
         rewriter: RewriterCallback | None = None,
+        gate_eval_mode: GateEvalMode = "intent_ledger",
         now_fn: Callable[[], datetime] | None = None,
     ) -> None:
         self._store = store
@@ -1032,6 +1047,7 @@ class ActionGateEngine:
         self._context_resolver = context_resolver
         self._critic = critic
         self._rewriter = rewriter
+        self._gate_eval_mode: GateEvalMode = gate_eval_mode
         self._now = now_fn or (lambda: datetime.now(UTC))
 
     @property
@@ -1234,6 +1250,16 @@ class ActionGateEngine:
                 in_progress_message=in_progress_message,
             )
 
+        if mode == "autonomous_gated":
+            return await self._run_autonomous_gated_mode(
+                request_id=clean_req_id,
+                spec=spec,
+                executor=executor,
+                context=context,
+                conflict_message=conflict_message,
+                in_progress_message=in_progress_message,
+            )
+
         draft = self._store.create_preview(
             spec,
             policy_mode="confirm",
@@ -1273,133 +1299,110 @@ class ActionGateEngine:
                 rule_ids=tuple(rule_ids),
                 reason="Не удалось проверить правила company-context; требуется подтверждение человека",
             )
-        if self._critic is None:
-            return self._escalate(
-                spec=spec,
-                rounds=0,
-                max_rounds=max_rounds,
-                issues=("Независимый критик не подключён",),
-                rule_ids=tuple(rule_ids),
-                reason="Независимый критик недоступен; требуется подтверждение человека",
-            )
-
-        current_spec = spec
-        last_issues: tuple[str, ...] = ()
-        last_reason: str | None = None
-
-        async def _eval_critic(
-            candidate: ActionSpec, pass_index: int
-        ) -> CriticOutcome | None:
-            nonlocal last_issues, last_reason
-            try:
-                assert self._critic is not None
-                return await self._critic(candidate, blocks, pass_index, context)
-            except Exception:
-                last_issues = ("Ошибка при выполнении независимого критика",)
-                last_reason = (
-                    "Сбой независимого критика; требуется подтверждение человека"
-                )
-                return None
-
-        outcome = await _eval_critic(current_spec, 1)
-        if outcome is None:
-            return self._escalate(
-                spec=current_spec,
-                rounds=1,
-                max_rounds=max_rounds,
-                issues=last_issues,
-                rule_ids=tuple(rule_ids),
-                reason=last_reason
-                or "Сбой независимого критика; требуется подтверждение человека",
-            )
-
-        if outcome.approved and not outcome.ambiguous and not outcome.issues:
+        _ = blocks
+        decision = evaluate_deterministic_gate(
+            action_kind=spec.action_kind,
+            target=spec.target,
+            preview_text=spec.preview_text,
+            payload=spec.payload,
+            recipient=spec.recipient,
+            taint=spec.taint,
+            ledger=spec.trusted_intent,
+            mode=self._gate_eval_mode,
+        )
+        if decision.allowed:
             return await self._execute_auto_approved(
                 request_id=request_id,
-                spec=current_spec,
-                rounds=1,
+                spec=spec,
+                rounds=0,
                 max_rounds=max_rounds,
                 rule_ids=tuple(rule_ids),
                 executor=executor,
                 conflict_message=conflict_message,
                 in_progress_message=in_progress_message,
             )
-
-        last_issues = outcome.issues or ("Критик обнаружил замечания к черновику",)
-        last_reason = outcome.reason
-        if outcome.ambiguous:
-            return self._escalate(
-                spec=current_spec,
-                rounds=1,
-                max_rounds=max_rounds,
-                issues=last_issues,
-                rule_ids=tuple(rule_ids),
-                reason=last_reason
-                or "Критик отметил неоднозначность; требуется подтверждение человека",
-            )
-
-        completed_rewrites = 0
-        for rewrite_round in range(1, max_rounds + 1):
-            revised_spec = await self._apply_critic_revision(
-                current_spec, outcome, blocks, context
-            )
-            if revised_spec is None:
-                return self._escalate(
-                    spec=current_spec,
-                    rounds=max(1, completed_rewrites),
-                    max_rounds=max_rounds,
-                    issues=last_issues,
-                    rule_ids=tuple(rule_ids),
-                    reason=last_reason
-                    or "Не удалось автоматически исправить черновик; требуется подтверждение человека",
-                )
-            current_spec = revised_spec
-            completed_rewrites = rewrite_round
-
-            next_outcome = await _eval_critic(current_spec, rewrite_round + 1)
-            if next_outcome is None:
-                return self._escalate(
-                    spec=current_spec,
-                    rounds=completed_rewrites,
-                    max_rounds=max_rounds,
-                    issues=last_issues,
-                    rule_ids=tuple(rule_ids),
-                    reason=last_reason
-                    or "Сбой независимого критика; требуется подтверждение человека",
-                )
-            outcome = next_outcome
-            if outcome.approved and not outcome.ambiguous and not outcome.issues:
-                return await self._execute_auto_approved(
-                    request_id=request_id,
-                    spec=current_spec,
-                    rounds=completed_rewrites,
-                    max_rounds=max_rounds,
-                    rule_ids=tuple(rule_ids),
-                    executor=executor,
-                    conflict_message=conflict_message,
-                    in_progress_message=in_progress_message,
-                )
-            last_issues = outcome.issues or last_issues
-            last_reason = outcome.reason or last_reason
-            if outcome.ambiguous:
-                return self._escalate(
-                    spec=current_spec,
-                    rounds=completed_rewrites,
-                    max_rounds=max_rounds,
-                    issues=last_issues,
-                    rule_ids=tuple(rule_ids),
-                    reason=last_reason
-                    or "Критик сохранил неоднозначность; требуется подтверждение человека",
-                )
-
         return self._escalate(
-            spec=current_spec,
-            rounds=completed_rewrites or 1,
+            spec=spec,
+            rounds=0,
             max_rounds=max_rounds,
-            issues=last_issues,
+            issues=decision.issues or (decision.reason,),
             rule_ids=tuple(rule_ids),
-            reason=last_reason
-            or f"После {completed_rewrites} раундов правки критик сохранил замечания; требуется подтверждение человека",
+            reason=decision.reason,
+        )
+
+    async def _run_autonomous_gated_mode(
+        self,
+        *,
+        request_id: str,
+        spec: ActionSpec,
+        executor: ActionExecutor,
+        context: CallContext | None,
+        conflict_message: str,
+        in_progress_message: str,
+    ) -> JsonObject:
+        rule_ids: list[str] = []
+        if self._context_resolver is not None:
+            _, rule_ids, ctx_ok = await self._load_company_context(spec, context)
+            if not ctx_ok:
+                raise ActionNotAppliedError(
+                    "rejected_before_execution",
+                    "Контекст правил компании недоступен для autonomous_gated проверки",
+                    {"issues": ["company_context_unavailable"]},
+                )
+        decision = evaluate_deterministic_gate(
+            action_kind=spec.action_kind,
+            target=spec.target,
+            preview_text=spec.preview_text,
+            payload=spec.payload,
+            recipient=spec.recipient,
+            taint=spec.taint,
+            ledger=spec.trusted_intent,
+            mode=self._gate_eval_mode,
+        )
+        if not decision.allowed:
+            raise ActionNotAppliedError(
+                "rejected_before_execution",
+                decision.reason,
+                {"issues": list(decision.issues)},
+            )
+        now = self._now()
+        digest = action_content_hash(
+            source_kind=spec.source_kind,
+            action_kind=spec.action_kind,
+            target=spec.target,
+            payload=spec.payload,
+        )
+        draft = ActionDraft(
+            preview_token=None,
+            content_hash=digest,
+            revision=1,
+            source_kind=spec.source_kind,
+            action_kind=spec.action_kind,
+            project_key=spec.project_key,
+            target=spec.target,
+            target_label=spec.target_label,
+            action_label=spec.action_label,
+            preview_text=spec.preview_text,
+            payload=dict(spec.payload),
+            created_at=now.isoformat(),
+            expires_at=None,
+            ttl_seconds=0,
+        )
+        summary = CriticSummary(
+            rounds=0,
+            max_rounds=self._policy.max_critic_rounds,
+            verdict="approved",
+            issues=(),
+            applied_rule_ids=tuple(rule_ids),
+        )
+        return await self._execute_reserved(
+            request_id=request_id,
+            draft=draft,
+            policy_mode="autonomous_gated",
+            critic_summary=summary,
+            executor=executor,
+            conflict_message=conflict_message,
+            in_progress_message=in_progress_message,
         )
 
     async def _apply_critic_revision(

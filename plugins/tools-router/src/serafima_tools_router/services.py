@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from pathlib import Path
 import re
 from typing import cast
 
@@ -23,12 +24,20 @@ from serafima_plugin_sdk import (
     validate_tools_list_v2_output,
 )
 from serafima_plugin_sdk.bindings import bind_caller
+from serafima_plugin_sdk.intent_ledger import (
+    GateEvalMode,
+    ProvenanceTaint,
+    TrustedIntentLedger,
+    evaluate_deterministic_gate,
+)
 
+from .idempotency import ToolIdempotencyGuard, make_tool_intent_key
 from .mcp_adapter import McpClient, McpServerSpec
 
 ALIAS_RE = re.compile(r"[a-z][a-z0-9_]*\Z")
 SECONDS = 1.0
 _TOOL_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}\Z")
+_GATE_MODES = ("off", "taint_only", "intent_ledger")
 
 
 @dataclass(frozen=True)
@@ -39,14 +48,26 @@ class Provider:
 
 
 def parse_providers(config: JsonObject) -> tuple[Provider, ...]:
-    allowed_keys = {"providers", "mcp_servers"}
+    allowed_keys = {
+        "providers",
+        "mcp_servers",
+        "gate_mode",
+        "idempotency_guard",
+        "microcompact",
+        "offload_dir",
+    }
     if (
         not isinstance(config, dict)
         or not set(config).issubset(allowed_keys)
         or "providers" not in config
         or not isinstance(config["providers"], list)
-        or not 1 <= len(config["providers"]) <= 64
+        or len(config["providers"]) > 64
     ):
+        raise ConfigError("Укажите владельцев инструментов")
+    has_mcp = isinstance(config.get("mcp_servers"), list) and bool(
+        config["mcp_servers"]
+    )
+    if not config["providers"] and not has_mcp:
         raise ConfigError("Укажите владельцев инструментов")
     values: list[Provider] = []
     aliases: set[str] = set()
@@ -83,15 +104,50 @@ def parse_providers(config: JsonObject) -> tuple[Provider, ...]:
     return tuple(values)
 
 
+def parse_router_options(
+    config: JsonObject, *, default_state_dir: Path | None = None
+) -> tuple[GateEvalMode, bool, bool, Path | None]:
+    raw_gate = config.get("gate_mode", "intent_ledger")
+    if not isinstance(raw_gate, str) or raw_gate not in _GATE_MODES:
+        raise ConfigError("gate_mode должен быть off, taint_only или intent_ledger")
+    raw_idem = config.get("idempotency_guard", True)
+    if type(raw_idem) is not bool:
+        raise ConfigError("idempotency_guard должен быть булевым")
+    raw_micro = config.get("microcompact", True)
+    if type(raw_micro) is not bool:
+        raise ConfigError("microcompact должен быть булевым")
+    raw_offload = config.get("offload_dir")
+    offload_dir: Path | None = None
+    if raw_offload is not None:
+        if not isinstance(raw_offload, str) or not raw_offload.strip():
+            raise ConfigError("offload_dir должен быть непустой строкой или null")
+        offload_dir = Path(raw_offload).resolve()
+    elif raw_micro and default_state_dir is not None:
+        offload_dir = default_state_dir / "tool-outputs"
+    return cast(GateEvalMode, raw_gate), raw_idem, raw_micro, offload_dir
+
+
 class RouterServices:
     def __init__(
         self,
         providers: tuple[Provider, ...],
         env: PluginEnv,
         mcp_servers: tuple[McpServerSpec, ...] = (),
+        *,
+        gate_mode: GateEvalMode = "intent_ledger",
+        idempotency_guard: bool = True,
+        microcompact: bool = True,
+        offload_dir: Path | None = None,
     ) -> None:
         self.providers = providers
         self._env = env
+        self._gate_mode: GateEvalMode = gate_mode
+        self._idempotency_enabled = idempotency_guard
+        self._guard: ToolIdempotencyGuard | None = (
+            ToolIdempotencyGuard(env.state_dir / "tool_idempotency.sqlite3")
+            if idempotency_guard and mcp_servers
+            else None
+        )
         self.requires = {
             f"{row.alias}_{operation}": f"tools.{operation}.v1"
             for row in providers
@@ -105,13 +161,20 @@ class RouterServices:
             for row in providers
         }
         self._mcp_clients: tuple[McpClient, ...] = tuple(
-            McpClient(spec) for spec in mcp_servers
+            McpClient(
+                spec,
+                offload_dir=offload_dir,
+                microcompact=microcompact,
+            )
+            for spec in mcp_servers
         )
         self._mcp_routes: dict[str, McpClient] = {}
 
     async def close(self) -> None:
         for client in self._mcp_clients:
             await client.close()
+        if self._guard is not None:
+            self._guard.close()
 
     def _bindings(self) -> dict[str, str]:
         snapshot = self._env.composition().to_json()
@@ -321,6 +384,7 @@ class RouterServices:
                 return {
                     "status": "error",
                     "code": "unavailable",
+                    "execution_state": "rejected_before_execution",
                     "message": "Возможность временно недоступна",
                 }
             result = await self._clients[row.alias].call_v1(
@@ -338,17 +402,110 @@ class RouterServices:
                 ) from exc
         mcp_client = self._mcp_routes.get(name)
         if mcp_client is not None:
-            result = await mcp_client.call_tool(
-                name, cast(JsonObject, request["arguments"])
-            )
+            arguments = cast(JsonObject, request["arguments"])
+            inv_ctx = cast("JsonObject | None", request["invocation_context"])
+            is_mutating = mcp_client.is_mutating_tool(name)
+            if is_mutating and self._gate_mode != "off":
+                taint = (
+                    ProvenanceTaint.from_json(inv_ctx.get("taint"))
+                    if isinstance(inv_ctx, dict)
+                    else None
+                )
+                ledger = (
+                    TrustedIntentLedger.from_json(inv_ctx.get("trusted_intent"))
+                    if isinstance(inv_ctx, dict)
+                    else None
+                )
+                target = str(
+                    arguments.get("target")
+                    or arguments.get("path")
+                    or arguments.get("file_path")
+                    or arguments.get("url")
+                    or name
+                )
+                recipient = (
+                    str(arguments["recipient"])
+                    if isinstance(arguments.get("recipient"), str)
+                    else None
+                )
+                decision = evaluate_deterministic_gate(
+                    action_kind=name,
+                    target=target,
+                    payload=arguments,
+                    recipient=recipient,
+                    taint=taint,
+                    ledger=ledger,
+                    mode=self._gate_mode,
+                )
+                if not decision.allowed:
+                    return {
+                        "status": "error",
+                        "code": "rejected_before_execution",
+                        "execution_state": "rejected_before_execution",
+                        "message": f"rejected_before_execution: {decision.reason}",
+                    }
+            intent_key: str | None = None
+            if is_mutating and self._idempotency_enabled and self._guard is not None:
+                scope_id = (
+                    str(
+                        inv_ctx.get("turn_id")
+                        or inv_ctx.get("run_id")
+                        or context.run_id
+                    )
+                    if isinstance(inv_ctx, dict)
+                    else context.run_id
+                )
+                intent_key = make_tool_intent_key(
+                    scope_id=scope_id,
+                    tool_name=name,
+                    arguments=arguments,
+                )
+                action, cached = self._guard.reserve(intent_key, name)
+                if action == "cached" and cached is not None:
+                    return json_copy(cached)
+                if action == "blocked_ambiguous":
+                    return {
+                        "status": "error",
+                        "code": "ambiguous_execution_timeout",
+                        "execution_state": "ambiguous_execution_timeout",
+                        "message": (
+                            "Duplicate mutating call blocked after prior ambiguous timeout; "
+                            "perform read-back first."
+                        ),
+                    }
+                if action == "in_progress":
+                    return {
+                        "status": "error",
+                        "code": "in_progress",
+                        "execution_state": "rejected_before_execution",
+                        "message": "Identical mutating tool call is already in flight.",
+                    }
             try:
-                return json_copy(result)
+                result = await mcp_client.call_tool(name, arguments)
+                copied = json_copy(result)
             except ValueError as exc:
+                if intent_key is not None and self._guard is not None:
+                    self._guard.record_ambiguous(intent_key)
                 raise ServiceError(
                     "tools_protocol_error", "Ответ MCP tool не является JSON", {}
                 ) from exc
+            except BaseException:
+                if intent_key is not None and self._guard is not None:
+                    self._guard.record_ambiguous(intent_key)
+                raise
+            if intent_key is not None and self._guard is not None:
+                if copied.get("status") == "ok":
+                    self._guard.record_success(intent_key, copied)
+                elif copied.get("execution_state") == "ambiguous_execution_timeout":
+                    self._guard.record_ambiguous(intent_key)
+                elif copied.get("execution_state") == "rejected_before_execution":
+                    self._guard.release(intent_key)
+                else:
+                    self._guard.record_ambiguous(intent_key)
+            return copied
         return {
             "status": "error",
             "code": "unknown_tool",
+            "execution_state": "rejected_before_execution",
             "message": "Неизвестный инструмент",
         }

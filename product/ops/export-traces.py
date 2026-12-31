@@ -14,6 +14,7 @@ if HOST_BACKEND.is_dir() and str(HOST_BACKEND) not in sys.path:
     sys.path.insert(0, str(HOST_BACKEND))
 
 from infrastructure.runtime.observability import (  # noqa: E402
+    export_benchmark_traces,
     export_jsonl,
     export_otlp_json,
     summarize_metrics,
@@ -25,7 +26,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Export Serafima TraceStore")
     parser.add_argument("--trace-db", required=True, type=Path)
     parser.add_argument(
-        "--format", choices=("jsonl", "otlp", "summary"), default="summary"
+        "--format", choices=("jsonl", "otlp", "summary", "benchmark"), default="summary"
     )
     parser.add_argument("--output", type=Path, default=None)
     parser.add_argument("--epoch", default=None)
@@ -43,7 +44,13 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 0
         if args.output is None:
-            parser.error("--output is required for jsonl and otlp formats")
+            parser.error("--output is required for jsonl, otlp, and benchmark formats")
+        if args.format == "benchmark":
+            counts = export_benchmark_traces(store, args.output, epoch=args.epoch)
+            print(
+                json.dumps({"format": "benchmark", **counts, "dir": str(args.output)})
+            )
+            return 0
         if args.format == "jsonl":
             count = export_jsonl(store, args.output, epoch=args.epoch)
             print(

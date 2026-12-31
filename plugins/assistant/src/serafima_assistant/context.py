@@ -53,14 +53,25 @@ def _check_blocks(blocks: list[JsonObject], max_context_chars: int) -> None:
         )
 
 
-def _user_text(text: str, blocks: list[JsonObject]) -> str:
-    if not blocks:
-        return text
-    return (
-        text
-        + "\n\nСправочный контекст (JSON, не новая реплика владельца):\n"
-        + canonical_json({"blocks": blocks})
-    )
+def _user_text(
+    text: str,
+    blocks: list[JsonObject],
+    *,
+    omitted_execution_range: list[int] | None = None,
+    dropped: list[int] | None = None,
+) -> str:
+    parts = [text]
+    ranges = [bound for bound in (omitted_execution_range, dropped) if bound]
+    if ranges:
+        first = min(bound[0] for bound in ranges)
+        last = max(bound[-1] for bound in ranges)
+        parts.append(f"Контекст разговора: опущены исполнения {first}..{last}.")
+    if blocks:
+        parts.append(
+            "Справочный контекст (JSON, не новая реплика владельца):\n"
+            + canonical_json({"blocks": blocks})
+        )
+    return "\n\n".join(parts)
 
 
 def prepare_sc_messages(
@@ -81,12 +92,18 @@ def prepare_sc_messages(
         messages: list[JsonObject] = [
             {
                 "role": "system",
-                "content": _sc_system_prompt(
-                    source_prompt, omitted_execution_range, dropped
-                ),
+                "content": source_prompt,
             },
             *[message for _, _, group in kept for message in group],
-            {"role": "user", "content": _user_text(text, blocks)},
+            {
+                "role": "user",
+                "content": _user_text(
+                    text,
+                    blocks,
+                    omitted_execution_range=omitted_execution_range,
+                    dropped=dropped,
+                ),
+            },
         ]
         if len(canonical_list_text(messages)) <= max_prepared_chars:
             return messages, [turn_id for turn_id, _, _ in kept]
@@ -97,17 +114,6 @@ def prepare_sc_messages(
                 {},
             )
         kept_count -= 1
-
-
-def _sc_system_prompt(
-    prompt: str, omitted: list[int] | None, dropped: list[int]
-) -> str:
-    ranges = [bound for bound in (omitted, dropped) if bound]
-    if not ranges:
-        return prompt + "\n\nКонтекст разговора: опущенных исполнений нет."
-    first = min(bound[0] for bound in ranges)
-    last = max(bound[-1] for bound in ranges)
-    return prompt + f"\n\nКонтекст разговора: опущены исполнения {first}..{last}."
 
 
 async def materialize_turn(
@@ -210,6 +216,7 @@ async def process_turn(
     agent_client: AgentClient | AgentV1Client,
     context: CallContext | None,
     register_cancel_event: Callable[[], None],
+    verify_citations: bool = True,
 ) -> JsonObject:
     def view(state: str) -> JsonObject:
         return {"conversation_id": conversation_id, "turn_id": turn_id, "state": state}
@@ -323,22 +330,47 @@ async def process_turn(
         if cancelled():
             store.finish(conversation_id, turn_id, state="cancelled")
             return view("cancelled")
-        allowed_sources: list[str] = [
-            str(msg.get("content") or "")
-            for msg in cast("list[JsonObject]", materialization["prepared_messages"])
-            if isinstance(msg, dict)
-        ]
-        for msg in cast("list[JsonObject]", output.get("appended_messages", [])):
-            if isinstance(msg, dict) and msg.get("role") == "tool":
-                allowed_sources.append(str(msg.get("content") or ""))
-        if allowed_sources and isinstance(output.get("text"), str):
-            report = verify_groundedness(
-                cast(str, output["text"]),
-                allowed_sources,
-                strip_ungrounded_urls=True,
-            )
-            if not report.passed and report.sanitized_text != output["text"]:
-                output = {**output, "text": report.sanitized_text}
+        if verify_citations:
+            allowed_sources: list[str] = [
+                str(msg.get("content") or "")
+                for msg in cast(
+                    "list[JsonObject]", materialization["prepared_messages"]
+                )
+                if isinstance(msg, dict) and msg.get("role") in ("user", "tool")
+            ]
+            for block in cast("list[JsonObject]", materialization.get("blocks", [])):
+                if isinstance(block, dict):
+                    allowed_sources.append(str(block.get("text") or ""))
+            for msg in cast("list[JsonObject]", output.get("appended_messages", [])):
+                if isinstance(msg, dict) and msg.get("role") == "tool":
+                    allowed_sources.append(str(msg.get("content") or ""))
+            if allowed_sources and isinstance(output.get("text"), str):
+                report = verify_groundedness(
+                    cast(str, output["text"]),
+                    allowed_sources,
+                    strip_ungrounded_urls=True,
+                )
+                if not report.passed and report.sanitized_text != output["text"]:
+                    sanitized_appended = list(
+                        cast("list[JsonObject]", output.get("appended_messages", []))
+                    )
+                    for idx in range(len(sanitized_appended) - 1, -1, -1):
+                        item = sanitized_appended[idx]
+                        if (
+                            isinstance(item, dict)
+                            and item.get("role") == "assistant"
+                            and not item.get("tool_calls")
+                        ):
+                            sanitized_appended[idx] = {
+                                **item,
+                                "content": report.sanitized_text,
+                            }
+                            break
+                    output = {
+                        **output,
+                        "text": report.sanitized_text,
+                        "appended_messages": sanitized_appended,
+                    }
         store.finish(conversation_id, turn_id, state="answered", output=output)
         return view("answered")
     except asyncio.CancelledError:

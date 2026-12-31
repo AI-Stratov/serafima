@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import re
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal, cast
 from urllib.parse import urlparse
 
@@ -23,7 +25,28 @@ McpTransportKind = Literal["stdio", "http"]
 DEFAULT_MCP_TIMEOUT_SECONDS = 5.0
 MAX_MCP_DESC_CHARS = 2000
 MAX_MCP_TOOL_OUTPUT_CHARS = 65536
+MICROCOMPACT_THRESHOLD_CHARS = 12000
+MICROCOMPACT_HEAD_CHARS = 4000
+MICROCOMPACT_TAIL_CHARS = 2000
 _MCP_ALIAS_RE = re.compile(r"^[a-z][a-z0-9_]{0,40}\Z")
+_MUTATING_PREFIXES = (
+    "write_",
+    "edit_",
+    "create_",
+    "delete_",
+    "remove_",
+    "update_",
+    "post_",
+    "send_",
+    "exec",
+    "run_",
+    "bash",
+    "shell",
+    "apply_",
+    "workspace_write",
+    "workspace_edit",
+    "workspace_run",
+)
 
 
 @dataclass(frozen=True)
@@ -117,15 +140,40 @@ type _RequestItem = tuple[str, Any, asyncio.Future[Any]]
 class McpClient:
     """MCP client isolating anyio cancel scopes in a dedicated owner task."""
 
-    def __init__(self, spec: McpServerSpec) -> None:
+    def __init__(
+        self,
+        spec: McpServerSpec,
+        *,
+        offload_dir: Path | None = None,
+        microcompact: bool = True,
+    ) -> None:
         self._spec = spec
         self._queue: asyncio.Queue[_RequestItem] | None = None
         self._worker: asyncio.Task[None] | None = None
         self._lock = asyncio.Lock()
+        self._offload_dir = offload_dir
+        self._microcompact = microcompact
+        self._tool_annotations: dict[str, dict[str, bool]] = {}
 
     @property
     def spec(self) -> McpServerSpec:
         return self._spec
+
+    def is_mutating_tool(self, name: str) -> bool:
+        prefix = self._spec.tool_prefix
+        remote_name = (
+            name[len(prefix) :] if prefix and name.startswith(prefix) else name
+        )
+        ann = self._tool_annotations.get(name) or self._tool_annotations.get(
+            remote_name
+        )
+        if ann:
+            if ann.get("readOnlyHint") is True:
+                return False
+            if ann.get("destructiveHint") is True or ann.get("readOnlyHint") is False:
+                return True
+        lower = remote_name.lower()
+        return any(lower.startswith(item) for item in _MUTATING_PREFIXES)
 
     def _ensure_worker_locked(self) -> asyncio.Queue[_RequestItem]:
         if self._worker is None or self._worker.done() or self._queue is None:
@@ -159,6 +207,9 @@ class McpClient:
                         httpx.AsyncClient(
                             timeout=self._spec.timeout_seconds,
                             trust_env=False,
+                            follow_redirects=False,
+                            max_redirects=0,
+                            transport=httpx.AsyncHTTPTransport(retries=0),
                         )
                     )
                     read, write, _ = await stack.enter_async_context(
@@ -182,7 +233,8 @@ class McpClient:
                         if not future.done():
                             future.set_result(res)
                     elif op == "call_tool":
-                        tool_name, arguments = payload
+                        tool_name, arguments, dispatch_state = payload
+                        dispatch_state["dispatched"] = True
                         res = await session.call_tool(tool_name, arguments)
                         if not future.done():
                             future.set_result(res)
@@ -280,6 +332,20 @@ class McpClient:
                     input_schema = {"type": "object"}
             else:
                 input_schema = {"type": "object"}
+            annotations_raw = getattr(item, "annotations", None)
+            ann_map: dict[str, bool] = {}
+            if annotations_raw is not None:
+                for key in ("readOnlyHint", "destructiveHint", "idempotentHint"):
+                    val = (
+                        annotations_raw.get(key)
+                        if isinstance(annotations_raw, dict)
+                        else getattr(annotations_raw, key, None)
+                    )
+                    if type(val) is bool:
+                        ann_map[key] = val
+            if ann_map:
+                self._tool_annotations[name] = ann_map
+                self._tool_annotations[raw_name] = ann_map
             specs.append(
                 {
                     "name": name,
@@ -289,26 +355,90 @@ class McpClient:
             )
         return specs, None
 
+    def _format_output(self, serialized: str) -> str:
+        clean = sanitize_memory_text(
+            serialized, max(len(serialized), MAX_MCP_TOOL_OUTPUT_CHARS)
+        )
+        if (
+            self._microcompact
+            and self._offload_dir is not None
+            and len(clean) > MICROCOMPACT_THRESHOLD_CHARS
+        ):
+            self._offload_dir.mkdir(parents=True, exist_ok=True)
+            digest = hashlib.sha256(clean.encode("utf-8")).hexdigest()[:16]
+            out_path = self._offload_dir / f"{digest}.txt"
+            out_path.write_text(clean, encoding="utf-8")
+            omitted = len(clean) - MICROCOMPACT_HEAD_CHARS - MICROCOMPACT_TAIL_CHARS
+            if omitted > 0:
+                return (
+                    clean[:MICROCOMPACT_HEAD_CHARS]
+                    + f"\n...[microcompact: omitted {omitted} chars; full output saved to {out_path}]...\n"
+                    + clean[-MICROCOMPACT_TAIL_CHARS:]
+                )
+        if len(clean) > MAX_MCP_TOOL_OUTPUT_CHARS:
+            omitted = len(clean) - MICROCOMPACT_HEAD_CHARS - MICROCOMPACT_TAIL_CHARS
+            return (
+                clean[:MICROCOMPACT_HEAD_CHARS]
+                + f"\n...[truncated {omitted} chars]...\n"
+                + clean[-MICROCOMPACT_TAIL_CHARS:]
+            )
+        return clean
+
     async def call_tool(self, name: str, arguments: JsonObject) -> JsonObject:
         prefix = self._spec.tool_prefix
         remote_name = (
             name[len(prefix) :] if prefix and name.startswith(prefix) else name
         )
+        dispatch_state = {"dispatched": False}
         async with self._lock:
             try:
                 async with asyncio.timeout(self._spec.timeout_seconds):
                     result = await self._request_locked(
-                        "call_tool", (remote_name, arguments)
+                        "call_tool", (remote_name, arguments, dispatch_state)
                     )
             except asyncio.CancelledError:
                 await self._reset_worker_locked()
                 raise
-            except Exception as exc:
+            except (
+                TimeoutError,
+                httpx.ReadTimeout,
+                httpx.WriteTimeout,
+                httpx.RemoteProtocolError,
+            ):
                 await self._reset_worker_locked()
+                if dispatch_state["dispatched"]:
+                    return {
+                        "status": "error",
+                        "code": "ambiguous_execution_timeout",
+                        "execution_state": "ambiguous_execution_timeout",
+                        "message": (
+                            "MCP tool call timed out or failed in flight; remote side effect "
+                            "outcome is unknown. Verify state via read-back before retrying."
+                        ),
+                    }
                 return {
                     "status": "error",
                     "code": "unavailable",
-                    "message": f"MCP tool unavailable: {type(exc).__name__}",
+                    "execution_state": "rejected_before_execution",
+                    "message": "MCP tool unavailable before execution: TimeoutError",
+                }
+            except Exception as exc:
+                await self._reset_worker_locked()
+                if dispatch_state["dispatched"]:
+                    return {
+                        "status": "error",
+                        "code": "ambiguous_execution_timeout",
+                        "execution_state": "ambiguous_execution_timeout",
+                        "message": (
+                            f"MCP tool call failed after dispatch ({type(exc).__name__}); "
+                            "remote side effect outcome is unknown. Verify state via read-back before retrying."
+                        ),
+                    }
+                return {
+                    "status": "error",
+                    "code": "unavailable",
+                    "execution_state": "rejected_before_execution",
+                    "message": f"MCP tool unavailable before execution: {type(exc).__name__}",
                 }
         payload = (
             result.model_dump(mode="json")
@@ -316,11 +446,12 @@ class McpClient:
             else {"content": []}
         )
         serialized = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-        clean_content = sanitize_memory_text(serialized, MAX_MCP_TOOL_OUTPUT_CHARS)
+        clean_content = self._format_output(serialized)
         if getattr(result, "isError", False) is True:
             return {
                 "status": "error",
                 "code": "mcp_tool_error",
+                "execution_state": "failed_during_execution",
                 "message": clean_content or "MCP tool returned an error",
             }
         return {

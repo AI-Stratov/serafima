@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import cast
 
 from serafima_plugin_api import ConfigError, JsonObject, ServiceError
@@ -28,7 +29,7 @@ PRIORITY_PROJECT_DOC = 60
 PRIORITY_COMPANY_DOC = 40
 PRIORITY_MEMORY_ITEM = 35
 PRIORITY_PROCEDURE = 20
-PRIORITY_MEMORY_CONFLICT = 25
+PRIORITY_MEMORY_CONFLICT = 45
 PROCEDURE_MATCH_BOOST = 35
 BASELINE_PROCEDURE_BOOST = 15
 QUERY_MATCH_BOOST = 10
@@ -228,8 +229,27 @@ class CompanyContextService:
                         base_prio = PRIORITY_MEMORY_CONFLICT
                     else:
                         base_prio = PRIORITY_MEMORY_ITEM
+                    meta_parts: list[str] = []
+                    if recall_tag:
+                        meta_parts.append(recall_tag)
+                    raw_occurred = raw_item.get("occurred_at")
+                    if (
+                        isinstance(raw_occurred, int)
+                        and not isinstance(raw_occurred, bool)
+                        and raw_occurred >= 0
+                    ):
+                        iso_ts = datetime.fromtimestamp(
+                            raw_occurred / 1000.0, tz=UTC
+                        ).strftime("%Y-%m-%dT%H:%M:%SZ")
+                        meta_parts.append(iso_ts)
+                    if isinstance(source_uris, list) and source_uris:
+                        first_uri = source_uris[0]
+                        if isinstance(first_uri, str) and first_uri.strip():
+                            meta_parts.append(first_uri.strip())
                     tagged_text = (
-                        f"[{recall_tag}] {item_text}" if recall_tag else item_text
+                        f"[{' | '.join(meta_parts)}] {item_text}"
+                        if meta_parts
+                        else item_text
                     )
                     candidates.append(
                         _Candidate(

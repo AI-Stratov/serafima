@@ -21,8 +21,8 @@ _FINISH_MAP = {
 _USAGE_COUNTERS = ("prompt_tokens", "completion_tokens", "total_tokens")
 
 
-def _protocol_error(message: str) -> ServiceError:
-    return ServiceError("model_protocol_error", message, {})
+def _protocol_error(message: str, *, error_kind: str = "wire_protocol") -> ServiceError:
+    return ServiceError("model_protocol_error", message, {"error_kind": error_kind})
 
 
 def _strict_json(text: str) -> JsonObject:
@@ -139,6 +139,7 @@ class ResponseAssembler:
         self._finish: str | None = None
         self._provider_finish: str | None = None
         self._content_parts: list[str] = []
+        self._reasoning_parts: list[str] = []
         self.content_seen = False
         self.last_content_delta: str | None = None
         self._reasoning_seen = False
@@ -184,12 +185,20 @@ class ResponseAssembler:
             )
         reason = self._finish
         content = "".join(self._content_parts) if self._content_parts else None
+        reasoning_text = (
+            "".join(self._reasoning_parts) if self._reasoning_parts else None
+        )
         discarded = len(self._slots)
         if reason == "stop":
             if self._slots:
                 raise _protocol_error("stop не допускает накопленных tool_calls")
             if not isinstance(content, str) or not content.strip():
-                raise _protocol_error("stop требует непустой content")
+                kind = (
+                    "content_empty_after_reasoning"
+                    if self._reasoning_seen
+                    else "wire_protocol"
+                )
+                raise _protocol_error("stop требует непустой content", error_kind=kind)
             message: JsonObject = {
                 "role": "assistant",
                 "content": content,
@@ -207,17 +216,23 @@ class ResponseAssembler:
                 "content": content,
                 "tool_calls": [],
             }
+        if reasoning_text:
+            message["reasoning_content"] = reasoning_text
         output: JsonObject = {"message": message, "finish_reason": reason}
         try:
             validate_complete_output(output, "output")
         except ConfigError as exc:
             raise _protocol_error(str(exc)) from exc
+        reasoning_tokens = self._usage.reasoning_tokens
+        reasoning_seen = self._reasoning_seen or bool(
+            reasoning_tokens is not None and reasoning_tokens > 0
+        )
         return AssemblyResult(
             output=output,
             usage=self._usage.as_object(),
             observed_model=self._model,
             system_fingerprint=self._fingerprint,
-            reasoning_seen=self._reasoning_seen,
+            reasoning_seen=reasoning_seen,
             provider_finish_reason=self._provider_finish,
             discarded_partial_calls=(
                 discarded if reason not in ("stop", "tool_calls") else 0
@@ -283,13 +298,15 @@ class ResponseAssembler:
             if content:
                 self.content_seen = True
                 self.last_content_delta = content
-        reasoning = delta.get("reasoning_content")
-        if reasoning is not None and not isinstance(reasoning, str):
-            raise _protocol_error(
-                "delta.reasoning_content должен быть строкой или null"
-            )
-        if reasoning:
-            self._reasoning_seen = True
+        for field_name in ("reasoning_content", "reasoning"):
+            reasoning = delta.get(field_name)
+            if reasoning is not None and not isinstance(reasoning, str):
+                raise _protocol_error(
+                    f"delta.{field_name} должен быть строкой или null"
+                )
+            if reasoning:
+                self._reasoning_seen = True
+                self._reasoning_parts.append(reasoning)
         tool_calls = delta.get("tool_calls")
         if tool_calls is not None:
             if not isinstance(tool_calls, list):
@@ -449,12 +466,23 @@ def assemble_json_completion(raw_bytes: bytes) -> AssemblyResult:
         tool_calls_out.append(
             {"id": call_id, "name": name, "arguments": cast(JsonObject, args_obj)}
         )
+    reasoning_parts: list[str] = []
+    for field_name in ("reasoning_content", "reasoning"):
+        raw_reasoning = msg.get(field_name)
+        if raw_reasoning is not None and not isinstance(raw_reasoning, str):
+            raise _protocol_error(f"message.{field_name} должен быть строкой или null")
+        if raw_reasoning:
+            reasoning_parts.append(raw_reasoning)
+    reasoning_text = "".join(reasoning_parts) if reasoning_parts else None
+    message_out: JsonObject = {
+        "role": "assistant",
+        "content": content,
+        "tool_calls": cast(list[JsonValue], tool_calls_out),
+    }
+    if reasoning_text:
+        message_out["reasoning_content"] = reasoning_text
     output: JsonObject = {
-        "message": {
-            "role": "assistant",
-            "content": content,
-            "tool_calls": cast(list[JsonValue], tool_calls_out),
-        },
+        "message": message_out,
         "finish_reason": finish_reason,
     }
     try:
@@ -482,12 +510,15 @@ def assemble_json_completion(raw_bytes: bytes) -> AssemblyResult:
         if isinstance(parsed.get("system_fingerprint"), str)
         else None
     )
+    reasoning_seen = bool(reasoning_text) or bool(
+        usage.reasoning_tokens is not None and usage.reasoning_tokens > 0
+    )
     return AssemblyResult(
         output=output,
         usage=usage.as_object(),
         observed_model=model,
         system_fingerprint=fp,
-        reasoning_seen=False,
+        reasoning_seen=reasoning_seen,
         provider_finish_reason=raw_finish,
         discarded_partial_calls=0,
     )

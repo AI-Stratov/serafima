@@ -101,12 +101,18 @@ class EngineConfig:
     batch_limit: int = DEFAULT_BATCH_LIMIT
     auto_sync_on_read: bool = True
     embedding_mode: EmbeddingMode = "local"
+    preserve_conflict_pairs: bool = True
 
 
 def _parse_config(raw: object) -> EngineConfig:
     if not isinstance(raw, dict):
         raise ConfigError("config memory-engine-fts должен быть объектом")
-    unknown = set(raw) - {"batch_limit", "auto_sync_on_read", "embedding_mode"}
+    unknown = set(raw) - {
+        "batch_limit",
+        "auto_sync_on_read",
+        "embedding_mode",
+        "preserve_conflict_pairs",
+    }
     if unknown:
         raise ConfigError(f"неизвестные поля config: {', '.join(sorted(unknown))}")
     batch_limit = raw.get("batch_limit", DEFAULT_BATCH_LIMIT)
@@ -122,10 +128,14 @@ def _parse_config(raw: object) -> EngineConfig:
     embedding_mode = raw.get("embedding_mode", "local")
     if embedding_mode not in ("off", "local", "remote"):
         raise ConfigError("config.embedding_mode должен быть off, local или remote")
+    preserve_pairs = raw.get("preserve_conflict_pairs", True)
+    if not isinstance(preserve_pairs, bool):
+        raise ConfigError("config.preserve_conflict_pairs должен быть bool")
     return EngineConfig(
         batch_limit=batch_limit,
         auto_sync_on_read=auto_sync,
         embedding_mode=cast(EmbeddingMode, embedding_mode),
+        preserve_conflict_pairs=preserve_pairs,
     )
 
 
@@ -579,7 +589,11 @@ class MemoryEngineFtsPlugin:
 
 def create(config: JsonObject, env: PluginEnv) -> MemoryEngineFtsPlugin:
     parsed = _parse_config(config)
-    engine = FtsMemoryEngine(env.state_dir, embedding_mode=parsed.embedding_mode)
+    engine = FtsMemoryEngine(
+        env.state_dir,
+        embedding_mode=parsed.embedding_mode,
+        preserve_conflict_pairs=parsed.preserve_conflict_pairs,
+    )
     ledger = MemoryLedgerClient(
         read_batch=bind_caller(env, "ledger_read_batch"),
         cursor_get=bind_caller(env, "ledger_cursor_get"),

@@ -28,6 +28,7 @@ class CallDiagnostics:
     system_fingerprint: str | None = None
     usage: JsonObject | None = None
     finish_reason: str | None = None
+    provider_finish_reason: str | None = None
     provider_request_id: str | None = None
     http_attempt_started: int = 0
     error_code: str | None = None
@@ -52,6 +53,7 @@ def response_event(d: CallDiagnostics) -> JsonObject:
         "usage": d.usage,
         "provider_request_id": d.provider_request_id,
         "finish_reason": d.finish_reason,
+        "provider_finish_reason": d.provider_finish_reason,
         "total_ms": d.total_ms,
         "request_elapsed_ms": d.request_elapsed_ms,
         "first_event_ms": d.first_event_ms,

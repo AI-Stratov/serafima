@@ -13,7 +13,12 @@ from serafima_plugin_api.context import JsonObject, JsonValue, canonical_json
 
 from . import _allowed_keys, _exact_keys, _integer
 
-ACTION_GATE_MODES: tuple[str, ...] = ("confirm", "auto", "direct")
+ACTION_GATE_MODES: tuple[str, ...] = (
+    "confirm",
+    "auto",
+    "autonomous_gated",
+    "direct",
+)
 ACTION_GATE_OPERATIONS: tuple[str, ...] = ("preview", "rewrite", "confirm", "cancel")
 ACTION_GATE_STATUSES: tuple[str, ...] = (
     "preview",
@@ -23,7 +28,7 @@ ACTION_GATE_STATUSES: tuple[str, ...] = (
 )
 ACTION_GATE_CRITIC_VERDICTS: tuple[str, ...] = ("approved", "escalate")
 
-ActionGateMode = Literal["confirm", "auto", "direct"]
+ActionGateMode = Literal["confirm", "auto", "autonomous_gated", "direct"]
 ActionGateOperation = Literal["preview", "rewrite", "confirm", "cancel"]
 ActionGateStatus = Literal["preview", "escalated", "executed", "cancelled"]
 CriticVerdict = Literal["approved", "escalate"]

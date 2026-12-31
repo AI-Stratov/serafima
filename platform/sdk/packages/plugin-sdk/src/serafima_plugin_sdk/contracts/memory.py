@@ -117,9 +117,9 @@ TRUST_TIER_WEIGHT: dict[TrustTier, float] = {
 
 SLOT_QUOTAS: dict[ContextPriority, float] = {
     "P0_RULE": 0.20,
-    "P1_STATE": 0.35,
+    "P1_STATE": 0.25,
     "P2_VERBATIM": 0.35,
-    "P3_CONFLICT": 0.10,
+    "P3_CONFLICT": 0.20,
 }
 
 DEFAULT_TOKEN_BUDGET = 2400
@@ -1021,6 +1021,8 @@ class ScoredMemoryCandidate:
     occurred_at: int
     trust_tier: TrustTier
     source_uri: str
+    supersedes_key: str | None = None
+    entity_keys: tuple[str, ...] = ()
 
 
 @runtime_checkable

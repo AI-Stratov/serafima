@@ -8,6 +8,7 @@ import sqlite3
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, cast
 
@@ -133,6 +134,7 @@ class FtsMemoryEngine:
         *,
         embedding_mode: EmbeddingMode = "local",
         reranker: MemoryReranker | None = None,
+        preserve_conflict_pairs: bool = True,
     ) -> None:
         if embedding_mode == "remote":
             raise NotImplementedError(
@@ -142,6 +144,7 @@ class FtsMemoryEngine:
         self._conn: sqlite3.Connection | None = None
         self._embedding_mode: EmbeddingMode = embedding_mode
         self._reranker = reranker
+        self._preserve_conflict_pairs = preserve_conflict_pairs
         self._embedder = LocalSemanticEmbedder() if embedding_mode == "local" else None
         reranker_id = (
             f"{type(reranker).__module__}.{type(reranker).__qualname__}"
@@ -529,6 +532,33 @@ class FtsMemoryEngine:
                         """,
                         (prior["unit_id"], unit.seq, unit.unit_id, unit.occurred_at),
                     )
+            newer = conn.execute(
+                """
+                SELECT unit_id, seq, trust_tier, occurred_at
+                FROM indexed_units
+                WHERE supersedes_key = ? AND unit_id != ? AND occurred_at > ?
+                ORDER BY occurred_at DESC, seq DESC
+                LIMIT 1
+                """,
+                (unit.supersedes_key, unit.unit_id, unit.occurred_at),
+            ).fetchone()
+            if newer is not None:
+                newer_tier = cast(TrustTier, newer["trust_tier"])
+                if TRUST_TIER_RANK[unit.trust_tier] <= TRUST_TIER_RANK[newer_tier]:
+                    conn.execute(
+                        """
+                        INSERT OR IGNORE INTO superseded_units (
+                            target_unit_id, superseded_by_seq, superseded_by_unit_id, superseded_at
+                        )
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        (
+                            unit.unit_id,
+                            int(newer["seq"]),
+                            str(newer["unit_id"]),
+                            int(newer["occurred_at"]),
+                        ),
+                    )
 
     def apply_batch(
         self,
@@ -795,11 +825,14 @@ class FtsMemoryEngine:
         candidates: list[_ScoredCandidate],
         effective_ts: int,
     ) -> list[ContextItem]:
+        def _iso_utc(ms: int) -> str:
+            return datetime.fromtimestamp(ms / 1000.0, tz=UTC).strftime(
+                "%Y-%m-%dT%H:%M:%SZ"
+            )
+
         conflicts: list[ContextItem] = []
-        seen_keys: set[str] = set()
+        seen_pairs: set[tuple[str, str]] = set()
         for cand in candidates:
-            if cand.supersedes_key is None or cand.supersedes_key in seen_keys:
-                continue
             older = conn.execute(
                 """
                 SELECT u.unit_id, u.source_uri, u.source_system, u.occurred_at, u.body_raw
@@ -816,18 +849,25 @@ class FtsMemoryEngine:
             ).fetchone()
             if older is None:
                 continue
-            seen_keys.add(cand.supersedes_key)
+            older_id = cast(str, older["unit_id"])
+            pair_key = (cand.unit_id, older_id)
+            if pair_key in seen_pairs:
+                continue
+            seen_pairs.add(pair_key)
+            label = cand.supersedes_key or f"target:{older_id}"
+            cand_ts = _iso_utc(cand.occurred_at)
+            older_ts = _iso_utc(int(older["occurred_at"]))
             text = (
-                f"[CONFLICT {cand.supersedes_key}] актуально ({cand.source_uri}): "
-                f"{cand.body_raw[:120]}; заменено прежнее ({older['source_uri']}): "
-                f"{str(older['body_raw'])[:120]}"
+                f"[CONFLICT {label}] актуально ({cand_ts}, {cand.source_uri}): "
+                f"{cand.body_raw[:600]}; заменено прежнее ({older_ts}, {older['source_uri']}): "
+                f"{str(older['body_raw'])[:600]}"
             )
             conflicts.append(
                 ContextItem(
                     priority="P3_CONFLICT",
                     text=text,
                     token_count=estimate_tokens(text),
-                    unit_ids=(cand.unit_id, cast(str, older["unit_id"])),
+                    unit_ids=(cand.unit_id, older_id),
                     source_uris=(cand.source_uri, cast(str, older["source_uri"])),
                     occurred_at=cand.occurred_at,
                     trust_tier=cand.trust_tier,
@@ -857,7 +897,7 @@ class FtsMemoryEngine:
         )
         conflict_items = (
             self._collect_conflicts(conn, candidates, effective_ts)
-            if req.include_conflicts
+            if req.include_conflicts and self._preserve_conflict_pairs
             else []
         )
 
@@ -951,6 +991,10 @@ class FtsMemoryEngine:
         # Unused P0 and all of P1_STATE flow down into P2_VERBATIM.
         if self._reranker is not None and candidates:
             by_id = {cand.unit_id: cand for cand in candidates}
+            by_key: dict[str, list[_ScoredCandidate]] = {}
+            for cand in candidates:
+                if cand.supersedes_key:
+                    by_key.setdefault(cand.supersedes_key, []).append(cand)
             scored_in = [
                 ScoredMemoryCandidate(
                     unit_id=cand.unit_id,
@@ -959,18 +1003,31 @@ class FtsMemoryEngine:
                     occurred_at=cand.occurred_at,
                     trust_tier=cand.trust_tier,
                     source_uri=cand.source_uri,
+                    supersedes_key=cand.supersedes_key,
                 )
                 for cand in candidates
             ]
             reranked = self._reranker.rerank(req.query_text, scored_in)
-            reordered = [
-                by_id[item.unit_id] for item in reranked if item.unit_id in by_id
-            ]
-            seen_ids = {cand.unit_id for cand in reordered}
-            reordered.extend(
-                cand for cand in candidates if cand.unit_id not in seen_ids
-            )
-            candidates = reordered
+            reordered: list[_ScoredCandidate] = []
+            seen_ids: set[str] = set()
+            for item in reranked:
+                if item.unit_id not in by_id or item.unit_id in seen_ids:
+                    continue
+                chosen = by_id[item.unit_id]
+                reordered.append(chosen)
+                seen_ids.add(chosen.unit_id)
+                if self._preserve_conflict_pairs and chosen.supersedes_key:
+                    for sibling in by_key.get(chosen.supersedes_key, ()):
+                        if sibling.unit_id not in seen_ids:
+                            reordered.append(sibling)
+                            seen_ids.add(sibling.unit_id)
+            if not self._preserve_conflict_pairs:
+                candidates = reordered
+            else:
+                reordered.extend(
+                    cand for cand in candidates if cand.unit_id not in seen_ids
+                )
+                candidates = reordered
         p2_ceiling = budget - conflict_reserve
         for cand in candidates:
             if cand.unit_id in included_unit_ids:

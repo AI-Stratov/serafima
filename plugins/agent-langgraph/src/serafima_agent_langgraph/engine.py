@@ -21,10 +21,13 @@ from serafima_plugin_sdk.agent_runtime import (
     extract_stream_target,
     finalize_execute_output,
     history_call_ids,
+    initial_taint_sources,
     preflight_tool_batch,
     prepare_agent_catalog,
+    taint_tracking_enabled,
     tool_result_json,
     unavailable_tool_result,
+    with_taint,
 )
 
 
@@ -236,6 +239,8 @@ class LangGraphAgentService:
             )
             messages = list(state["messages"])
             tool_calls = state.get("tool_calls", 0)
+            track_taint = taint_tracking_enabled(envelope)
+            taint_sources = initial_taint_sources(envelope)
             for item in batch:
                 name = cast(str, item["name"])
                 if not approved:
@@ -247,13 +252,24 @@ class LangGraphAgentService:
                 elif name in unavailable:
                     result = unavailable_tool_result()
                 else:
+                    call_env = (
+                        with_taint(envelope, taint_sources)
+                        if track_taint
+                        else (None if envelope is None else json_copy(envelope))
+                    )
                     result = await self._tools.call_v1(
                         name,
                         cast(JsonObject, item["arguments"]),
                         cast(str, item["id"]),
-                        None if envelope is None else json_copy(envelope),
+                        call_env,
                         ctx,
                     )
+                    if (
+                        track_taint
+                        and result.get("status") == "ok"
+                        and name not in taint_sources
+                    ):
+                        taint_sources.append(name)
                 tool_calls += 1
                 messages.append(
                     {
@@ -262,9 +278,15 @@ class LangGraphAgentService:
                         "content": tool_result_json(result),
                     }
                 )
+            next_envelope = (
+                with_taint(envelope, taint_sources)
+                if track_taint and taint_sources
+                else envelope
+            )
             return {
                 "messages": messages,
                 "tool_calls": tool_calls,
+                "invocation_context": next_envelope,
                 "pending_batch": [],
                 "approved_decision": None,
             }

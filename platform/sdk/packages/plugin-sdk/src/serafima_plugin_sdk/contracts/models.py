@@ -25,12 +25,24 @@ def validate_tool_call(value: object, where: str) -> JsonObject:
 def validate_assistant(value: object, where: str) -> JsonObject:
     if not isinstance(value, dict):
         raise ConfigError(f"{where} должен быть объектом")
-    _exact_keys(value, {"role", "content", "tool_calls"}, where)
+    required = {"role", "content", "tool_calls"}
+    allowed = required | {"reasoning_content"}
+    keys = set(value)
+    missing = sorted(required - keys)
+    unknown = sorted(keys - allowed)
+    if missing:
+        raise ConfigError(f"{where}: отсутствуют поля: {', '.join(missing)}")
+    if unknown:
+        raise ConfigError(f"{where}: неизвестные поля: {', '.join(unknown)}")
     if value["role"] != "assistant":
         raise ConfigError(f"{where}.role должен быть assistant")
     content = value["content"]
     if content is not None and not isinstance(content, str):
         raise ConfigError(f"{where}.content должен быть строкой или null")
+    if "reasoning_content" in value:
+        reasoning = value["reasoning_content"]
+        if reasoning is not None and not isinstance(reasoning, str):
+            raise ConfigError(f"{where}.reasoning_content должен быть строкой или null")
     calls = value["tool_calls"]
     if not isinstance(calls, list):
         raise ConfigError(f"{where}.tool_calls должен быть массивом")

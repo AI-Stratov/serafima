@@ -14,10 +14,13 @@ from serafima_plugin_sdk.agent_runtime import (
     extract_stream_target,
     finalize_execute_output,
     history_call_ids,
+    initial_taint_sources,
     preflight_tool_batch,
     prepare_agent_catalog,
+    taint_tracking_enabled,
     tool_result_json,
     unavailable_tool_result,
+    with_taint,
 )
 
 
@@ -68,6 +71,8 @@ class AvailableExecutionService:
         base = len(messages)
         model_calls = 0
         tool_calls = 0
+        track_taint = taint_tracking_enabled(envelope)
+        taint_sources = initial_taint_sources(envelope)
         while True:
             if model_calls >= self._max_model_calls:
                 raise ServiceError(
@@ -101,13 +106,24 @@ class AvailableExecutionService:
                 if item["name"] in unavailable:
                     result = unavailable_tool_result()
                 else:
+                    call_env = (
+                        with_taint(envelope, taint_sources)
+                        if track_taint
+                        else _copy(envelope)
+                    )
                     result = await self._tools.call_v1(
                         cast(str, item["name"]),
                         cast(JsonObject, item["arguments"]),
                         cast(str, item["id"]),
-                        _copy(envelope),
+                        call_env,
                         context,
                     )
+                    if (
+                        track_taint
+                        and result.get("status") == "ok"
+                        and str(item["name"]) not in taint_sources
+                    ):
+                        taint_sources.append(str(item["name"]))
                 tool_calls += 1
                 messages.append(
                     {

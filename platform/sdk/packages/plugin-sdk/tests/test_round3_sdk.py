@@ -166,6 +166,7 @@ async def test_tool_provider_router_sync_and_async_dispatch() -> None:
         "status": "error",
         "code": "custom_err",
         "message": "Описание ошибки",
+        "execution_state": "failed_during_execution",
     }
 
     unknown = await router.call(
@@ -181,6 +182,7 @@ async def test_tool_provider_router_sync_and_async_dispatch() -> None:
         "status": "error",
         "code": "unknown_tool",
         "message": "Инструмент не найден",
+        "execution_state": "rejected_before_execution",
     }
 
 

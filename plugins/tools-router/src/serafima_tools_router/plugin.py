@@ -6,7 +6,7 @@ from serafima_plugin_api import JsonObject, PluginEnv
 from serafima_plugin_sdk import load_contributions
 
 from .mcp_adapter import parse_mcp_servers
-from .services import RouterServices, parse_providers
+from .services import RouterServices, parse_providers, parse_router_options
 
 CloseHook = Callable[[], Awaitable[None]]
 
@@ -41,7 +41,18 @@ class ToolsRouterPlugin:
 def create(config: JsonObject, env: PluginEnv) -> ToolsRouterPlugin:
     providers = parse_providers(config)
     mcp_specs = parse_mcp_servers(config.get("mcp_servers"))
-    services = RouterServices(providers, env, mcp_servers=mcp_specs)
+    gate_mode, idempotency_guard, microcompact, offload_dir = parse_router_options(
+        config, default_state_dir=env.state_dir
+    )
+    services = RouterServices(
+        providers,
+        env,
+        mcp_servers=mcp_specs,
+        gate_mode=gate_mode,
+        idempotency_guard=idempotency_guard,
+        microcompact=microcompact,
+        offload_dir=offload_dir,
+    )
     return ToolsRouterPlugin(
         services,
         load_contributions(

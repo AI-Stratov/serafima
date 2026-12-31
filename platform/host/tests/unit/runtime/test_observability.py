@@ -87,6 +87,8 @@ def test_trace_redacts_secrets_keeps_model_metrics_and_exports_jsonl_otlp(
             "prompt_tokens": 120,
             "completion_tokens": 30,
             "total_tokens": 150,
+            "cached_prompt_tokens": 0,
+            "reasoning_tokens": 0,
         }
 
         jsonl_path = tmp_path / "trace.jsonl"

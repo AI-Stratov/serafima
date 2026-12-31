@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import Counter, defaultdict
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -61,6 +62,11 @@ def summarize_metrics(
     prompt_tokens = 0
     completion_tokens = 0
     total_tokens = 0
+    cached_prompt_tokens = 0
+    reasoning_tokens = 0
+    reasoning_seen_count = 0
+    valid_completions = 0
+    finish_reasons: Counter[str] = Counter()
     model_events = 0
 
     for call in calls:
@@ -99,6 +105,13 @@ def summarize_metrics(
             payload.get("error_code"), str
         ):
             errors_by_code[payload["error_code"]] += 1
+        elif event.get("kind") == "model.response":
+            valid_completions += 1
+        if payload.get("reasoning_seen") is True:
+            reasoning_seen_count += 1
+        finish_reason = payload.get("finish_reason")
+        if isinstance(finish_reason, str) and finish_reason:
+            finish_reasons[finish_reason] += 1
         usage = payload.get("usage")
         if isinstance(usage, dict):
             if isinstance(usage.get("prompt_tokens"), int):
@@ -107,6 +120,10 @@ def summarize_metrics(
                 completion_tokens += usage["completion_tokens"]
             if isinstance(usage.get("total_tokens"), int):
                 total_tokens += usage["total_tokens"]
+            if isinstance(usage.get("cached_prompt_tokens"), int):
+                cached_prompt_tokens += usage["cached_prompt_tokens"]
+            if isinstance(usage.get("reasoning_tokens"), int):
+                reasoning_tokens += usage["reasoning_tokens"]
 
     latency_summary: dict[str, dict[str, float | int]] = {}
     for contract, vals in sorted(latencies_by_contract.items()):
@@ -128,10 +145,15 @@ def summarize_metrics(
             else 0.0
         ),
         "model_events": model_events,
+        "reasoning_seen_count": reasoning_seen_count,
+        "finish_reasons": dict(sorted(finish_reasons.items())),
+        "vcr": (round(valid_completions / model_events, 4) if model_events else 0.0),
         "tokens": {
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
             "total_tokens": total_tokens,
+            "cached_prompt_tokens": cached_prompt_tokens,
+            "reasoning_tokens": reasoning_tokens,
         },
         "errors_by_code": dict(sorted(errors_by_code.items())),
         "latency_by_contract": latency_summary,
@@ -256,3 +278,113 @@ def export_otlp_json(
         json.dumps(otlp, ensure_ascii=False, indent=2), encoding="utf-8"
     )
     return otlp
+
+
+def export_benchmark_traces(
+    store: TraceStore,
+    output_dir: Path,
+    *,
+    epoch: str | None = None,
+    trajectory_steps: Sequence[dict[str, object]] | None = None,
+) -> dict[str, int]:
+    """Export separate transactions.jsonl and trajectory.jsonl artifacts for benchmarks."""
+    calls = _filter_epoch(store.read_calls(), epoch)
+    events = _filter_epoch(store.read_events(), epoch)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    tx_path = output_dir / "transactions.jsonl"
+    traj_path = output_dir / "trajectory.jsonl"
+
+    tx_count = 0
+    with tx_path.open("w", encoding="utf-8") as stream:
+        for event in events:
+            if event.get("kind") not in ("model.response", "model.failure"):
+                continue
+            payload_raw = event.get("payload")
+            payload: dict[str, object] = {}
+            if isinstance(payload_raw, str):
+                try:
+                    parsed = json.loads(payload_raw)
+                    if isinstance(parsed, dict):
+                        payload = parsed
+                except ValueError:
+                    payload = {}
+            usage = (
+                payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
+            )
+            record = {
+                "ts": event.get("at"),
+                "epoch": event.get("epoch"),
+                "run_id": event.get("run_id"),
+                "kind": event.get("kind"),
+                "status": payload.get("status"),
+                "requested_alias": payload.get("requested_alias"),
+                "observed_model": payload.get("observed_model"),
+                "finish_reason": payload.get("finish_reason"),
+                "provider_finish_reason": payload.get("provider_finish_reason"),
+                "reasoning_seen": payload.get("reasoning_seen"),
+                "stream_complete": payload.get("stream_complete"),
+                "discarded_partial_calls": payload.get("discarded_partial_calls"),
+                "prompt_tokens": (
+                    usage.get("prompt_tokens") if isinstance(usage, dict) else None
+                ),
+                "completion_tokens": (
+                    usage.get("completion_tokens") if isinstance(usage, dict) else None
+                ),
+                "cached_prompt_tokens": (
+                    usage.get("cached_prompt_tokens")
+                    if isinstance(usage, dict)
+                    else None
+                ),
+                "reasoning_tokens": (
+                    usage.get("reasoning_tokens") if isinstance(usage, dict) else None
+                ),
+                "wall_ms": payload.get("total_ms"),
+                "error_code": payload.get("error_code"),
+            }
+            stream.write(json.dumps(record, ensure_ascii=False) + "\n")
+            tx_count += 1
+
+    traj_count = 0
+    with traj_path.open("w", encoding="utf-8") as stream:
+        if trajectory_steps is not None:
+            for step in trajectory_steps:
+                stream.write(json.dumps(step, ensure_ascii=False) + "\n")
+                traj_count += 1
+        else:
+            for call in calls:
+                err_raw = call.get("error")
+                err_code: str | None = None
+                exec_state: str | None = None
+                if isinstance(err_raw, str) and err_raw:
+                    try:
+                        err_obj = json.loads(err_raw)
+                        if isinstance(err_obj, dict):
+                            if isinstance(err_obj.get("code"), str):
+                                err_code = err_obj["code"]
+                            details = err_obj.get("details")
+                            if isinstance(details, dict) and isinstance(
+                                details.get("execution_state"), str
+                            ):
+                                exec_state = details["execution_state"]
+                    except ValueError:
+                        err_code = "unknown"
+                step = {
+                    "ts": call.get("started_at"),
+                    "finished_at": call.get("finished_at"),
+                    "duration_ms": _duration_ms(
+                        call.get("started_at"), call.get("finished_at")
+                    ),
+                    "epoch": call.get("epoch"),
+                    "run_id": call.get("run_id"),
+                    "contract": call.get("contract"),
+                    "provider": call.get("provider"),
+                    "state": call.get("state"),
+                    "error_code": err_code,
+                    "execution_state": exec_state,
+                    "input": call.get("input"),
+                    "result": call.get("result"),
+                }
+                stream.write(json.dumps(step, ensure_ascii=False) + "\n")
+                traj_count += 1
+
+    return {"transactions": tx_count, "trajectory": traj_count}

@@ -150,8 +150,12 @@ FULL_PLUGIN_PACKAGES=(
 )
 
 PRODUCT_SRCS=(
+  benchmark/__init__.py
+  benchmark/workspace_mcp.py
   composition/_types.py
+  composition/benchmark_oneshot.py
   composition/personal_assistant.py
+  run_oneshot.py
   serve_personal_assistant.py
   settings.py
   ops/_demo_transport.py
@@ -199,7 +203,7 @@ if [[ "${MODE}" == "pkg" ]]; then
     (cd "${ROOT}/platform/host/src/backend" && "${MYPY}" --config-file pyproject.toml .)
     (cd "${ROOT}/platform/host/src/backend" && run_flake8 "${FLAKE8_SPEC}" .)
   elif [[ "${PKG_TARGET}" == "product" ]]; then
-    (cd "${ROOT}/product" && "${PY}" -m pytest tests/test_architecture_invariants.py tests/test_chaos_proxy.py tests/test_eval_benches.py tests/test_memory_baseline.py tests/test_settings.py tests/test_personal_assistant_composition.py)
+    (cd "${ROOT}/product" && "${PY}" -m pytest tests/test_architecture_invariants.py tests/test_benchmark_oneshot.py tests/test_chaos_proxy.py tests/test_eval_benches.py tests/test_memory_baseline.py tests/test_settings.py tests/test_personal_assistant_composition.py)
     (cd "${ROOT}/product" && "${MYPY}" --config-file pyproject.toml "${PRODUCT_SRCS[@]}")
     (cd "${ROOT}/product" && run_flake8 "${FLAKE8_SPEC}" "${PRODUCT_SRCS[@]}")
   else
@@ -225,6 +229,7 @@ echo "=== 2. Архитектурные инварианты, композици
   cd "${ROOT}/product"
   "${PY}" -m pytest \
     tests/test_architecture_invariants.py \
+    tests/test_benchmark_oneshot.py \
     tests/test_chaos_proxy.py \
     tests/test_eval_benches.py \
     tests/test_memory_baseline.py \

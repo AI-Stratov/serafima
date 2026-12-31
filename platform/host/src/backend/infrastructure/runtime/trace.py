@@ -108,6 +108,7 @@ _SAFE_MODEL_METRIC_KEYS = frozenset(
         "requested_alias",
         "observed_model",
         "finish_reason",
+        "provider_finish_reason",
         "usage",
         "total_ms",
         "request_elapsed_ms",
@@ -116,9 +117,13 @@ _SAFE_MODEL_METRIC_KEYS = frozenset(
         "queue_wait_ms",
         "response_bytes",
         "stream_complete",
+        "reasoning_seen",
+        "discarded_partial_calls",
+        "http_attempt_started",
         "error_code",
     }
 )
+_SAFE_ERROR_DETAIL_KEYS = ("phase", "status", "error_kind", "execution_state")
 
 
 def _sanitize_event_payload(kind: str, payload: str) -> str:
@@ -144,11 +149,17 @@ def _redact_error(error: str | None) -> str | None:
     except ValueError:
         return REDACTED_JSON
     if isinstance(parsed, dict) and isinstance(parsed.get("code"), str):
-        return json.dumps(
-            {"code": parsed["code"], "redacted": True},
-            ensure_ascii=False,
-            separators=(",", ":"),
-        )
+        out: dict[str, object] = {"code": parsed["code"], "redacted": True}
+        raw_details = parsed.get("details")
+        if isinstance(raw_details, dict):
+            safe_details = {
+                key: raw_details[key]
+                for key in _SAFE_ERROR_DETAIL_KEYS
+                if key in raw_details
+            }
+            if safe_details:
+                out["details"] = safe_details
+        return json.dumps(out, ensure_ascii=False, separators=(",", ":"))
     return REDACTED_JSON
 
 

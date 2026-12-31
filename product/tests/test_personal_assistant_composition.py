@@ -222,8 +222,9 @@ async def test_serve_personal_assistant_separates_bearer_and_fails_fast(
     captured: dict = {}
 
     class FakeRuntime:
-        def __init__(self, *, profile, data_dir):
+        def __init__(self, *, profile, data_dir, trace_db_path=None):
             captured["profile"] = profile
+            captured["trace_db_path"] = trace_db_path
             self.fatal_cause = "simulated core crash"
 
         async def start(self):
@@ -708,8 +709,9 @@ async def test_serve_personal_assistant_overlay_extension_point(
     captured: dict = {}
 
     class FakeRuntime:
-        def __init__(self, *, profile, data_dir):
+        def __init__(self, *, profile, data_dir, trace_db_path=None):
             captured["profile"] = profile
+            captured["trace_db_path"] = trace_db_path
             self.fatal_cause = "stop-after-start"
 
         async def start(self):

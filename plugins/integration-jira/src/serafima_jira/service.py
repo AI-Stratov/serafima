@@ -190,17 +190,14 @@ class JiraService:
             if self._company_context is not None
             else None
         )
-        critic = self._action_gate_critic
         rewriter = self._action_gate_rewriter
-        if self._critic_model is not None and (critic is None or rewriter is None):
+        if self._critic_model is not None and rewriter is None:
             model_helper = ModelCriticAndRewriter(
                 ModelClient(self._critic_model),
                 max_output_tokens=1024,
                 max_body_chars=2000,
                 critic_system_prompt=_JIRA_CRITIC_SYSTEM_PROMPT,
             )
-            if critic is None:
-                critic = model_helper.critique
             if rewriter is None:
                 rewriter = model_helper.rewrite
         return ActionGateEngine(
@@ -208,7 +205,7 @@ class JiraService:
             self._config.action_gate,
             receipt_store=PrefixedActionReceiptStore(self._store, "comment:"),
             context_resolver=resolver,
-            critic=critic,
+            critic=None,
             rewriter=rewriter,
             now_fn=self._now_fn,
         )

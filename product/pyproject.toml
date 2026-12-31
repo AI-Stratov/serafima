@@ -6,6 +6,9 @@ authors = [{ name = "Serafima maintainers", email = "maintainers@example.org" }]
 requires-python = ">=3.13,<3.14"
 dependencies = ["serafima-plugin-api>=0.1.1,<0.2"]
 
+[project.scripts]
+serafima-run = "run_oneshot:main"
+
 [tool.poetry.dependencies]
 serafima-plugin-api = { path = "../platform/sdk/packages/plugin-api", develop = true }
 

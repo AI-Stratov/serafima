@@ -83,12 +83,22 @@ def prepare_agent_catalog(
     )
     prepared = copy_history(messages)
     if unavailable:
-        if prepared and prepared[0]["role"] == "system":
-            prepared[0]["content"] = (
-                cast(str, prepared[0]["content"]) + "\n\n" + UNAVAILABLE_NOTICE
+        last_user_idx = next(
+            (
+                idx
+                for idx in range(len(prepared) - 1, -1, -1)
+                if prepared[idx]["role"] == "user"
+            ),
+            None,
+        )
+        if last_user_idx is not None:
+            prepared[last_user_idx]["content"] = (
+                cast(str, prepared[last_user_idx]["content"])
+                + "\n\n"
+                + UNAVAILABLE_NOTICE
             )
         else:
-            prepared.insert(0, {"role": "system", "content": UNAVAILABLE_NOTICE})
+            prepared.append({"role": "user", "content": UNAVAILABLE_NOTICE})
     names: list[str] = []
     seen: set[str] = set()
     for spec in tools:
@@ -137,7 +147,43 @@ def unavailable_tool_result() -> JsonObject:
         "status": "error",
         "code": "unavailable",
         "message": "Возможность временно недоступна",
+        "execution_state": "rejected_before_execution",
     }
+
+
+def taint_tracking_enabled(envelope: JsonObject | None) -> bool:
+    if not isinstance(envelope, dict):
+        return False
+    return any(key in envelope for key in ("trusted_intent", "taint", "track_taint"))
+
+
+def initial_taint_sources(envelope: JsonObject | None) -> list[str]:
+    if not isinstance(envelope, dict):
+        return []
+    raw_taint = envelope.get("taint")
+    if isinstance(raw_taint, dict):
+        raw_sources = raw_taint.get("sources")
+        if isinstance(raw_sources, list):
+            return [
+                item for item in raw_sources if isinstance(item, str) and item.strip()
+            ]
+    return []
+
+
+def with_taint(
+    envelope: JsonObject | None, taint_sources: list[str]
+) -> JsonObject | None:
+    if envelope is None:
+        return None
+    if not taint_sources or not taint_tracking_enabled(envelope):
+        return json_copy(envelope)
+    updated = json_copy(envelope)
+    updated["taint"] = {
+        "tainted": True,
+        "sources": list(taint_sources),
+        "min_trust_tier": "untrusted_ext",
+    }
+    return updated
 
 
 def finalize_execute_output(

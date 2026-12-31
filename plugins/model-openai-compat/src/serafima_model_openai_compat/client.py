@@ -148,6 +148,10 @@ class OpenAICompatClient:
                     payload,
                     model_alias=config.model_alias,
                     max_request_bytes=config.max_request_bytes,
+                    reasoning_echo=config.reasoning_echo,
+                    reasoning_wire_field=config.reasoning_wire_field,
+                    include_stream_usage=config.include_stream_usage,
+                    temperature=config.temperature,
                 )
                 diag.wire_body = wire.body
                 diag.request_sha256 = wire.sha256
@@ -162,6 +166,10 @@ class OpenAICompatClient:
                 }
                 if "tools" in wire.body:
                     sdk_kwargs["tools"] = wire.body["tools"]
+                if "stream_options" in wire.body:
+                    sdk_kwargs["stream_options"] = wire.body["stream_options"]
+                if "temperature" in wire.body:
+                    sdk_kwargs["temperature"] = wire.body["temperature"]
                 async with self._semaphore:
                     acquired = True
                     diag.queue_wait_ms = _ms(time.monotonic() - started)
@@ -251,6 +259,7 @@ class OpenAICompatClient:
         diag.system_fingerprint = result.system_fingerprint
         diag.usage = result.usage
         diag.finish_reason = cast(str, result.output["finish_reason"])
+        diag.provider_finish_reason = result.provider_finish_reason
         diag.reasoning_seen = result.reasoning_seen
         diag.discarded_partial_calls = result.discarded_partial_calls
         _durations(diag, started, send_started)

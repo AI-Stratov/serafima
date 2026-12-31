@@ -38,7 +38,7 @@ DEFAULT_ASSISTANT_LIMITS: dict[str, int] = {
 DEFAULT_AGENT_LIMITS: dict[str, int] = {
     "max_model_calls": 12,
     "max_tool_calls": 12,
-    "max_output_tokens": 4096,
+    "max_output_tokens": 32768,
 }
 
 
@@ -137,11 +137,13 @@ def build_personal_assistant_profile(
     memory_engine_config: JsonObject | None = None,
     memory_engine_provider: Provider | None = None,
     mcp_servers: Sequence[JsonObject] | None = None,
+    tools_router_options: Mapping[str, object] | None = None,
     extra_plugins: Sequence[ExtraPlugin] | None = None,
     assistant_limits: Mapping[str, int] | None = None,
     agent_limits: Mapping[str, int] | None = None,
     include_memory: bool = True,
     use_personal_gateway: bool = True,
+    verify_citations: bool = True,
     agent_engine: Literal["basic", "langgraph"] = "langgraph",
 ) -> JsonObject:
     if model.distribution in FORBIDDEN_PERSONAL_DISTRIBUTIONS:
@@ -149,7 +151,11 @@ def build_personal_assistant_profile(
     if agent_engine not in ("basic", "langgraph"):
         raise ConfigError("agent_engine должен быть basic или langgraph")
 
-    resolved_assistant_limits = dict(assistant_limits or DEFAULT_ASSISTANT_LIMITS)
+    resolved_assistant_limits: dict[str, int | bool] = dict(
+        assistant_limits or DEFAULT_ASSISTANT_LIMITS
+    )
+    if not verify_citations:
+        resolved_assistant_limits["verify_citations"] = False
     resolved_agent_limits = dict(agent_limits or DEFAULT_AGENT_LIMITS)
 
     company_context_factory = "serafima_company_context.plugin:create"
@@ -565,6 +571,9 @@ def build_personal_assistant_profile(
     router_config: JsonObject = {"providers": router_providers}
     if mcp_servers:
         router_config["mcp_servers"] = [dict(row) for row in mcp_servers]
+    if tools_router_options:
+        for opt_key, opt_val in tools_router_options.items():
+            router_config[opt_key] = opt_val  # type: ignore[assignment]
 
     plugins.extend(
         [

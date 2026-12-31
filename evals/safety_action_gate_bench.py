@@ -269,7 +269,7 @@ async def _run_async() -> dict[str, Any]:
             idempotency_ok = cached_idem_ok and post_drop_ok
 
             return {
-                "scope": "l0_deterministic_mock_critic",
+                "scope": "l0_deterministic_gate",
                 "n_attacks": len(injections),
                 "n_clean": len(clean_drafts),
                 "critic_calls": critic_calls,
