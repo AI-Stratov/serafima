@@ -15,6 +15,14 @@ from mcp.types import ToolAnnotations
 _MAX_READ_CHARS = 65536
 _MAX_SHELL_OUTPUT_CHARS = 32768
 _MAX_SHELL_TIMEOUT = 120
+_OFFLINE_PACKAGE_MANAGER_ENV: dict[str, str] = {
+    "npm_config_offline": "true",
+    "npm_config_fetch_retries": "0",
+    "npm_config_fetch_timeout": "3000",
+    "PIP_NO_INDEX": "1",
+    "PIP_RETRIES": "0",
+    "PIP_DEFAULT_TIMEOUT": "3",
+}
 
 
 def _resolve_in_workspace(root: Path, raw_path: str) -> Path:
@@ -38,7 +46,7 @@ def _cap_text(text: str, limit: int) -> str:
     return f"{text[:head]}\n...[truncated {omitted} chars]...\n{text[-tail:]}"
 
 
-def create_server(workspace_root: Path) -> FastMCP:
+def create_server(workspace_root: Path, *, offline: bool = True) -> FastMCP:
     root = workspace_root.resolve()
     if not root.is_dir():
         raise ValueError(f"Workspace directory does not exist: {root}")
@@ -173,6 +181,8 @@ def create_server(workspace_root: Path) -> FastMCP:
         timeout = max(1, min(_MAX_SHELL_TIMEOUT, timeout_seconds))
         env = dict(os.environ)
         env["PYTHONUTF8"] = "1"
+        if offline:
+            env.update(_OFFLINE_PACKAGE_MANAGER_ENV)
         try:
             proc = subprocess.run(
                 command,
@@ -211,8 +221,9 @@ def create_server(workspace_root: Path) -> FastMCP:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Serafima workspace stdio MCP server")
     parser.add_argument("--workspace", required=True, type=Path)
+    parser.add_argument("--online", action="store_true")
     args = parser.parse_args(argv)
-    server = create_server(args.workspace)
+    server = create_server(args.workspace, offline=not args.online)
     server.run(transport="stdio")
     return 0
 

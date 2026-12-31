@@ -32,7 +32,7 @@ from serafima_plugin_sdk.intent_ledger import (
 )
 
 from .idempotency import ToolIdempotencyGuard, make_tool_intent_key
-from .mcp_adapter import McpClient, McpServerSpec
+from .mcp_adapter import McpClient, McpServerSpec, has_file_read_tool
 
 ALIAS_RE = re.compile(r"[a-z][a-z0-9_]*\Z")
 SECONDS = 1.0
@@ -229,6 +229,15 @@ class RouterServices:
             "area_id": current["area_id"],
         }
 
+    def _has_file_read_capability(self) -> bool:
+        active_names: list[str] = []
+        for row in self.providers:
+            active_names.extend(row.names)
+        for tool_name, mcp_client in self._mcp_routes.items():
+            if mcp_client.spec.transport == "stdio":
+                active_names.append(tool_name)
+        return has_file_read_tool(active_names)
+
     async def list(self, payload: JsonObject, context: CallContext) -> JsonObject:
         try:
             request = json_copy(validate_list_v1_input(payload, "input"))
@@ -360,6 +369,9 @@ class RouterServices:
                 }
             )
         self._mcp_routes = merged_routes
+        file_read_available = self._has_file_read_capability()
+        for mcp_client in self._mcp_clients:
+            mcp_client.set_file_read_available(file_read_available)
 
         output: JsonObject = {
             "tools": cast(list, tools),
@@ -481,7 +493,14 @@ class RouterServices:
                         "message": "Identical mutating tool call is already in flight.",
                     }
             try:
-                result = await mcp_client.call_tool(name, arguments)
+                if isinstance(mcp_client, McpClient):
+                    result = await mcp_client.call_tool(
+                        name,
+                        arguments,
+                        allow_file_offload_hint=self._has_file_read_capability(),
+                    )
+                else:
+                    result = await mcp_client.call_tool(name, arguments)
                 copied = json_copy(result)
             except ValueError as exc:
                 if intent_key is not None and self._guard is not None:

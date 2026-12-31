@@ -157,3 +157,80 @@ def test_request_echoes_reasoning_field_and_optional_params() -> None:
     evt = response_event(diag)
     assert evt["provider_finish_reason"] == "end_turn"
     assert evt["reasoning_seen"] is True
+
+
+def test_reasoning_seen_from_chunks_when_gateway_reports_zero_usage_counters() -> None:
+    assembler = ResponseAssembler()
+    assembler.feed(
+        json.dumps(
+            {
+                "model": "glm-max",
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {
+                            "role": "assistant",
+                            "reasoning_content": "internal chain",
+                        },
+                        "finish_reason": None,
+                    }
+                ],
+            }
+        )
+    )
+    assembler.feed(
+        json.dumps(
+            {
+                "model": "glm-max",
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {"content": "answer"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 20,
+                    "completion_tokens": 12,
+                    "total_tokens": 32,
+                    "prompt_tokens_details": {"cached_tokens": 0},
+                    "completion_tokens_details": {"reasoning_tokens": 0},
+                },
+            }
+        )
+    )
+    assembler.feed("[DONE]")
+    sse_res = assembler.finish()
+    assert sse_res.reasoning_seen is True
+    assert sse_res.usage is not None
+    assert sse_res.usage["reasoning_tokens"] == 0
+    assert sse_res.usage["cached_prompt_tokens"] == 0
+
+    raw_json = json.dumps(
+        {
+            "model": "glm-max",
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {
+                        "role": "assistant",
+                        "reasoning_content": "json chain",
+                        "content": "answer",
+                    },
+                    "finish_reason": "stop",
+                }
+            ],
+            "usage": {
+                "prompt_tokens": 20,
+                "completion_tokens": 12,
+                "total_tokens": 32,
+                "prompt_tokens_details": {"cached_tokens": 0},
+                "completion_tokens_details": {"reasoning_tokens": 0},
+            },
+        }
+    ).encode("utf-8")
+    json_res = assemble_json_completion(raw_json)
+    assert json_res.reasoning_seen is True
+    assert json_res.usage is not None
+    assert json_res.usage["reasoning_tokens"] == 0
+    assert json_res.usage["cached_prompt_tokens"] == 0

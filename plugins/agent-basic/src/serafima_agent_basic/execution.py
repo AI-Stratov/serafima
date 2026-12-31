@@ -15,11 +15,13 @@ from serafima_plugin_sdk.agent_runtime import (
     finalize_execute_output,
     history_call_ids,
     initial_taint_sources,
+    invalid_tool_arguments_result,
     preflight_tool_batch,
     prepare_agent_catalog,
     taint_tracking_enabled,
     tool_result_json,
     unavailable_tool_result,
+    unknown_tool_result,
     with_taint,
 )
 
@@ -103,8 +105,14 @@ class AvailableExecutionService:
             )
             messages.append(message)
             for item in batch:
-                if item["name"] in unavailable:
+                name = cast(str, item["name"])
+                args_error = item.get("arguments_error")
+                if isinstance(args_error, str) and args_error:
+                    result = invalid_tool_arguments_result(name, args_error)
+                elif name in unavailable:
                     result = unavailable_tool_result()
+                elif name not in names:
+                    result = unknown_tool_result(name, sorted(names - unavailable))
                 else:
                     call_env = (
                         with_taint(envelope, taint_sources)
@@ -112,7 +120,7 @@ class AvailableExecutionService:
                         else _copy(envelope)
                     )
                     result = await self._tools.call_v1(
-                        cast(str, item["name"]),
+                        name,
                         cast(JsonObject, item["arguments"]),
                         cast(str, item["id"]),
                         call_env,
@@ -121,9 +129,9 @@ class AvailableExecutionService:
                     if (
                         track_taint
                         and result.get("status") == "ok"
-                        and str(item["name"]) not in taint_sources
+                        and name not in taint_sources
                     ):
-                        taint_sources.append(str(item["name"]))
+                        taint_sources.append(name)
                 tool_calls += 1
                 messages.append(
                     {

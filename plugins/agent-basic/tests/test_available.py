@@ -85,10 +85,6 @@ async def test_known_unavailable_result_without_advertising_or_dispatch_and_exha
     "batch,code",
     [
         (
-            [call(name="lookup"), call(call_id="c2", name="foreign")],
-            "model_protocol_error",
-        ),
-        (
             [call(name="lookup"), call(call_id="c2", name="work_report_start")],
             "agent_tool_limit",
         ),
@@ -105,3 +101,55 @@ async def test_whole_batch_refused_before_any_effect(tmp_path, batch, code):
             )
     assert caught.value.code == code
     assert all(kind != "tools.call.v1" for kind, row in services.records)
+
+
+@pytest.mark.asyncio
+async def test_unknown_tool_returns_recoverable_error_result(tmp_path):
+    services = Services(
+        [
+            response(assistant(calls=[call(name="foreign_tool")]), "tool_calls"),
+            response(assistant("Recovered from unknown tool")),
+        ]
+    )
+    async with harness(tmp_path, services) as instance:
+        output = await instance.invoke(
+            "agent.execute.v1",
+            {"messages": history(), "invocation_context": ENVELOPE},
+        )
+    tool_payload = json.loads(output["appended_messages"][1]["content"])
+    assert output["appended_messages"][1]["role"] == "tool"
+    assert tool_payload["status"] == "error"
+    assert tool_payload["code"] == "unknown_tool"
+    assert tool_payload["execution_state"] == "rejected_before_execution"
+    assert "lookup" in tool_payload["message"]
+    assert output["text"] == "Recovered from unknown tool"
+    assert output["model_calls"] == 2 and output["tool_calls"] == 1
+    assert all(kind != "tools.call.v1" for kind, _ in services.records)
+
+
+@pytest.mark.asyncio
+async def test_invalid_tool_arguments_returns_recoverable_error_result(tmp_path):
+    bad_call = {
+        **call(name="lookup"),
+        "arguments": {},
+        "arguments_error": "arguments инструмента не является корректным JSON",
+        "raw_arguments": "{oops",
+    }
+    services = Services(
+        [
+            response(assistant(calls=[bad_call]), "tool_calls"),
+            response(assistant("Recovered from bad args")),
+        ]
+    )
+    async with harness(tmp_path, services) as instance:
+        output = await instance.invoke(
+            "agent.execute.v1",
+            {"messages": history(), "invocation_context": ENVELOPE},
+        )
+    tool_payload = json.loads(output["appended_messages"][1]["content"])
+    assert output["appended_messages"][1]["role"] == "tool"
+    assert tool_payload["status"] == "error"
+    assert tool_payload["code"] == "invalid_tool_arguments"
+    assert tool_payload["execution_state"] == "rejected_before_execution"
+    assert output["text"] == "Recovered from bad args"
+    assert all(kind != "tools.call.v1" for kind, _ in services.records)

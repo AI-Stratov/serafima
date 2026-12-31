@@ -22,11 +22,13 @@ from serafima_plugin_sdk.agent_runtime import (
     finalize_execute_output,
     history_call_ids,
     initial_taint_sources,
+    invalid_tool_arguments_result,
     preflight_tool_batch,
     prepare_agent_catalog,
     taint_tracking_enabled,
     tool_result_json,
     unavailable_tool_result,
+    unknown_tool_result,
     with_taint,
 )
 
@@ -201,11 +203,14 @@ class LangGraphAgentService:
 
         async def hitl_gate(state: _GraphState) -> dict[str, Any]:
             guarded = set(state.get("interrupt_before_tools") or [])
+            known_names = set(state.get("tool_names", []))
             batch = state.get("pending_batch", [])
             flagged = [
                 cast(str, item["name"])
                 for item in batch
                 if cast(str, item["name"]) in guarded
+                and cast(str, item["name"]) in known_names
+                and not item.get("arguments_error")
             ]
             if not flagged:
                 return {"approved_decision": {"approved": True}}
@@ -228,6 +233,7 @@ class LangGraphAgentService:
         async def execute_tools(state: _GraphState) -> dict[str, Any]:
             ctx = self._call_context_for(state)
             envelope = state.get("invocation_context")
+            known_names = set(state.get("tool_names", []))
             unavailable = set(state.get("unavailable_tools", []))
             batch = state.get("pending_batch", [])
             decision = state.get("approved_decision")
@@ -243,14 +249,21 @@ class LangGraphAgentService:
             taint_sources = initial_taint_sources(envelope)
             for item in batch:
                 name = cast(str, item["name"])
-                if not approved:
-                    result: JsonObject = {
+                args_error = item.get("arguments_error")
+                if isinstance(args_error, str) and args_error:
+                    result: JsonObject = invalid_tool_arguments_result(name, args_error)
+                elif not approved:
+                    result = {
                         "status": "error",
                         "code": "hitl_denied",
                         "message": reason,
                     }
                 elif name in unavailable:
                     result = unavailable_tool_result()
+                elif name not in known_names:
+                    result = unknown_tool_result(
+                        name, sorted(known_names - unavailable)
+                    )
                 else:
                     call_env = (
                         with_taint(envelope, taint_sources)

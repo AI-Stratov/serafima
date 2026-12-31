@@ -73,15 +73,86 @@ def test_mcp_microcompact_offloads_large_output_with_head_tail(tmp_path: Path) -
         ),
         offload_dir=offload_dir,
         microcompact=True,
+        file_read_available=True,
     )
     big = "HEAD-" + ("X" * 15000) + "-TAIL"
     formatted = client._format_output(big)
     assert formatted.startswith("HEAD-")
     assert formatted.endswith("-TAIL")
     assert "microcompact:" in formatted
+    assert "full output saved to" in formatted
     saved_files = list(offload_dir.glob("*.txt"))
     assert len(saved_files) == 1
     assert saved_files[0].read_text(encoding="utf-8") == big
+    assert str(saved_files[0]) in formatted
+
+
+def test_mcp_microcompact_hides_file_path_without_file_read_capability(
+    tmp_path: Path,
+) -> None:
+    offload_dir = tmp_path / "tool-outputs"
+    client = McpClient(
+        McpServerSpec(
+            alias="api",
+            transport="http",
+            url="http://127.0.0.1:9000/mcp",
+        ),
+        offload_dir=offload_dir,
+        microcompact=True,
+        file_read_available=False,
+    )
+    big = "HEAD-" + ("Y" * 15000) + "-TAIL"
+    formatted = client._format_output(big)
+    assert formatted.startswith("HEAD-")
+    assert formatted.endswith("-TAIL")
+    assert "microcompact:" in formatted
+    assert "paginate" in formatted
+    assert str(offload_dir) not in formatted
+    assert "saved to" not in formatted.lower()
+    assert "file" not in formatted.lower()
+    assert ".txt" not in formatted.lower()
+
+
+@pytest.mark.asyncio
+async def test_mcp_call_tool_avoids_duplicating_structured_content() -> None:
+    from mcp.types import CallToolResult, TextContent
+
+    client = McpClient(
+        McpServerSpec(
+            alias="suite",
+            transport="http",
+            url="http://127.0.0.1:9000/mcp",
+        ),
+        microcompact=True,
+    )
+    payload_text = '{"ok":true,"items":[1,2]}'
+    fake_result = CallToolResult(
+        content=[TextContent(type="text", text=payload_text)],
+        structuredContent={"ok": True, "items": [1, 2]},
+    )
+
+    async def fake_request(op: str, payload: object) -> CallToolResult:
+        assert op == "call_tool"
+        return fake_result
+
+    client._request_locked = fake_request  # type: ignore[method-assign]
+    res = await client.call_tool("fetch_items", {})
+    assert res == {"status": "ok", "content": payload_text}
+    assert "structuredContent" not in str(res["content"])
+    assert '\\"ok\\"' not in str(res["content"])
+
+    fallback_result = CallToolResult(
+        content=[],
+        structuredContent={"ok": True, "items": [3]},
+    )
+
+    async def fake_fallback(op: str, payload: object) -> CallToolResult:
+        assert op == "call_tool"
+        return fallback_result
+
+    client._request_locked = fake_fallback  # type: ignore[method-assign]
+    res_fb = await client.call_tool("fetch_items", {})
+    assert res_fb == {"status": "ok", "content": '{"ok":true,"items":[3]}'}
 
 
 @pytest.mark.asyncio

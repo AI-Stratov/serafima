@@ -352,3 +352,73 @@ async def test_hitl_resume_fails_closed_on_missing_or_non_bool_approved(
         )
         assert denied["status"] == "completed"
         assert executed == []
+
+
+@pytest.mark.asyncio
+async def test_unknown_tool_and_invalid_args_are_recoverable(tmp_path: Path) -> None:
+    import json
+
+    step = 0
+    dispatched: list[str] = []
+
+    async def model_stub(ref, payload, context):
+        nonlocal step
+        step += 1
+        if step == 1:
+            return {
+                "message": {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {"id": "u1", "name": "nonexistent_tool", "arguments": {}},
+                        {
+                            "id": "b1",
+                            "name": "repo_lookup",
+                            "arguments": {},
+                            "arguments_error": "arguments инструмента не является корректным JSON",
+                            "raw_arguments": "{bad",
+                        },
+                    ],
+                },
+                "finish_reason": "tool_calls",
+            }
+        return {
+            "message": {
+                "role": "assistant",
+                "content": "Recovered",
+                "tool_calls": [],
+            },
+            "finish_reason": "stop",
+        }
+
+    async def tool_stub(ref, payload, context):
+        dispatched.append(payload["name"])
+        return {"status": "ok", "content": "{}"}
+
+    stubs = {
+        "model": model_stub,
+        "tools_list": _tools_list_stub(True),
+        "tools_call": tool_stub,
+    }
+    async with PluginHarness(
+        create, LIMITS, "agent", tmp_path / "state-rec", ARTIFACT, stubs=stubs
+    ) as harness:
+        out = await harness.invoke(
+            "agent.execute.v1",
+            {
+                "messages": [
+                    {"role": "system", "content": "Ты ассистент."},
+                    {"role": "user", "content": "Проверь"},
+                ],
+                "invocation_context": None,
+            },
+            CallContext("run-rec", "c1", None),
+        )
+    assert out["text"] == "Recovered"
+    assert dispatched == []
+    first_tool = json.loads(out["appended_messages"][1]["content"])
+    second_tool = json.loads(out["appended_messages"][2]["content"])
+    assert first_tool["code"] == "unknown_tool"
+    assert first_tool["execution_state"] == "rejected_before_execution"
+    assert second_tool["code"] == "invalid_tool_arguments"
+    assert second_tool["execution_state"] == "rejected_before_execution"

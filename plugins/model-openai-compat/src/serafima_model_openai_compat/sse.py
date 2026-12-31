@@ -131,5 +131,5 @@ class SseFramer:
             )
         data = "\n".join(parts)
         events.append(SseEvent(event=event or "message", data=data))
-        if data == "[DONE]":
+        if data.strip() == "[DONE]":
             self._done = True

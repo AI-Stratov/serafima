@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import math
 import os
 import shutil
 import sys
@@ -30,6 +31,7 @@ from serafima_plugin_sdk.intent_ledger import (  # noqa: E402
 from composition._types import Provider  # noqa: E402
 from composition.benchmark_oneshot import (  # noqa: E402
     BENCHMARK_SYSTEM_PROMPT,
+    DEFAULT_BENCHMARK_AGENT_LIMITS,
     build_benchmark_profile,
 )
 from infrastructure.runtime.profile import build_profile  # noqa: E402
@@ -81,16 +83,24 @@ def _resolve_prompt(args: argparse.Namespace) -> str:
     )
 
 
+def _read_json_arg_or_file(raw: str) -> str:
+    if raw.lstrip().startswith(("{", "[")):
+        return raw
+    candidate = Path(raw)
+    try:
+        is_file = candidate.is_file()
+    except OSError:
+        is_file = False
+    return candidate.read_text(encoding="utf-8") if is_file else raw
+
+
 def _resolve_mcp_servers(
     args: argparse.Namespace, workspace: Path | None
 ) -> list[JsonObject]:
     servers: list[JsonObject] = []
-    raw_cfg = args.mcp_config or _first_env(
-        "HARNESSBENCH_CONFIG", "SERAFIMA_MCP_SERVERS_JSON"
-    )
-    if raw_cfg:
-        candidate = Path(raw_cfg)
-        text = candidate.read_text(encoding="utf-8") if candidate.is_file() else raw_cfg
+    explicit_cfg = args.mcp_config
+    if explicit_cfg:
+        text = _read_json_arg_or_file(explicit_cfg)
         try:
             parsed = json.loads(text)
         except ValueError as exc:
@@ -102,6 +112,26 @@ def _resolve_mcp_servers(
         ):
             raise ConfigError("mcp-config должен быть JSON-массивом объектов")
         servers.extend(parsed)
+    else:
+        for env_name in ("HARNESSBENCH_CONFIG", "SERAFIMA_MCP_SERVERS_JSON"):
+            raw_cfg = os.environ.get(env_name, "").strip()
+            if not raw_cfg:
+                continue
+            text = _read_json_arg_or_file(raw_cfg)
+            try:
+                parsed = json.loads(text)
+            except ValueError as exc:
+                raise ConfigError("Некорректный JSON в mcp-config") from exc
+            if isinstance(parsed, dict):
+                if "mcp_servers" not in parsed:
+                    continue
+                parsed = parsed["mcp_servers"]
+            if not isinstance(parsed, list) or not all(
+                isinstance(item, dict) for item in parsed
+            ):
+                raise ConfigError("mcp-config должен быть JSON-массивом объектов")
+            servers.extend(parsed)
+            break
     if args.workspace_mcp:
         if workspace is None:
             raise ConfigError(
@@ -191,10 +221,26 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--workspace-mcp", action="store_true")
     parser.add_argument("--engine", choices=("langgraph", "basic"), default="langgraph")
     parser.add_argument("--with-memory", action="store_true")
-    parser.add_argument("--max-model-calls", type=int, default=40)
-    parser.add_argument("--max-tool-calls", type=int, default=60)
-    parser.add_argument("--max-output-tokens", type=int, default=32768)
-    parser.add_argument("--request-deadline", type=float, default=240.0)
+    parser.add_argument(
+        "--max-model-calls",
+        type=int,
+        default=DEFAULT_BENCHMARK_AGENT_LIMITS["max_model_calls"],
+    )
+    parser.add_argument(
+        "--max-tool-calls",
+        type=int,
+        default=DEFAULT_BENCHMARK_AGENT_LIMITS["max_tool_calls"],
+    )
+    parser.add_argument(
+        "--max-output-tokens",
+        type=int,
+        default=DEFAULT_BENCHMARK_AGENT_LIMITS["max_output_tokens"],
+    )
+    parser.add_argument("--request-deadline", default="900.0")
+    parser.add_argument("--no-request-deadline", action="store_true")
+    parser.add_argument("--read-idle-timeout", type=float, default=None)
+    parser.add_argument("--max-retries", type=int, default=3)
+    parser.add_argument("--no-stream", action="store_true")
     parser.add_argument("--temperature", type=float, default=None)
     parser.add_argument(
         "--gate-mode",
@@ -213,6 +259,77 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-a6-verify-citations", action="store_true")
     parser.add_argument("--system-prompt", default=None)
     return parser
+
+
+def _parse_optional_deadline(raw: str) -> float | None:
+    stripped = raw.strip().lower()
+    if stripped in ("none", "null", "off", "0"):
+        return None
+    try:
+        value = float(stripped)
+    except ValueError as exc:
+        raise ConfigError(
+            "request-deadline должен быть положительным числом или none"
+        ) from exc
+    if not math.isfinite(value) or value <= 0.0:
+        raise ConfigError("request-deadline должен быть положительным числом или none")
+    return value
+
+
+def _build_model_config(
+    args: argparse.Namespace,
+    *,
+    endpoint: str,
+    model_alias: str,
+    cred_env: str | None,
+    ca_file: str | None,
+) -> JsonObject:
+    stream = not bool(args.no_stream)
+    request_deadline = (
+        None
+        if args.no_request_deadline
+        else _parse_optional_deadline(str(args.request_deadline))
+    )
+    if args.read_idle_timeout is not None:
+        read_idle_timeout = float(args.read_idle_timeout)
+    else:
+        env_idle = os.environ.get(
+            "SERAFIMA_MODEL_READ_IDLE_TIMEOUT_SECONDS", ""
+        ).strip()
+        if env_idle:
+            try:
+                read_idle_timeout = float(env_idle)
+            except ValueError as exc:
+                raise ConfigError(
+                    "SERAFIMA_MODEL_READ_IDLE_TIMEOUT_SECONDS должен быть числом"
+                ) from exc
+        else:
+            read_idle_timeout = (
+                max(
+                    180.0,
+                    request_deadline if request_deadline is not None else 900.0,
+                )
+                if not stream
+                else 180.0
+            )
+    return {
+        "endpoint_url": endpoint,
+        "model_alias": model_alias,
+        "credential_env": cred_env,
+        "ca_file": ca_file,
+        "connect_timeout_seconds": 15.0,
+        "read_idle_timeout_seconds": read_idle_timeout,
+        "request_deadline_seconds": request_deadline,
+        "max_concurrent_requests": 2,
+        "max_request_bytes": 4194304,
+        "max_response_bytes": 8388608,
+        "reasoning_echo": not args.no_a1_reasoning_echo,
+        "reasoning_wire_field": args.reasoning_wire_field,
+        "include_stream_usage": stream,
+        "stream": stream,
+        "max_retries": int(args.max_retries),
+        "temperature": args.temperature,
+    }
 
 
 async def _run_async(args: argparse.Namespace) -> int:
@@ -307,22 +424,13 @@ async def _run_async(args: argparse.Namespace) -> int:
     model_provider = Provider(
         "serafima-model-openai-compat",
         "serafima_model_openai_compat.plugin:create",
-        {
-            "endpoint_url": endpoint,
-            "model_alias": model_alias,
-            "credential_env": cred_env,
-            "ca_file": ca_file,
-            "connect_timeout_seconds": 15.0,
-            "read_idle_timeout_seconds": 120.0,
-            "request_deadline_seconds": float(args.request_deadline),
-            "max_concurrent_requests": 2,
-            "max_request_bytes": 4194304,
-            "max_response_bytes": 8388608,
-            "reasoning_echo": not args.no_a1_reasoning_echo,
-            "reasoning_wire_field": args.reasoning_wire_field,
-            "include_stream_usage": True,
-            "temperature": args.temperature,
-        },
+        _build_model_config(
+            args,
+            endpoint=endpoint,
+            model_alias=model_alias,
+            cred_env=cred_env,
+            ca_file=ca_file,
+        ),
     )
     raw_profile = build_benchmark_profile(
         model=model_provider,

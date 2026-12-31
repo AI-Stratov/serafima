@@ -14,11 +14,23 @@ FINISH_REASONS = ("stop", "tool_calls", "length", "filtered", "other")
 def validate_tool_call(value: object, where: str) -> JsonObject:
     if not isinstance(value, dict):
         raise ConfigError(f"{where} должен быть объектом")
-    _exact_keys(value, {"id", "name", "arguments"}, where)
+    required = {"id", "name", "arguments"}
+    allowed = required | {"arguments_error", "raw_arguments"}
+    keys = set(value)
+    missing = sorted(required - keys)
+    unknown = sorted(keys - allowed)
+    if missing:
+        raise ConfigError(f"{where}: отсутствуют поля: {', '.join(missing)}")
+    if unknown:
+        raise ConfigError(f"{where}: неизвестные поля: {', '.join(unknown)}")
     _nonempty(value["id"], f"{where}.id")
     _tool_name(value["name"], f"{where}.name")
     if not isinstance(value["arguments"], dict):
         raise ConfigError(f"{where}.arguments должен быть объектом")
+    if "arguments_error" in value:
+        _nonempty(value["arguments_error"], f"{where}.arguments_error")
+    if "raw_arguments" in value and not isinstance(value["raw_arguments"], str):
+        raise ConfigError(f"{where}.raw_arguments должен быть строкой")
     return cast(JsonObject, value)
 
 

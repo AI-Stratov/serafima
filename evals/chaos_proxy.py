@@ -363,6 +363,7 @@ def _make_client(base_url: str, *, deadline_seconds: float = 5.0) -> OpenAICompa
             "max_concurrent_requests": 2,
             "max_request_bytes": 512_000,
             "max_response_bytes": 1_048_576,
+            "max_retries": 0,
         }
     )
     return OpenAICompatClient(cfg, token=None)

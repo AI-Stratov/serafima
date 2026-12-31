@@ -168,7 +168,6 @@ async def test_invalid_batch_rejected_before_any_tool(tmp_path):
     ]
     invalid_seconds = [
         {**call("c2"), "arguments": []},
-        call("c2", name="unknown"),
         call("c1"),
         call("old"),
     ]

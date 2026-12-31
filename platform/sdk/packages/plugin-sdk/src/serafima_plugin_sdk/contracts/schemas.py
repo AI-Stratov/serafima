@@ -39,6 +39,8 @@ class ToolCallSchema(_StrictModel):
     id: str = Field(min_length=1)
     name: str = Field(min_length=1)
     arguments: dict[str, object]
+    arguments_error: str | None = None
+    raw_arguments: str | None = None
 
 
 class ModelMessageSchema(_StrictModel):

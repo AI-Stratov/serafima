@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+from collections.abc import Iterable
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from pathlib import Path
@@ -47,6 +48,74 @@ _MUTATING_PREFIXES = (
     "workspace_edit",
     "workspace_run",
 )
+
+
+_FILE_READ_TOOL_NAMES = frozenset(
+    {
+        "read_file",
+        "read_text_file",
+        "read_multiple_files",
+        "view_file",
+        "file_read",
+        "cat_file",
+        "open_file",
+    }
+)
+_FILE_READ_TOOL_SUFFIXES = (
+    "_read_file",
+    "_read_text_file",
+    "_read_multiple_files",
+    "_view_file",
+    "_file_read",
+)
+
+
+def has_file_read_tool(tool_names: Iterable[str]) -> bool:
+    for name in tool_names:
+        lower = name.lower()
+        if lower in _FILE_READ_TOOL_NAMES or lower.endswith(_FILE_READ_TOOL_SUFFIXES):
+            return True
+    return False
+
+
+def _extract_mcp_result_text(result: object) -> str:
+    content = (
+        result.get("content")
+        if isinstance(result, dict)
+        else getattr(result, "content", None)
+    )
+    parts: list[str] = []
+    if isinstance(content, list):
+        for block in content:
+            if isinstance(block, dict):
+                if block.get("type") == "text" and isinstance(block.get("text"), str):
+                    parts.append(block["text"])
+                else:
+                    parts.append(
+                        json.dumps(block, ensure_ascii=False, separators=(",", ":"))
+                    )
+            elif getattr(block, "type", None) == "text" and isinstance(
+                getattr(block, "text", None), str
+            ):
+                parts.append(cast(str, getattr(block, "text")))
+            elif hasattr(block, "model_dump"):
+                dumped = block.model_dump(mode="json", exclude_none=True)
+                parts.append(
+                    json.dumps(dumped, ensure_ascii=False, separators=(",", ":"))
+                )
+            else:
+                parts.append(str(block))
+    nonempty = [part for part in parts if part]
+    if nonempty:
+        return "\n".join(nonempty)
+    structured = (
+        result.get("structuredContent")
+        if isinstance(result, dict)
+        else getattr(result, "structuredContent", None)
+    )
+    if structured is not None:
+        return json.dumps(structured, ensure_ascii=False, separators=(",", ":"))
+    return ""
 
 
 @dataclass(frozen=True)
@@ -146,6 +215,7 @@ class McpClient:
         *,
         offload_dir: Path | None = None,
         microcompact: bool = True,
+        file_read_available: bool | None = None,
     ) -> None:
         self._spec = spec
         self._queue: asyncio.Queue[_RequestItem] | None = None
@@ -153,7 +223,12 @@ class McpClient:
         self._lock = asyncio.Lock()
         self._offload_dir = offload_dir
         self._microcompact = microcompact
+        self._file_read_available = file_read_available
         self._tool_annotations: dict[str, dict[str, bool]] = {}
+        self._tool_names: set[str] = set()
+
+    def set_file_read_available(self, available: bool) -> None:
+        self._file_read_available = available
 
     @property
     def spec(self) -> McpServerSpec:
@@ -314,11 +389,14 @@ class McpClient:
             }
         prefix = self._spec.tool_prefix
         specs: list[JsonObject] = []
+        discovered_names: set[str] = set()
         for item in raw_tools:
             raw_name = getattr(item, "name", None)
             if not isinstance(raw_name, str) or not raw_name:
                 continue
             name = f"{prefix}{raw_name}" if prefix else raw_name
+            discovered_names.add(name)
+            discovered_names.add(raw_name)
             desc = getattr(item, "description", None)
             clean_desc = (
                 sanitize_memory_text(desc, MAX_MCP_DESC_CHARS)
@@ -353,26 +431,49 @@ class McpClient:
                     "input_schema": cast(JsonObject, input_schema),
                 }
             )
+        self._tool_names = discovered_names
         return specs, None
 
-    def _format_output(self, serialized: str) -> str:
+    def _format_output(
+        self,
+        serialized: str,
+        *,
+        allow_file_offload_hint: bool | None = None,
+    ) -> str:
         clean = sanitize_memory_text(
             serialized, max(len(serialized), MAX_MCP_TOOL_OUTPUT_CHARS)
         )
-        if (
-            self._microcompact
-            and self._offload_dir is not None
-            and len(clean) > MICROCOMPACT_THRESHOLD_CHARS
-        ):
-            self._offload_dir.mkdir(parents=True, exist_ok=True)
-            digest = hashlib.sha256(clean.encode("utf-8")).hexdigest()[:16]
-            out_path = self._offload_dir / f"{digest}.txt"
-            out_path.write_text(clean, encoding="utf-8")
+        if self._microcompact and len(clean) > MICROCOMPACT_THRESHOLD_CHARS:
+            out_path: Path | None = None
+            if self._offload_dir is not None:
+                self._offload_dir.mkdir(parents=True, exist_ok=True)
+                digest = hashlib.sha256(clean.encode("utf-8")).hexdigest()[:16]
+                out_path = self._offload_dir / f"{digest}.txt"
+                out_path.write_text(clean, encoding="utf-8")
             omitted = len(clean) - MICROCOMPACT_HEAD_CHARS - MICROCOMPACT_TAIL_CHARS
             if omitted > 0:
+                if allow_file_offload_hint is not None:
+                    can_read_files = allow_file_offload_hint
+                elif self._file_read_available is not None:
+                    can_read_files = self._file_read_available
+                else:
+                    can_read_files = (
+                        self._spec.transport == "stdio"
+                        and has_file_read_tool(self._tool_names)
+                    )
+                if can_read_files and out_path is not None:
+                    notice = (
+                        f"\n...[microcompact: omitted {omitted} chars; "
+                        f"full output saved to {out_path}]...\n"
+                    )
+                else:
+                    notice = (
+                        f"\n...[microcompact: omitted {omitted} chars; "
+                        "refine query filters or paginate to narrow results]...\n"
+                    )
                 return (
                     clean[:MICROCOMPACT_HEAD_CHARS]
-                    + f"\n...[microcompact: omitted {omitted} chars; full output saved to {out_path}]...\n"
+                    + notice
                     + clean[-MICROCOMPACT_TAIL_CHARS:]
                 )
         if len(clean) > MAX_MCP_TOOL_OUTPUT_CHARS:
@@ -384,7 +485,13 @@ class McpClient:
             )
         return clean
 
-    async def call_tool(self, name: str, arguments: JsonObject) -> JsonObject:
+    async def call_tool(
+        self,
+        name: str,
+        arguments: JsonObject,
+        *,
+        allow_file_offload_hint: bool | None = None,
+    ) -> JsonObject:
         prefix = self._spec.tool_prefix
         remote_name = (
             name[len(prefix) :] if prefix and name.startswith(prefix) else name
@@ -440,13 +547,10 @@ class McpClient:
                     "execution_state": "rejected_before_execution",
                     "message": f"MCP tool unavailable before execution: {type(exc).__name__}",
                 }
-        payload = (
-            result.model_dump(mode="json")
-            if hasattr(result, "model_dump")
-            else {"content": []}
+        serialized = _extract_mcp_result_text(result)
+        clean_content = self._format_output(
+            serialized, allow_file_offload_hint=allow_file_offload_hint
         )
-        serialized = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-        clean_content = self._format_output(serialized)
         if getattr(result, "isError", False) is True:
             return {
                 "status": "error",

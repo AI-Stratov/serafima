@@ -33,6 +33,9 @@ _OPTIONAL_KEYS = {
     "reasoning_wire_field",
     "include_stream_usage",
     "temperature",
+    "stream",
+    "max_retries",
+    "retry_base_delay_seconds",
 }
 _REASONING_WIRE_FIELDS = ("reasoning_content", "reasoning")
 _CONFIG_KEYS = _REQUIRED_KEYS | _OPTIONAL_KEYS
@@ -46,7 +49,7 @@ class ModelConfig:
     ca_file: str | None
     connect_timeout_seconds: float
     read_idle_timeout_seconds: float
-    request_deadline_seconds: float
+    request_deadline_seconds: float | None
     max_concurrent_requests: int
     max_request_bytes: int
     max_response_bytes: int
@@ -56,6 +59,9 @@ class ModelConfig:
     reasoning_wire_field: str = "reasoning_content"
     include_stream_usage: bool = False
     temperature: float | None = None
+    stream: bool = True
+    max_retries: int = 3
+    retry_base_delay_seconds: float = 0.5
 
     @property
     def chat_endpoint_url(self) -> str:
@@ -155,6 +161,26 @@ def parse_config(config: JsonObject) -> ModelConfig:
     stream_usage_raw = config.get("include_stream_usage", False)
     if type(stream_usage_raw) is not bool:
         raise ConfigError("config.include_stream_usage должен быть булевым")
+    stream_raw = config.get("stream", True)
+    if type(stream_raw) is not bool:
+        raise ConfigError("config.stream должен быть булевым")
+    max_retries_raw = config.get("max_retries", 3)
+    if (
+        isinstance(max_retries_raw, bool)
+        or not isinstance(max_retries_raw, int)
+        or max_retries_raw < 0
+    ):
+        raise ConfigError("config.max_retries должен быть целым числом >= 0")
+    retry_base_raw = config.get("retry_base_delay_seconds", 0.5)
+    if (
+        isinstance(retry_base_raw, bool)
+        or not isinstance(retry_base_raw, (int, float))
+        or not math.isfinite(float(retry_base_raw))
+        or float(retry_base_raw) < 0.0
+    ):
+        raise ConfigError(
+            "config.retry_base_delay_seconds должен быть конечным числом >= 0"
+        )
     temperature_raw = config.get("temperature")
     temperature: float | None = None
     if temperature_raw is not None:
@@ -177,8 +203,12 @@ def parse_config(config: JsonObject) -> ModelConfig:
         read_idle_timeout_seconds=_positive_number(
             config["read_idle_timeout_seconds"], "read_idle_timeout_seconds"
         ),
-        request_deadline_seconds=_positive_number(
-            config["request_deadline_seconds"], "request_deadline_seconds"
+        request_deadline_seconds=(
+            None
+            if config["request_deadline_seconds"] is None
+            else _positive_number(
+                config["request_deadline_seconds"], "request_deadline_seconds"
+            )
         ),
         max_concurrent_requests=_positive_int(
             config["max_concurrent_requests"], "max_concurrent_requests"
@@ -195,6 +225,9 @@ def parse_config(config: JsonObject) -> ModelConfig:
         reasoning_wire_field=reasoning_field_raw,
         include_stream_usage=stream_usage_raw,
         temperature=temperature,
+        stream=stream_raw,
+        max_retries=max_retries_raw,
+        retry_base_delay_seconds=float(retry_base_raw),
     )
 
 

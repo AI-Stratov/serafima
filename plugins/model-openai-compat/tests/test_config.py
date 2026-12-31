@@ -31,6 +31,31 @@ def test_full_config_parses() -> None:
     assert config.ca_file is None
     assert config.max_request_bytes == 900000
     assert config.max_response_bytes == 4194304
+    assert config.stream is True
+    assert config.max_retries == 3
+    assert config.retry_base_delay_seconds == 0.5
+
+    nonstream = parse_config(
+        {
+            **CONFIG,
+            "request_deadline_seconds": None,
+            "stream": False,
+            "max_retries": 2,
+            "retry_base_delay_seconds": 0.0,
+        }
+    )
+    assert nonstream.request_deadline_seconds is None
+    assert nonstream.stream is False
+    assert nonstream.max_retries == 2
+    assert nonstream.retry_base_delay_seconds == 0.0
+    for bad in (
+        {"stream": "false"},
+        {"max_retries": -1},
+        {"max_retries": True},
+        {"retry_base_delay_seconds": -0.1},
+    ):
+        with pytest.raises(ConfigError):
+            parse_config({**CONFIG, **bad})
 
 
 def test_ca_file_absolute_path(tmp_path: Path) -> None:

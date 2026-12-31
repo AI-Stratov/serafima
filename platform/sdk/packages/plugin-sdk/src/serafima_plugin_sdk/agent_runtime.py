@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from typing import cast
 
 from serafima_plugin_api import ConfigError, ServiceError
@@ -122,12 +123,8 @@ def preflight_tool_batch(
     used_ids: set[str],
     remaining: int,
 ) -> None:
+    _ = names
     for item in batch:
-        name = cast(str, item["name"])
-        if name not in names:
-            raise ServiceError(
-                "model_protocol_error", f"неизвестный инструмент: {name}", {}
-            )
         call_id = cast(str, item["id"])
         if call_id in used_ids:
             raise ServiceError(
@@ -140,6 +137,30 @@ def preflight_tool_batch(
             f"batch из {len(batch)} вызовов превышает остаток tools.call: {remaining}",
             {},
         )
+
+
+def unknown_tool_result(
+    name: str, available_names: Sequence[str] | set[str] | None = None
+) -> JsonObject:
+    msg = f"Неизвестный инструмент: {name}"
+    if available_names:
+        sample = ", ".join(sorted(available_names)[:25])
+        msg = f"{msg}. Доступные инструменты: {sample}"
+    return {
+        "status": "error",
+        "code": "unknown_tool",
+        "message": msg,
+        "execution_state": "rejected_before_execution",
+    }
+
+
+def invalid_tool_arguments_result(name: str, error: str) -> JsonObject:
+    return {
+        "status": "error",
+        "code": "invalid_tool_arguments",
+        "message": f"Некорректные аргументы инструмента {name}: {error}",
+        "execution_state": "rejected_before_execution",
+    }
 
 
 def unavailable_tool_result() -> JsonObject:

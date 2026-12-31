@@ -152,14 +152,24 @@ def _model_provider(settings: SerafimaSettings | None = None) -> Provider:
             "embedding_model": embedding_model,
             "ca_file": ca_file,
             "connect_timeout_seconds": 15.0,
-            "read_idle_timeout_seconds": 120.0,
+            "read_idle_timeout_seconds": (
+                float(resolved.model_read_idle_timeout_seconds)
+                if resolved.model_read_idle_timeout_seconds is not None
+                else (
+                    max(180.0, float(resolved.model_request_deadline_seconds or 900.0))
+                    if not resolved.model_stream
+                    else 180.0
+                )
+            ),
             "request_deadline_seconds": resolved.model_request_deadline_seconds,
             "max_concurrent_requests": 2,
             "max_request_bytes": 1048576,
             "max_response_bytes": 4194304,
             "reasoning_echo": resolved.a1_reasoning_echo,
             "reasoning_wire_field": resolved.a1_reasoning_wire_field,
-            "include_stream_usage": True,
+            "include_stream_usage": resolved.model_stream,
+            "stream": resolved.model_stream,
+            "max_retries": resolved.model_max_retries,
             "temperature": resolved.model_temperature,
         },
     )

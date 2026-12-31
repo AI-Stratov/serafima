@@ -117,3 +117,15 @@ def test_input_not_mutated() -> None:
     snapshot = deepcopy(payload)
     build_request(payload, model_alias=ALIAS, max_request_bytes=MAX_BYTES)
     assert payload == snapshot
+
+
+def test_non_stream_omits_stream_options() -> None:
+    request = build_request(
+        text_input(tools=[]),
+        model_alias=ALIAS,
+        max_request_bytes=MAX_BYTES,
+        stream=False,
+        include_stream_usage=True,
+    )
+    assert request.body["stream"] is False
+    assert "stream_options" not in request.body

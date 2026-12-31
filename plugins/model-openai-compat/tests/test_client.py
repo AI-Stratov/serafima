@@ -39,6 +39,7 @@ CONFIG = ModelConfig(
     max_concurrent_requests=2,
     max_request_bytes=900000,
     max_response_bytes=4194304,
+    max_retries=0,
 )
 
 DONE_MARKER = b"data: [DONE]\n\n"
@@ -661,3 +662,167 @@ def test_parse_json_completion_extracts_cached_and_reasoning_tokens() -> None:
         "cached_prompt_tokens": 30,
         "reasoning_tokens": 15,
     }
+
+
+@pytest.mark.asyncio
+async def test_non_stream_request_sets_stream_false_and_no_stream_options() -> None:
+    seen_bodies: list[dict[str, Any]] = []
+    seen_accept: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_bodies.append(json.loads(request.content.decode("utf-8")))
+        seen_accept.append(request.headers.get("accept", ""))
+        return httpx.Response(
+            200,
+            headers={"content-type": "application/json"},
+            content=json.dumps(
+                {
+                    "model": ALIAS,
+                    "choices": [
+                        {
+                            "index": 0,
+                            "message": {"role": "assistant", "content": "ok"},
+                            "finish_reason": "stop",
+                        }
+                    ],
+                }
+            ).encode("utf-8"),
+        )
+
+    client = make_client(handler, stream=False, include_stream_usage=True)
+    try:
+        result = await client.complete(text_input())
+    finally:
+        await client.close()
+
+    assert result.output["message"]["content"] == "ok"
+    assert seen_bodies[0]["stream"] is False
+    assert "stream_options" not in seen_bodies[0]
+    assert seen_accept[0] == "application/json"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [429, 502, 503, 504])
+async def test_retry_succeeds_on_transient_http_statuses(status: int) -> None:
+    attempts = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts < 3:
+            headers = {"retry-after": "0"} if status == 429 else {}
+            return httpx.Response(status, headers=headers, content=b'{"error":"temp"}')
+        return sse_response(data_bytes("text_stop.sse"))
+
+    client = make_client(handler, max_retries=3, retry_base_delay_seconds=0.001)
+    try:
+        result = await client.complete(text_input())
+    finally:
+        await client.close()
+
+    assert attempts == 3
+    assert result.diagnostics.http_attempt_started == 3
+    assert result.output["finish_reason"] == "stop"
+
+
+@pytest.mark.asyncio
+async def test_retry_succeeds_on_network_and_sse_provider_error() -> None:
+    attempts = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise httpx.ConnectError("transient connect")
+        if attempts == 2:
+            raise httpx.ReadTimeout("transient read")
+        if attempts == 3:
+            return sse_response(data_bytes("error_event.sse"))
+        return sse_response(data_bytes("text_stop.sse"))
+
+    client = make_client(handler, max_retries=3, retry_base_delay_seconds=0.001)
+    try:
+        result = await client.complete(text_input())
+    finally:
+        await client.close()
+
+    assert attempts == 4
+    assert result.diagnostics.http_attempt_started == 4
+    assert result.output["finish_reason"] == "stop"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [400, 401, 403, 404, 422])
+async def test_non_retryable_http_statuses_fail_on_first_attempt(status: int) -> None:
+    attempts = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        return httpx.Response(status, content=b'{"error":"fatal"}')
+
+    client = make_client(handler, max_retries=3, retry_base_delay_seconds=0.001)
+    try:
+        with pytest.raises(ServiceError):
+            await client.complete(text_input())
+    finally:
+        await client.close()
+
+    assert attempts == 1
+
+
+@pytest.mark.asyncio
+async def test_request_deadline_none_and_reasoning_seen_without_usage_tokens() -> None:
+    events: list[tuple[str, JsonObject]] = []
+
+    async def emit(kind: str, payload: JsonObject) -> None:
+        events.append((kind, payload))
+
+    sse_ok = (
+        b'data: {"model":"glm-max","choices":[{"index":0,'
+        b'"delta":{"role":"assistant","reasoning_content":"thinking"},'
+        b'"finish_reason":null}]}\n\n'
+        b'data: {"model":"glm-max","choices":[{"index":0,'
+        b'"delta":{"content":"done"},"finish_reason":"stop"}],'
+        b'"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,'
+        b'"prompt_tokens_details":{"cached_tokens":0},'
+        b'"completion_tokens_details":{"reasoning_tokens":0}}}\n\n'
+        b"data: [DONE]\n\n"
+    )
+    client = make_client(
+        lambda _req: sse_response(sse_ok),
+        request_deadline_seconds=None,
+    )
+    try:
+        result = await client.complete(text_input(), emit=emit)
+    finally:
+        await client.close()
+
+    assert result.diagnostics.reasoning_seen is True
+    assert result.diagnostics.usage is not None
+    assert result.diagnostics.usage["reasoning_tokens"] == 0
+    assert result.diagnostics.usage["cached_prompt_tokens"] == 0
+    assert events[-1][0] == "model.response"
+    assert events[-1][1]["reasoning_seen"] is True
+
+    sse_aborted = (
+        b'data: {"model":"glm-max","choices":[{"index":0,'
+        b'"delta":{"role":"assistant","reasoning_content":"partial thought"},'
+        b'"finish_reason":null}]}\n\n'
+        b'data: {"model":"glm-max","choices":[{"index":0,'
+        b'"delta":{},"finish_reason":"stop"}]}\n\n'
+        b"data: [DONE]\n\n"
+    )
+    events.clear()
+    fail_client = make_client(
+        lambda _req: sse_response(sse_aborted),
+        request_deadline_seconds=None,
+    )
+    try:
+        with pytest.raises(ServiceError):
+            await fail_client.complete(text_input(), emit=emit)
+    finally:
+        await fail_client.close()
+
+    assert events[-1][0] == "model.failure"
+    assert events[-1][1]["reasoning_seen"] is True

@@ -19,8 +19,8 @@ BENCHMARK_SYSTEM_PROMPT = (
 )
 
 DEFAULT_BENCHMARK_AGENT_LIMITS: dict[str, int] = {
-    "max_model_calls": 40,
-    "max_tool_calls": 60,
+    "max_model_calls": 120,
+    "max_tool_calls": 180,
     "max_output_tokens": 32768,
 }
 

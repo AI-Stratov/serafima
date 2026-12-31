@@ -27,10 +27,14 @@ def test_settings_defaults_and_validation(monkeypatch: pytest.MonkeyPatch) -> No
     assert s.agent_engine == "langgraph"
     assert s.gateway_bind_host == "127.0.0.1"
     assert s.gateway_port == 8787
+    assert s.model_request_deadline_seconds == 900.0
     assert s.resolve_model_alias() == "local-model"
     assert s.parse_mcp_servers() is None
     with pytest.raises(ConfigError, match="SERAFIMA_MODEL_ENDPOINT_URL"):
         s.resolve_model_endpoint()
+
+    monkeypatch.setenv("SERAFIMA_MODEL_REQUEST_DEADLINE_SECONDS", "none")
+    assert load_settings().model_request_deadline_seconds is None
 
 
 def test_settings_openai_fallbacks_and_validation(

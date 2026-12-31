@@ -349,7 +349,7 @@ def test_tool_arguments_non_string_rejected() -> None:
     assert exc_info.value.code == "model_protocol_error"
 
 
-def test_broken_arguments_json_rejected() -> None:
+def test_broken_arguments_json_returns_recoverable_error() -> None:
     first = chunk(
         [
             {
@@ -367,12 +367,14 @@ def test_broken_arguments_json_rejected() -> None:
         ]
     )
     terminal = chunk([{"index": 0, "delta": {}, "finish_reason": "tool_calls"}])
-    with pytest.raises(ServiceError) as exc_info:
-        assemble_events([first, terminal, "[DONE]"])
-    assert exc_info.value.code == "model_protocol_error"
+    result = assemble_events([first, terminal, "[DONE]"])
+    call = result.output["message"]["tool_calls"][0]
+    assert call["arguments"] == {}
+    assert "не является корректным JSON" in call["arguments_error"]
+    assert call["raw_arguments"] == "{oops"
 
 
-def test_scalar_arguments_rejected() -> None:
+def test_scalar_arguments_returns_recoverable_error() -> None:
     first = chunk(
         [
             {
@@ -390,9 +392,58 @@ def test_scalar_arguments_rejected() -> None:
         ]
     )
     terminal = chunk([{"index": 0, "delta": {}, "finish_reason": "tool_calls"}])
-    with pytest.raises(ServiceError) as exc_info:
-        assemble_events([first, terminal, "[DONE]"])
-    assert exc_info.value.code == "model_protocol_error"
+    result = assemble_events([first, terminal, "[DONE]"])
+    call = result.output["message"]["tool_calls"][0]
+    assert call["arguments"] == {}
+    assert "JSON-объектом" in call["arguments_error"]
+
+
+def test_zero_arg_tool_calls_and_padded_done() -> None:
+    from serafima_model_openai_compat.response import assemble_json_completion
+
+    for raw_args in ("", "   ", None):
+        fn: dict = {"name": "ping"}
+        if raw_args is not None:
+            fn["arguments"] = raw_args
+        first = chunk(
+            [
+                {
+                    "index": 0,
+                    "delta": {"tool_calls": [{"index": 0, "id": "a", "function": fn}]},
+                }
+            ]
+        )
+        terminal = chunk([{"index": 0, "delta": {}, "finish_reason": "tool_calls"}])
+        result = assemble_events([first, terminal, " [DONE] "])
+        call = result.output["message"]["tool_calls"][0]
+        assert call == {"id": "a", "name": "ping", "arguments": {}}
+
+    raw_json = json.dumps(
+        {
+            "model": ALIAS,
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [
+                            {
+                                "id": "j1",
+                                "type": "function",
+                                "function": {"name": "ping", "arguments": ""},
+                            }
+                        ],
+                    },
+                    "finish_reason": "tool_calls",
+                }
+            ],
+        }
+    ).encode("utf-8")
+    jres = assemble_json_completion(raw_json)
+    assert jres.output["message"]["tool_calls"] == [
+        {"id": "j1", "name": "ping", "arguments": {}}
+    ]
 
 
 def test_stop_with_accumulated_calls_rejected() -> None:

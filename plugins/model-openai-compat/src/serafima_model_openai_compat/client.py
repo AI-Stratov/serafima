@@ -7,9 +7,12 @@ import contextvars
 import hashlib
 import json
 import math
+import random
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Any, cast
 
 import httpx
@@ -50,13 +53,17 @@ _ERROR_PHASE: tuple[tuple[type[httpx.HTTPError], str], ...] = (
 )
 
 _STATUS_ERRORS: dict[int, tuple[str, str]] = {
+    400: ("model_request_rejected", "запрос отклонён провайдером"),
     401: ("model_auth_failed", "неверные учётные данные для модели"),
     403: ("model_auth_failed", "доступ к модели запрещён"),
     404: ("model_unavailable", "endpoint модели не найден"),
     408: ("model_timeout", "провайдер ответил таймаутом"),
     413: ("model_request_rejected", "запрос отклонён провайдером"),
+    422: ("model_request_rejected", "запрос отклонён провайдером"),
     429: ("model_rate_limited", "превышен лимит запросов провайдера"),
 }
+_RETRYABLE_HTTP_STATUSES = frozenset({429, 502, 503, 504})
+_MAX_RETRY_DELAY_SECONDS = 30.0
 
 
 @dataclass(frozen=True)
@@ -152,16 +159,22 @@ class OpenAICompatClient:
                     reasoning_wire_field=config.reasoning_wire_field,
                     include_stream_usage=config.include_stream_usage,
                     temperature=config.temperature,
+                    stream=config.stream,
                 )
                 diag.wire_body = wire.body
                 diag.request_sha256 = wire.sha256
+                accept_header = (
+                    "text/event-stream, application/json"
+                    if config.stream
+                    else "application/json"
+                )
                 sdk_kwargs: dict[str, Any] = {
                     "model": config.model_alias,
                     "messages": wire.body["messages"],
                     "max_tokens": wire.body["max_tokens"],
-                    "stream": True,
+                    "stream": config.stream,
                     "extra_headers": {
-                        "Accept": "text/event-stream, application/json",
+                        "Accept": accept_header,
                     },
                 }
                 if "tools" in wire.body:
@@ -175,70 +188,152 @@ class OpenAICompatClient:
                     diag.queue_wait_ms = _ms(time.monotonic() - started)
                     if emit is not None:
                         await emit("model.request", request_event(diag))
-                    diag.http_attempt_started = 1
-                    send_started = time.monotonic()
-                    async with self._sdk.chat.completions.with_streaming_response.create(
-                        **sdk_kwargs
-                    ) as sdk_resp:
-                        response = sdk_resp.http_response
-                        wire_sha = _CAPTURE_SHA256.get()
-                        if wire_sha:
-                            diag.request_sha256 = wire_sha
-                        diag.status = response.status_code
-                        diag.provider_request_id = _request_id(response)
-                        if response.status_code != 200:
-                            raise _status_error(response.status_code)
-                        content_type = response.headers.get("content-type", "").lower()
-                        if "application/json" in content_type:
-                            raw_bytes = await self._read_json_bytes(sdk_resp)
-                            elapsed = _ms(time.monotonic() - send_started)
-                            diag.first_event_ms = elapsed
-                            diag.first_content_ms = elapsed
-                            diag.response_bytes = len(raw_bytes)
-                            diag.response_sha256 = hashlib.sha256(raw_bytes).hexdigest()
-                            diag.stream_complete = False
-                            result = assemble_json_completion(raw_bytes)
-                            content_text = cast(
-                                "str | None",
-                                cast(JsonObject, result.output["message"]).get(
-                                    "content"
-                                ),
-                            )
-                            if on_delta is not None and content_text:
-                                await on_delta(content_text)
-                        else:
-                            result = await self._read_stream(
-                                sdk_resp, diag, send_started, on_delta=on_delta
-                            )
-        except openai.APIStatusError as exc:
-            wire_sha = _CAPTURE_SHA256.get()
-            if wire_sha:
-                diag.request_sha256 = wire_sha
-            diag.status = exc.status_code
-            diag.provider_request_id = _request_id(exc.response)
-            _durations(diag, started, send_started)
-            error = _status_error(exc.status_code)
-            diag.error_code = error.code
-            await self._fail(emit, diag)
-            raise error from None
-        except openai.APITimeoutError as exc:
-            _durations(diag, started, send_started)
-            error = _sdk_network_error(exc, timeout=True)
-            diag.error_code = error.code
-            await self._fail(emit, diag)
-            raise error from None
-        except openai.APIConnectionError as exc:
-            _durations(diag, started, send_started)
-            error = _sdk_network_error(exc, timeout=False)
-            diag.error_code = error.code
-            await self._fail(emit, diag)
-            raise error from None
-        except httpx.HTTPError as exc:
-            _durations(diag, started, send_started)
-            error = _network_error(exc)
-            diag.error_code = error.code
-            await self._fail(emit, diag)
-            raise error from None
+                    result: AssemblyResult | None = None
+                    for attempt in range(config.max_retries + 1):
+                        diag.status = None
+                        diag.provider_request_id = None
+                        diag.first_event_ms = None
+                        diag.first_content_ms = None
+                        diag.response_bytes = 0
+                        diag.response_sha256 = None
+                        diag.stream_complete = False
+                        diag.reasoning_seen = False
+                        diag.error_code = None
+                        diag.http_attempt_started += 1
+                        send_started = time.monotonic()
+                        emitted_delta = False
+
+                        async def _tracked_delta(text: str) -> None:
+                            nonlocal emitted_delta
+                            if text:
+                                emitted_delta = True
+                            if on_delta is not None:
+                                await on_delta(text)
+
+                        attempt_on_delta = (
+                            _tracked_delta if on_delta is not None else None
+                        )
+                        try:
+                            async with self._sdk.chat.completions.with_streaming_response.create(
+                                **sdk_kwargs
+                            ) as sdk_resp:
+                                response = sdk_resp.http_response
+                                wire_sha = _CAPTURE_SHA256.get()
+                                if wire_sha:
+                                    diag.request_sha256 = wire_sha
+                                diag.status = response.status_code
+                                diag.provider_request_id = _request_id(response)
+                                if response.status_code != 200:
+                                    err = _status_error(response.status_code)
+                                    retry_after = response.headers.get("retry-after")
+                                    if (
+                                        response.status_code in _RETRYABLE_HTTP_STATUSES
+                                        and attempt < config.max_retries
+                                    ):
+                                        delay = _retry_delay(
+                                            attempt,
+                                            config.retry_base_delay_seconds,
+                                            retry_after,
+                                        )
+                                        await asyncio.sleep(delay)
+                                        continue
+                                    raise err
+                                content_type = response.headers.get(
+                                    "content-type", ""
+                                ).lower()
+                                if (
+                                    not config.stream
+                                    or "application/json" in content_type
+                                ):
+                                    raw_bytes = await self._read_json_bytes(sdk_resp)
+                                    elapsed = _ms(time.monotonic() - send_started)
+                                    diag.first_event_ms = elapsed
+                                    diag.first_content_ms = elapsed
+                                    diag.response_bytes = len(raw_bytes)
+                                    diag.response_sha256 = hashlib.sha256(
+                                        raw_bytes
+                                    ).hexdigest()
+                                    diag.stream_complete = False
+                                    result = assemble_json_completion(raw_bytes)
+                                    content_text = cast(
+                                        "str | None",
+                                        cast(JsonObject, result.output["message"]).get(
+                                            "content"
+                                        ),
+                                    )
+                                    if attempt_on_delta is not None and content_text:
+                                        await attempt_on_delta(content_text)
+                                else:
+                                    result = await self._read_stream(
+                                        sdk_resp,
+                                        diag,
+                                        send_started,
+                                        on_delta=attempt_on_delta,
+                                    )
+                            break
+                        except openai.APIStatusError as exc:
+                            wire_sha = _CAPTURE_SHA256.get()
+                            if wire_sha:
+                                diag.request_sha256 = wire_sha
+                            diag.status = exc.status_code
+                            diag.provider_request_id = _request_id(exc.response)
+                            if (
+                                exc.status_code in _RETRYABLE_HTTP_STATUSES
+                                and attempt < config.max_retries
+                            ):
+                                delay = _retry_delay(
+                                    attempt,
+                                    config.retry_base_delay_seconds,
+                                    exc.response.headers.get("retry-after"),
+                                )
+                                await asyncio.sleep(delay)
+                                continue
+                            raise _status_error(exc.status_code) from None
+                        except openai.APITimeoutError as exc:
+                            if not emitted_delta and attempt < config.max_retries:
+                                delay = _retry_delay(
+                                    attempt,
+                                    config.retry_base_delay_seconds,
+                                    None,
+                                )
+                                await asyncio.sleep(delay)
+                                continue
+                            raise _sdk_network_error(exc, timeout=True) from None
+                        except openai.APIConnectionError as exc:
+                            if not emitted_delta and attempt < config.max_retries:
+                                delay = _retry_delay(
+                                    attempt,
+                                    config.retry_base_delay_seconds,
+                                    None,
+                                )
+                                await asyncio.sleep(delay)
+                                continue
+                            raise _sdk_network_error(exc, timeout=False) from None
+                        except httpx.HTTPError as exc:
+                            if not emitted_delta and attempt < config.max_retries:
+                                delay = _retry_delay(
+                                    attempt,
+                                    config.retry_base_delay_seconds,
+                                    None,
+                                )
+                                await asyncio.sleep(delay)
+                                continue
+                            raise _network_error(exc) from None
+                        except ServiceError as exc:
+                            if (
+                                exc.code == "model_provider_error"
+                                and not emitted_delta
+                                and attempt < config.max_retries
+                            ):
+                                delay = _retry_delay(
+                                    attempt,
+                                    config.retry_base_delay_seconds,
+                                    None,
+                                )
+                                await asyncio.sleep(delay)
+                                continue
+                            raise
+                    assert result is not None
         except TimeoutError:
             _durations(diag, started, send_started)
             diag.error_code = "model_deadline"
@@ -474,11 +569,13 @@ class OpenAICompatClient:
                 if diag.first_event_ms is None:
                     diag.first_event_ms = elapsed
                 assembler.feed(event.data)
+                if assembler.reasoning_seen:
+                    diag.reasoning_seen = True
                 if diag.first_content_ms is None and assembler.content_seen:
                     diag.first_content_ms = elapsed
                 if on_delta is not None and assembler.last_content_delta:
                     await on_delta(assembler.last_content_delta)
-                if event.data == "[DONE]":
+                if event.data.strip() == "[DONE]":
                     done = True
                     break
             take = framer.boundary_offset - hashed
@@ -519,6 +616,38 @@ class OpenAICompatClient:
         diag.response_sha256 = digest.hexdigest()
         diag.stream_complete = True
         return result
+
+
+def _parse_retry_after(value: str | None) -> float | None:
+    if not value:
+        return None
+    stripped = value.strip()
+    if not stripped:
+        return None
+    try:
+        seconds = float(stripped)
+        if math.isfinite(seconds) and seconds >= 0.0:
+            return min(seconds, _MAX_RETRY_DELAY_SECONDS)
+    except ValueError:
+        pass
+    try:
+        dt = parsedate_to_datetime(stripped)
+    except (TypeError, ValueError, IndexError):
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    delta = (dt - datetime.now(timezone.utc)).total_seconds()
+    return min(max(delta, 0.0), _MAX_RETRY_DELAY_SECONDS)
+
+
+def _retry_delay(attempt: int, base_delay: float, retry_after: str | None) -> float:
+    parsed = _parse_retry_after(retry_after)
+    if parsed is not None:
+        return parsed
+    if base_delay <= 0.0:
+        return 0.0
+    exp_delay = min(base_delay * (2**attempt), _MAX_RETRY_DELAY_SECONDS)
+    return random.uniform(0.5 * exp_delay, exp_delay)
 
 
 def _status_error(status: int) -> ServiceError:

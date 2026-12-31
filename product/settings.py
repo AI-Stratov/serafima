@@ -62,6 +62,13 @@ class SerafimaSettings(BaseSettings):
             return stripped or "langgraph"
         return value
 
+    @field_validator("model_request_deadline_seconds", mode="before")
+    @classmethod
+    def _normalize_model_request_deadline(cls, value: object) -> object:
+        if isinstance(value, str) and value.strip().lower() in ("none", "null", "off"):
+            return None
+        return value
+
     model_endpoint_url: str = Field(
         default="",
         validation_alias=AliasChoices(
@@ -126,7 +133,10 @@ class SerafimaSettings(BaseSettings):
     trace_dir: str = ""
 
     model_max_output_tokens: int = Field(default=32768, ge=256)
-    model_request_deadline_seconds: float = Field(default=240.0, gt=0)
+    model_request_deadline_seconds: float | None = Field(default=900.0, gt=0)
+    model_read_idle_timeout_seconds: float | None = Field(default=None, gt=0)
+    model_stream: bool = True
+    model_max_retries: int = Field(default=3, ge=0)
     model_temperature: float | None = Field(default=None, ge=0.0, le=2.0)
     agent_max_model_calls: int = Field(default=12, ge=1)
     agent_max_tool_calls: int = Field(default=12, ge=1)

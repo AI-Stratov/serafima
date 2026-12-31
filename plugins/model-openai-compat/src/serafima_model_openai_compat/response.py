@@ -25,6 +25,9 @@ def _protocol_error(message: str, *, error_kind: str = "wire_protocol") -> Servi
     return ServiceError("model_protocol_error", message, {"error_kind": error_kind})
 
 
+_MAX_RAW_ARGUMENTS_CHARS = 2000
+
+
 def _strict_json(text: str) -> JsonObject:
     try:
         value = strict_json(text)
@@ -33,6 +36,48 @@ def _strict_json(text: str) -> JsonObject:
     if not isinstance(value, dict):
         raise _protocol_error("событие должно быть JSON-объектом")
     return cast(JsonObject, value)
+
+
+def _parse_tool_arguments(
+    raw_args: object,
+) -> tuple[JsonObject, str | None, str | None]:
+    if raw_args is None:
+        return {}, None, None
+    if isinstance(raw_args, dict):
+        return cast(JsonObject, raw_args), None, None
+    if isinstance(raw_args, str):
+        if not raw_args.strip():
+            return {}, None, None
+        try:
+            parsed = strict_json(raw_args)
+        except ValueError:
+            return (
+                {},
+                "arguments инструмента не является корректным JSON",
+                raw_args[:_MAX_RAW_ARGUMENTS_CHARS],
+            )
+        if not isinstance(parsed, dict):
+            return (
+                {},
+                "arguments инструмента должен быть JSON-объектом",
+                raw_args[:_MAX_RAW_ARGUMENTS_CHARS],
+            )
+        return cast(JsonObject, parsed), None, None
+    raise _protocol_error("arguments должен быть JSON-строкой или объектом")
+
+
+def _build_tool_call(
+    call_id: str,
+    name: str,
+    raw_args: object,
+) -> JsonObject:
+    args_obj, args_error, raw_text = _parse_tool_arguments(raw_args)
+    entry: JsonObject = {"id": call_id, "name": name, "arguments": args_obj}
+    if args_error is not None:
+        entry["arguments_error"] = args_error
+        if raw_text is not None:
+            entry["raw_arguments"] = raw_text
+    return entry
 
 
 def _merge_counter(
@@ -148,11 +193,15 @@ class ResponseAssembler:
         self._fingerprint: str | None = None
         self._usage = _Usage()
 
+    @property
+    def reasoning_seen(self) -> bool:
+        return self._reasoning_seen
+
     def feed(self, data: str) -> None:
         self.last_content_delta = None
         if self._done:
             raise _protocol_error("данные после [DONE]")
-        if data == "[DONE]":
+        if data.strip() == "[DONE]":
             self._done = True
             return
         event = _strict_json(data)
@@ -392,11 +441,7 @@ class ResponseAssembler:
                 raise _protocol_error(f"дублирующийся tool_call_id: {slot.call_id}")
             seen_ids.add(slot.call_id)
             batch.append(
-                {
-                    "id": slot.call_id,
-                    "name": slot.name,
-                    "arguments": _strict_json("".join(slot.arguments)),
-                }
+                _build_tool_call(slot.call_id, slot.name, "".join(slot.arguments))
             )
         return batch
 
@@ -452,20 +497,7 @@ def assemble_json_completion(raw_bytes: bytes) -> AssemblyResult:
         if call_id in seen_ids:
             raise _protocol_error(f"дублирующийся tool_call_id: {call_id}")
         seen_ids.add(call_id)
-        if isinstance(args_raw, str):
-            try:
-                args_obj = strict_json(args_raw)
-            except ValueError as exc:
-                raise _protocol_error("arguments не является JSON") from exc
-        elif isinstance(args_raw, dict):
-            args_obj = args_raw
-        else:
-            raise _protocol_error("arguments должен быть JSON-строкой или объектом")
-        if not isinstance(args_obj, dict):
-            raise _protocol_error("arguments должен быть JSON-объектом")
-        tool_calls_out.append(
-            {"id": call_id, "name": name, "arguments": cast(JsonObject, args_obj)}
-        )
+        tool_calls_out.append(_build_tool_call(call_id, name, args_raw))
     reasoning_parts: list[str] = []
     for field_name in ("reasoning_content", "reasoning"):
         raw_reasoning = msg.get(field_name)

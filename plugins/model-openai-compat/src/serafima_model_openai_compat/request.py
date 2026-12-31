@@ -25,6 +25,7 @@ def build_request(
     reasoning_wire_field: str = "reasoning_content",
     include_stream_usage: bool = False,
     temperature: float | None = None,
+    stream: bool = True,
 ) -> WireRequest:
     validated = validate_complete_input(payload, "input")
     messages = cast("list[JsonObject]", validated["messages"])
@@ -39,12 +40,12 @@ def build_request(
             )
             for message in messages
         ],
-        "stream": True,
+        "stream": stream,
         "max_tokens": validated["max_output_tokens"],
     }
     if tools:
         body["tools"] = [_wire_tool(spec) for spec in tools]
-    if include_stream_usage:
+    if stream and include_stream_usage:
         body["stream_options"] = {"include_usage": True}
     if temperature is not None:
         body["temperature"] = temperature

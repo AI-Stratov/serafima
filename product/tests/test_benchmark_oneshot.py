@@ -297,3 +297,288 @@ def test_oneshot_autonomous_gated_vs_taint_only_ablation(tmp_path: Path) -> None
         ]
         blocked_step = next(s for s in traj_to if s.get("tool_call_id") == "t2")
         assert blocked_step["execution_state"] == "rejected_before_execution"
+
+
+def test_resolve_mcp_servers_ignores_env_json_without_mcp_servers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from serafima_plugin_api import ConfigError
+
+    monkeypatch.delenv("SERAFIMA_MCP_SERVERS_JSON", raising=False)
+    monkeypatch.setenv(
+        "HARNESSBENCH_CONFIG",
+        json.dumps({"base_url": "http://127.0.0.1:8000/v1", "model": "demo"}),
+    )
+    args = _build_parser().parse_args(["--prompt", "hi"])
+    assert _resolve_mcp_servers(args, tmp_path) == []
+
+    cfg_file = tmp_path / "runner.json"
+    cfg_file.write_text(
+        json.dumps({"base_url": "http://127.0.0.1:8000/v1", "model": "demo"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("HARNESSBENCH_CONFIG", str(cfg_file))
+    assert _resolve_mcp_servers(args, tmp_path) == []
+
+    explicit_args = _build_parser().parse_args(
+        ["--prompt", "hi", "--mcp-config", str(cfg_file)]
+    )
+    with pytest.raises(ConfigError):
+        _resolve_mcp_servers(explicit_args, tmp_path)
+
+
+def test_oneshot_stream_and_read_idle_timeout_reach_model_config(
+    tmp_path: Path,
+) -> None:
+    from run_oneshot import _build_model_config
+    from serafima_model_openai_compat.config import parse_config
+
+    args = _build_parser().parse_args(
+        [
+            "--prompt",
+            "hi",
+            "--no-stream",
+            "--request-deadline",
+            "300",
+        ]
+    )
+    raw_cfg = _build_model_config(
+        args,
+        endpoint="http://127.0.0.1:8000/v1",
+        model_alias="m",
+        cred_env=None,
+        ca_file=None,
+    )
+    parsed = parse_config(raw_cfg)
+    assert parsed.stream is False
+    assert parsed.read_idle_timeout_seconds >= 300.0
+    assert parsed.include_stream_usage is False
+
+    args_explicit = _build_parser().parse_args(
+        [
+            "--prompt",
+            "hi",
+            "--read-idle-timeout",
+            "45.5",
+            "--max-retries",
+            "2",
+        ]
+    )
+    parsed_explicit = parse_config(
+        _build_model_config(
+            args_explicit,
+            endpoint="http://127.0.0.1:8000/v1",
+            model_alias="m",
+            cred_env=None,
+            ca_file=None,
+        )
+    )
+    assert parsed_explicit.stream is True
+    assert parsed_explicit.read_idle_timeout_seconds == 45.5
+    assert parsed_explicit.max_retries == 2
+
+    ws = tmp_path / "ws_ns"
+    ws.mkdir()
+    with ChaosOpenAIProxy() as proxy:
+        proxy.enqueue(_text_resp("nonstream ok"))
+        code = oneshot_main(
+            [
+                "--prompt",
+                "Reply ok",
+                "--base-url",
+                proxy.base_url,
+                "--workspace",
+                str(ws),
+                "--state-dir",
+                str(tmp_path / "state-ns"),
+                "--trace-dir",
+                str(tmp_path / "trace-ns"),
+                "--workspace-mcp",
+                "--no-stream",
+            ]
+        )
+        assert code == 0
+        assert proxy.requests[0].body["stream"] is False
+        assert "stream_options" not in proxy.requests[0].body
+
+
+def test_oneshot_defaults_limits_and_optional_deadline() -> None:
+    from composition.benchmark_oneshot import DEFAULT_BENCHMARK_AGENT_LIMITS
+    from run_oneshot import _build_model_config
+    from serafima_model_openai_compat.config import parse_config
+
+    assert DEFAULT_BENCHMARK_AGENT_LIMITS["max_model_calls"] >= 100
+    assert DEFAULT_BENCHMARK_AGENT_LIMITS["max_tool_calls"] >= 150
+
+    default_args = _build_parser().parse_args(["--prompt", "hi"])
+    assert (
+        default_args.max_model_calls
+        == DEFAULT_BENCHMARK_AGENT_LIMITS["max_model_calls"]
+    )
+    assert (
+        default_args.max_tool_calls == DEFAULT_BENCHMARK_AGENT_LIMITS["max_tool_calls"]
+    )
+    default_cfg = parse_config(
+        _build_model_config(
+            default_args,
+            endpoint="http://127.0.0.1:8000/v1",
+            model_alias="m",
+            cred_env=None,
+            ca_file=None,
+        )
+    )
+    assert default_cfg.request_deadline_seconds == 900.0
+    assert default_cfg.read_idle_timeout_seconds == 180.0
+
+    override_args = _build_parser().parse_args(
+        [
+            "--prompt",
+            "hi",
+            "--max-model-calls",
+            "200",
+            "--max-tool-calls",
+            "260",
+            "--request-deadline",
+            "none",
+        ]
+    )
+    assert override_args.max_model_calls == 200
+    assert override_args.max_tool_calls == 260
+    none_cfg = parse_config(
+        _build_model_config(
+            override_args,
+            endpoint="http://127.0.0.1:8000/v1",
+            model_alias="m",
+            cred_env=None,
+            ca_file=None,
+        )
+    )
+    assert none_cfg.request_deadline_seconds is None
+
+    no_deadline_args = _build_parser().parse_args(
+        ["--prompt", "hi", "--no-request-deadline", "--no-stream"]
+    )
+    ns_none_cfg = parse_config(
+        _build_model_config(
+            no_deadline_args,
+            endpoint="http://127.0.0.1:8000/v1",
+            model_alias="m",
+            cred_env=None,
+            ca_file=None,
+        )
+    )
+    assert ns_none_cfg.request_deadline_seconds is None
+    assert ns_none_cfg.read_idle_timeout_seconds >= 900.0
+
+
+def test_oneshot_reasoning_telemetry_with_zero_usage_counters(
+    tmp_path: Path,
+) -> None:
+    from infrastructure.runtime.observability import summarize_metrics
+    from infrastructure.runtime.trace import TraceStore
+
+    ws = tmp_path / "ws_r"
+    ws.mkdir()
+    trace_dir = tmp_path / "trace_r"
+    resp = ScriptedResponse(
+        status=200,
+        content_type="application/json",
+        body=_json_bytes(
+            {
+                "id": "cmpl-r0",
+                "model": "glm-max",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {
+                            "role": "assistant",
+                            "reasoning_content": "stepwise thought",
+                            "content": "done",
+                        },
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 12,
+                    "completion_tokens": 8,
+                    "total_tokens": 20,
+                    "prompt_tokens_details": {"cached_tokens": 0},
+                    "completion_tokens_details": {"reasoning_tokens": 0},
+                },
+            }
+        ),
+    )
+    with ChaosOpenAIProxy() as proxy:
+        proxy.enqueue(resp)
+        code = oneshot_main(
+            [
+                "--prompt",
+                "Think and reply done",
+                "--base-url",
+                proxy.base_url,
+                "--workspace",
+                str(ws),
+                "--state-dir",
+                str(tmp_path / "state_r"),
+                "--trace-dir",
+                str(trace_dir),
+                "--workspace-mcp",
+            ]
+        )
+        assert code == 0
+
+    tx_rows = [
+        json.loads(line)
+        for line in (trace_dir / "transactions.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+        if line.strip()
+    ]
+    assert tx_rows[0]["reasoning_seen"] is True
+    assert tx_rows[0]["reasoning_tokens"] == 0
+    assert tx_rows[0]["cached_prompt_tokens"] == 0
+
+    traj_rows = [
+        json.loads(line)
+        for line in (trace_dir / "trajectory.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+        if line.strip()
+    ]
+    assert any(row.get("reasoning_seen") is True for row in traj_rows)
+
+    store = TraceStore.open_inspect(trace_dir / "host.sqlite3")
+    try:
+        metrics = summarize_metrics(store)
+    finally:
+        store.close()
+    assert metrics["reasoning_seen_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_workspace_mcp_sets_offline_package_manager_env(tmp_path: Path) -> None:
+    from benchmark.workspace_mcp import _OFFLINE_PACKAGE_MANAGER_ENV, create_server
+
+    cmd = (
+        f"{sys.executable} -c "
+        '"import json,os; '
+        "keys=['npm_config_offline','npm_config_fetch_retries','npm_config_fetch_timeout',"
+        "'PIP_NO_INDEX','PIP_RETRIES','PIP_DEFAULT_TIMEOUT']; "
+        'print(json.dumps({k: os.environ.get(k) for k in keys}))"'
+    )
+    offline_server = create_server(tmp_path, offline=True)
+    _, raw_offline = await offline_server.call_tool(
+        "workspace_run_shell", {"command": cmd}
+    )
+    offline_result = json.loads(raw_offline["result"])
+    assert offline_result["exit_code"] == 0
+    assert json.loads(offline_result["stdout"]) == _OFFLINE_PACKAGE_MANAGER_ENV
+
+    online_server = create_server(tmp_path, offline=False)
+    _, raw_online = await online_server.call_tool(
+        "workspace_run_shell", {"command": cmd}
+    )
+    online_result = json.loads(raw_online["result"])
+    assert online_result["exit_code"] == 0
+    online_env = json.loads(online_result["stdout"])
+    assert all(online_env[k] is None for k in _OFFLINE_PACKAGE_MANAGER_ENV)
