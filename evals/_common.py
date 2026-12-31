@@ -19,8 +19,8 @@ except ImportError:  # pragma: no cover - Windows
 
 class _ProcessMemoryCounters(ctypes.Structure):
     _fields_ = [
-        ("cb", ctypes.c_ulong),
-        ("PageFaultCount", ctypes.c_ulong),
+        ("cb", ctypes.c_uint32),
+        ("PageFaultCount", ctypes.c_uint32),
         ("PeakWorkingSetSize", ctypes.c_size_t),
         ("WorkingSetSize", ctypes.c_size_t),
         ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
@@ -37,15 +37,24 @@ def _windows_peak_rss_mb() -> float:
     if windll is None:
         return 0.0
     kernel32 = windll.kernel32
+    get_process = kernel32.GetCurrentProcess
+    get_process.argtypes = []
+    get_process.restype = ctypes.c_void_p
     get_info = getattr(kernel32, "K32GetProcessMemoryInfo", None)
     if get_info is None:
         psapi = getattr(windll, "psapi", None)
         if psapi is None:
             return 0.0
         get_info = psapi.GetProcessMemoryInfo
+    get_info.argtypes = [
+        ctypes.c_void_p,
+        ctypes.POINTER(_ProcessMemoryCounters),
+        ctypes.c_uint32,
+    ]
+    get_info.restype = ctypes.c_int
     counters = _ProcessMemoryCounters()
     counters.cb = ctypes.sizeof(counters)
-    handle = kernel32.GetCurrentProcess()
+    handle = get_process()
     if not get_info(handle, ctypes.byref(counters), counters.cb):
         return 0.0
     return round(float(counters.PeakWorkingSetSize) / (1024.0 * 1024.0), 2)
