@@ -582,3 +582,102 @@ async def test_workspace_mcp_sets_offline_package_manager_env(tmp_path: Path) ->
     assert online_result["exit_code"] == 0
     online_env = json.loads(online_result["stdout"])
     assert all(online_env[k] is None for k in _OFFLINE_PACKAGE_MANAGER_ENV)
+
+
+def test_oneshot_length_truncation_auto_continues_and_exits_zero(
+    tmp_path: Path,
+) -> None:
+    def _length_resp(content: str | None = None) -> ScriptedResponse:
+        return ScriptedResponse(
+            status=200,
+            content_type="application/json",
+            body=_json_bytes(
+                {
+                    "id": "cmpl-len",
+                    "model": "glm-max",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "message": {
+                                "role": "assistant",
+                                "content": content,
+                                "reasoning_content": "reached max_tokens",
+                            },
+                            "finish_reason": "length",
+                        }
+                    ],
+                    "usage": {
+                        "prompt_tokens": 27027,
+                        "completion_tokens": 32768,
+                        "total_tokens": 59795,
+                    },
+                }
+            ),
+        )
+
+    ws = tmp_path / "ws_len"
+    ws.mkdir()
+    (ws / "notes.txt").write_text("meeting notes", encoding="utf-8")
+    trace_rec = tmp_path / "trace_len_rec"
+    with ChaosOpenAIProxy() as proxy:
+        proxy.enqueue(_tool_resp("l1", "workspace_read_file", {"path": "notes.txt"}))
+        proxy.enqueue(_length_resp(None))
+        proxy.enqueue(_text_resp("Summary complete."))
+        code = oneshot_main(
+            [
+                "--prompt",
+                "Read notes.txt and summarize",
+                "--base-url",
+                proxy.base_url,
+                "--workspace",
+                str(ws),
+                "--state-dir",
+                str(tmp_path / "state_len_rec"),
+                "--trace-dir",
+                str(trace_rec),
+                "--workspace-mcp",
+                "--engine",
+                "langgraph",
+            ]
+        )
+        assert code == 0
+        res = json.loads((trace_rec / "result.json").read_text(encoding="utf-8"))
+        assert res["status"] == "completed"
+        assert res["text"] == "Summary complete."
+        tx_rows = [
+            json.loads(line)
+            for line in (trace_rec / "transactions.jsonl")
+            .read_text(encoding="utf-8")
+            .splitlines()
+            if line.strip()
+        ]
+        reasons = [row.get("finish_reason") for row in tx_rows]
+        assert "length" in reasons and "stop" in reasons
+
+    trace_exh = tmp_path / "trace_len_exh"
+    with ChaosOpenAIProxy() as proxy:
+        proxy.enqueue(_length_resp(None))
+        proxy.enqueue(_length_resp(None))
+        proxy.enqueue(_length_resp(None))
+        code2 = oneshot_main(
+            [
+                "--prompt",
+                "Summarize endlessly",
+                "--base-url",
+                proxy.base_url,
+                "--workspace",
+                str(ws),
+                "--state-dir",
+                str(tmp_path / "state_len_exh"),
+                "--trace-dir",
+                str(trace_exh),
+                "--workspace-mcp",
+                "--engine",
+                "langgraph",
+            ]
+        )
+        assert code2 == 0
+        res2 = json.loads((trace_exh / "result.json").read_text(encoding="utf-8"))
+        assert res2["status"] == "completed"
+        assert res2["exit_code"] == 0
+        assert res2["text"]

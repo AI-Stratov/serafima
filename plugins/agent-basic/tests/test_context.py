@@ -364,7 +364,7 @@ async def test_model_limit_has_no_extra_calls(tmp_path):
 
 
 async def test_incomplete_finish_never_runs_tools(tmp_path):
-    for reason in ("length", "filtered", "other"):
+    for reason in ("filtered", "other"):
         services = RecordingServices(
             [response(assistant("partial", [call(name="unknown")]), reason)],
             invocation=ENVELOPE,
@@ -375,6 +375,52 @@ async def test_incomplete_finish_never_runs_tools(tmp_path):
         assert error.value.code == "model_incomplete"
         assert services.calls(CALL) == []
         assert len(services.calls(MODEL)) == 1
+
+
+async def test_length_auto_continues_and_never_runs_partial_tools(tmp_path):
+    services = RecordingServices(
+        [
+            response(assistant("Part 1", [call(name="unknown")]), "length"),
+            response(assistant("Part 2"), "stop"),
+        ],
+        invocation=ENVELOPE,
+    )
+    async with agent(tmp_path, services, max_model_calls=3) as harness:
+        output = await harness.invoke(EXECUTE, request())
+    assert services.calls(CALL) == []
+    assert output["model_calls"] == 2
+    assert output["tool_calls"] == 0
+    assert output["text"] == "Part 1\nPart 2"
+    assert all(m["role"] in ("assistant", "tool") for m in output["appended_messages"])
+
+
+async def test_length_reasoning_only_and_exhaustion_finish_non_fatally(tmp_path):
+    services = RecordingServices(
+        [
+            response(assistant(None), "length"),
+            response(assistant("Recovered"), "stop"),
+        ],
+        invocation=ENVELOPE,
+    )
+    async with agent(tmp_path / "rec", services, max_model_calls=3) as harness:
+        output = await harness.invoke(EXECUTE, request())
+    assert output["text"] == "Recovered"
+    assert output["model_calls"] == 2
+    assert all(m["role"] in ("assistant", "tool") for m in output["appended_messages"])
+
+    exhausted = RecordingServices(
+        [
+            response(assistant(None), "length"),
+            response(assistant(None), "length"),
+            response(assistant(None), "length"),
+        ],
+        invocation=ENVELOPE,
+    )
+    async with agent(tmp_path / "exh", exhausted, max_model_calls=5) as harness:
+        out_exh = await harness.invoke(EXECUTE, request())
+    assert out_exh["model_calls"] == 3
+    assert out_exh["text"]
+    assert all(m["role"] in ("assistant", "tool") for m in out_exh["appended_messages"])
 
 
 async def test_contradictory_finish_is_protocol_error(tmp_path):

@@ -12,6 +12,18 @@ from serafima_plugin_api.context import JsonObject, json_copy
 from .contracts.agent import validate_execute_output
 
 AGENT_LIMIT_KEYS = ("max_model_calls", "max_tool_calls", "max_output_tokens")
+MAX_LENGTH_CONTINUATIONS = 2
+LENGTH_CONTINUE_TEXT_PROMPT = (
+    "Your previous response was truncated at the output token limit. "
+    "Continue concisely from where you stopped and finish without repeating "
+    "what you already wrote."
+)
+LENGTH_CONTINUE_EMPTY_PROMPT = (
+    "Your previous turn hit the output token limit before completing a response "
+    "or tool call. Keep your reasoning brief and emit either a smaller tool call "
+    "or a concise final answer now."
+)
+LENGTH_EXHAUSTED_FALLBACK = "Response stopped after reaching the output token limit."
 UNAVAILABLE_NOTICE = (
     "Некоторые возможности сейчас недоступны. "
     "Не считай работу или внешний эффект подтверждёнными."
@@ -205,6 +217,35 @@ def with_taint(
         "min_trust_tier": "untrusted_ext",
     }
     return updated
+
+
+def append_length_continuation(
+    messages: list[JsonObject], partial_text: str | None
+) -> list[JsonObject]:
+    updated = list(messages)
+    if partial_text is not None:
+        updated.append({"role": "assistant", "content": partial_text, "tool_calls": []})
+        updated.append({"role": "user", "content": LENGTH_CONTINUE_TEXT_PROMPT})
+        return updated
+    if updated and updated[-1].get("role") == "user":
+        last_content = updated[-1].get("content")
+        if last_content in (LENGTH_CONTINUE_EMPTY_PROMPT, LENGTH_CONTINUE_TEXT_PROMPT):
+            updated[-1] = {"role": "user", "content": LENGTH_CONTINUE_EMPTY_PROMPT}
+            return updated
+    updated.append({"role": "user", "content": LENGTH_CONTINUE_EMPTY_PROMPT})
+    return updated
+
+
+def merge_length_partials(partials: Sequence[str], final_text: str) -> str:
+    parts = [part for part in partials if part]
+    if final_text:
+        parts.append(final_text)
+    return "\n".join(parts)
+
+
+def finalize_length_text(partials: Sequence[str]) -> str:
+    merged = "\n".join(part for part in partials if part)
+    return merged if merged.strip() else LENGTH_EXHAUSTED_FALLBACK
 
 
 def finalize_execute_output(

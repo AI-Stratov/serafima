@@ -213,7 +213,7 @@ async def test_model_limit_has_no_extra_calls(tmp_path):
 
 
 async def test_incomplete_finish_never_runs_tools(tmp_path):
-    for reason in ("length", "filtered", "other"):
+    for reason in ("filtered", "other"):
         services = RecordingServices(
             [response(assistant("partial", [call(name="unknown")]), reason)]
         )
@@ -223,6 +223,33 @@ async def test_incomplete_finish_never_runs_tools(tmp_path):
         assert error.value.code == "model_incomplete"
         assert services.calls(CALL) == []
         assert len(services.calls(MODEL)) == 1
+
+
+async def test_length_finish_auto_continues_and_exhausts_without_crash(tmp_path):
+    services = RecordingServices(
+        [
+            response(assistant("Half", [call(name="unknown")]), "length"),
+            response(assistant("Done"), "stop"),
+        ]
+    )
+    async with agent(tmp_path / "ok", services, max_model_calls=3) as harness:
+        output = await harness.invoke(EXECUTE, _inp(history()))
+    assert services.calls(CALL) == []
+    assert output["text"] == "Half\nDone"
+    assert output["model_calls"] == 2
+    assert all(m["role"] in ("assistant", "tool") for m in output["appended_messages"])
+
+    exhausted = RecordingServices(
+        [
+            response(assistant(None), "length"),
+            response(assistant(None), "length"),
+        ]
+    )
+    async with agent(tmp_path / "cap", exhausted, max_model_calls=2) as harness:
+        out_cap = await harness.invoke(EXECUTE, _inp(history()))
+    assert out_cap["model_calls"] == 2
+    assert out_cap["text"]
+    assert all(m["role"] in ("assistant", "tool") for m in out_cap["appended_messages"])
 
 
 async def test_contradictory_finish_is_protocol_error(tmp_path):

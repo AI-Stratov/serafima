@@ -10,12 +10,16 @@ from serafima_plugin_sdk import (
     validate_execute_v1_input,
 )
 from serafima_plugin_sdk.agent_runtime import (
+    MAX_LENGTH_CONTINUATIONS,
+    append_length_continuation,
     copy_history,
     extract_stream_target,
     finalize_execute_output,
+    finalize_length_text,
     history_call_ids,
     initial_taint_sources,
     invalid_tool_arguments_result,
+    merge_length_partials,
     preflight_tool_batch,
     prepare_agent_catalog,
     taint_tracking_enabled,
@@ -70,9 +74,11 @@ class AvailableExecutionService:
         unavailable = set(unavailable_list)
         input_ids = set(history_call_ids(messages))
         used_ids = set(input_ids)
-        base = len(messages)
+        appended: list[JsonObject] = []
         model_calls = 0
         tool_calls = 0
+        length_continuations = 0
+        length_partials: list[str] = []
         track_taint = taint_tracking_enabled(envelope)
         taint_sources = initial_taint_sources(envelope)
         while True:
@@ -93,17 +99,53 @@ class AvailableExecutionService:
             message = cast(JsonObject, response["message"])
             reason = cast(str, response["finish_reason"])
             if reason == "stop":
-                messages.append(message)
+                final_text = merge_length_partials(
+                    length_partials, cast(str, message["content"])
+                )
+                final_msg: JsonObject = dict(message)
+                final_msg["content"] = final_text
+                messages.append(final_msg)
+                appended.append(final_msg)
+                break
+            if reason == "length":
+                raw_content = message.get("content")
+                partial_text = (
+                    raw_content
+                    if isinstance(raw_content, str) and raw_content.strip()
+                    else None
+                )
+                if partial_text is not None:
+                    length_partials.append(partial_text)
+                if (
+                    length_continuations < MAX_LENGTH_CONTINUATIONS
+                    and model_calls < self._max_model_calls
+                ):
+                    messages = append_length_continuation(messages, partial_text)
+                    length_continuations += 1
+                    continue
+                exhausted_msg: JsonObject = {
+                    "role": "assistant",
+                    "content": finalize_length_text(length_partials),
+                    "tool_calls": [],
+                }
+                reasoning = message.get("reasoning_content")
+                if isinstance(reasoning, str) and reasoning:
+                    exhausted_msg["reasoning_content"] = reasoning
+                messages.append(exhausted_msg)
+                appended.append(exhausted_msg)
                 break
             if reason != "tool_calls":
                 raise ServiceError(
                     "model_incomplete", f"модель не завершила ответ: {reason}", {}
                 )
+            length_continuations = 0
+            length_partials = []
             batch = cast("list[JsonObject]", message["tool_calls"])
             preflight_tool_batch(
                 batch, names, used_ids, self._max_tool_calls - tool_calls
             )
             messages.append(message)
+            appended.append(message)
             for item in batch:
                 name = cast(str, item["name"])
                 args_error = item.get("arguments_error")
@@ -133,16 +175,16 @@ class AvailableExecutionService:
                     ):
                         taint_sources.append(name)
                 tool_calls += 1
-                messages.append(
-                    {
-                        "role": "tool",
-                        "tool_call_id": cast(str, item["id"]),
-                        "content": tool_result_json(result),
-                    }
-                )
+                tool_msg: JsonObject = {
+                    "role": "tool",
+                    "tool_call_id": cast(str, item["id"]),
+                    "content": tool_result_json(result),
+                }
+                messages.append(tool_msg)
+                appended.append(tool_msg)
         output: JsonObject = {
-            "text": cast(str, messages[-1]["content"]),
-            "appended_messages": messages[base:],
+            "text": cast(str, appended[-1]["content"]),
+            "appended_messages": appended,
             "model_calls": model_calls,
             "tool_calls": tool_calls,
         }

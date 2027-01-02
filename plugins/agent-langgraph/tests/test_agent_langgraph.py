@@ -422,3 +422,140 @@ async def test_unknown_tool_and_invalid_args_are_recoverable(tmp_path: Path) -> 
     assert first_tool["execution_state"] == "rejected_before_execution"
     assert second_tool["code"] == "invalid_tool_arguments"
     assert second_tool["execution_state"] == "rejected_before_execution"
+
+
+@pytest.mark.asyncio
+async def test_length_auto_continues_and_exhausts_non_fatally(tmp_path: Path) -> None:
+    from serafima_plugin_sdk.agent_runtime import LENGTH_EXHAUSTED_FALLBACK
+
+    step = 0
+    executed: list[str] = []
+
+    async def recover_model(ref, payload, context):
+        nonlocal step
+        step += 1
+        if step == 1:
+            return {
+                "message": {
+                    "role": "assistant",
+                    "content": None,
+                    "reasoning_content": "long reasoning",
+                    "tool_calls": [],
+                },
+                "finish_reason": "length",
+            }
+        if step == 2:
+            return {
+                "message": {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {"id": "tc-after-len", "name": "repo_lookup", "arguments": {}}
+                    ],
+                },
+                "finish_reason": "tool_calls",
+            }
+        return {
+            "message": {
+                "role": "assistant",
+                "content": "Completed after truncation.",
+                "tool_calls": [],
+            },
+            "finish_reason": "stop",
+        }
+
+    async def tool_stub(ref, payload, context):
+        executed.append(payload["name"])
+        return {"status": "ok", "content": '{"ok": true}'}
+
+    stubs = {
+        "model": recover_model,
+        "tools_list": _tools_list_stub(True),
+        "tools_call": tool_stub,
+    }
+    async with PluginHarness(
+        create, LIMITS, "agent", tmp_path / "state-len-rec", ARTIFACT, stubs=stubs
+    ) as harness:
+        out = await harness.invoke(
+            "agent.execute.v1",
+            {
+                "messages": [
+                    {"role": "system", "content": "Ты ассистент."},
+                    {"role": "user", "content": "Проверь"},
+                ],
+                "invocation_context": None,
+            },
+            CallContext("run-len-rec", "c1", None),
+        )
+    assert out["text"] == "Completed after truncation."
+    assert out["model_calls"] == 3
+    assert out["tool_calls"] == 1
+    assert executed == ["repo_lookup"]
+    assert all(m["role"] in ("assistant", "tool") for m in out["appended_messages"])
+
+    partial_step = 0
+
+    async def partial_exhaust_model(ref, payload, context):
+        nonlocal partial_step
+        partial_step += 1
+        return {
+            "message": {
+                "role": "assistant",
+                "content": f"Chunk {partial_step}",
+                "tool_calls": [],
+            },
+            "finish_reason": "length",
+        }
+
+    stubs["model"] = partial_exhaust_model
+    async with PluginHarness(
+        create, LIMITS, "agent", tmp_path / "state-len-part", ARTIFACT, stubs=stubs
+    ) as harness:
+        out_part = await harness.invoke(
+            "agent.execute.v1",
+            {
+                "messages": [
+                    {"role": "system", "content": "Ты ассистент."},
+                    {"role": "user", "content": "Пиши"},
+                ],
+                "invocation_context": None,
+            },
+            CallContext("run-len-part", "c2", None),
+        )
+    assert out_part["text"] == "Chunk 1\nChunk 2\nChunk 3"
+    assert out_part["model_calls"] == 3
+    assert all(
+        m["role"] in ("assistant", "tool") for m in out_part["appended_messages"]
+    )
+
+    async def empty_exhaust_model(ref, payload, context):
+        return {
+            "message": {
+                "role": "assistant",
+                "content": None,
+                "reasoning_content": "still thinking",
+                "tool_calls": [],
+            },
+            "finish_reason": "length",
+        }
+
+    stubs["model"] = empty_exhaust_model
+    async with PluginHarness(
+        create, LIMITS, "agent", tmp_path / "state-len-empty", ARTIFACT, stubs=stubs
+    ) as harness:
+        out_empty = await harness.invoke(
+            "agent.execute.v1",
+            {
+                "messages": [
+                    {"role": "system", "content": "Ты ассистент."},
+                    {"role": "user", "content": "Думай"},
+                ],
+                "invocation_context": None,
+            },
+            CallContext("run-len-empty", "c3", None),
+        )
+    assert out_empty["text"] == LENGTH_EXHAUSTED_FALLBACK
+    assert out_empty["model_calls"] == 3
+    assert all(
+        m["role"] in ("assistant", "tool") for m in out_empty["appended_messages"]
+    )

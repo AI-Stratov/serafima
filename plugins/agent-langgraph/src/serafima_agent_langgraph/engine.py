@@ -17,12 +17,16 @@ from serafima_plugin_sdk import (
     validate_execute_v1_input,
 )
 from serafima_plugin_sdk.agent_runtime import (
+    MAX_LENGTH_CONTINUATIONS,
+    append_length_continuation,
     copy_history,
     extract_stream_target,
     finalize_execute_output,
+    finalize_length_text,
     history_call_ids,
     initial_taint_sources,
     invalid_tool_arguments_result,
+    merge_length_partials,
     preflight_tool_batch,
     prepare_agent_catalog,
     taint_tracking_enabled,
@@ -35,6 +39,7 @@ from serafima_plugin_sdk.agent_runtime import (
 
 class _GraphState(TypedDict, total=False):
     messages: list[JsonObject]
+    appended_messages: list[JsonObject]
     base_index: int
     input_ids: list[str]
     used_ids: list[str]
@@ -47,6 +52,8 @@ class _GraphState(TypedDict, total=False):
     approved_decision: dict[str, Any] | None
     model_calls: int
     tool_calls: int
+    length_continuations: int
+    length_partials: list[str]
     max_model_calls: int
     max_tool_calls: int
     max_output_tokens: int
@@ -135,12 +142,15 @@ class LangGraphAgentService:
             input_ids = history_call_ids(messages)
             return {
                 "messages": messages,
+                "appended_messages": [],
                 "base_index": len(messages),
                 "input_ids": input_ids,
                 "used_ids": list(input_ids),
                 "tools": tools,
                 "tool_names": names,
                 "unavailable_tools": unavailable,
+                "length_continuations": 0,
+                "length_partials": [],
             }
 
         async def call_model(state: _GraphState) -> dict[str, Any]:
@@ -165,14 +175,67 @@ class LangGraphAgentService:
             )
             message = cast(JsonObject, response["message"])
             reason = cast(str, response["finish_reason"])
-            messages = [*state["messages"], message]
+            next_model_calls = model_calls + 1
+            appended = list(state.get("appended_messages") or [])
+            length_continuations = state.get("length_continuations", 0)
+            length_partials = list(state.get("length_partials") or [])
             if reason == "stop":
+                final_text = merge_length_partials(
+                    length_partials, cast(str, message["content"])
+                )
+                final_msg: JsonObject = dict(message)
+                final_msg["content"] = final_text
                 return {
-                    "messages": messages,
-                    "model_calls": model_calls + 1,
+                    "messages": [*state["messages"], final_msg],
+                    "appended_messages": [*appended, final_msg],
+                    "model_calls": next_model_calls,
                     "finish_reason": "stop",
                     "pending_batch": [],
-                    "output_text": cast(str, message["content"]),
+                    "output_text": final_text,
+                    "length_continuations": 0,
+                    "length_partials": [],
+                }
+            if reason == "length":
+                raw_content = message.get("content")
+                partial_text = (
+                    raw_content
+                    if isinstance(raw_content, str) and raw_content.strip()
+                    else None
+                )
+                if partial_text is not None:
+                    length_partials.append(partial_text)
+                if (
+                    length_continuations < MAX_LENGTH_CONTINUATIONS
+                    and next_model_calls < max_model
+                ):
+                    return {
+                        "messages": append_length_continuation(
+                            state["messages"], partial_text
+                        ),
+                        "model_calls": next_model_calls,
+                        "finish_reason": "length_continue",
+                        "pending_batch": [],
+                        "length_continuations": length_continuations + 1,
+                        "length_partials": length_partials,
+                    }
+                final_text = finalize_length_text(length_partials)
+                exhausted_msg: JsonObject = {
+                    "role": "assistant",
+                    "content": final_text,
+                    "tool_calls": [],
+                }
+                reasoning = message.get("reasoning_content")
+                if isinstance(reasoning, str) and reasoning:
+                    exhausted_msg["reasoning_content"] = reasoning
+                return {
+                    "messages": [*state["messages"], exhausted_msg],
+                    "appended_messages": [*appended, exhausted_msg],
+                    "model_calls": next_model_calls,
+                    "finish_reason": "stop",
+                    "pending_batch": [],
+                    "output_text": final_text,
+                    "length_continuations": length_continuations,
+                    "length_partials": [],
                 }
             if reason != "tool_calls":
                 raise ServiceError(
@@ -180,17 +243,23 @@ class LangGraphAgentService:
                 )
             batch = cast("list[JsonObject]", message["tool_calls"])
             return {
-                "messages": messages,
-                "model_calls": model_calls + 1,
+                "messages": [*state["messages"], message],
+                "appended_messages": [*appended, message],
+                "model_calls": next_model_calls,
                 "finish_reason": "tool_calls",
                 "pending_batch": batch,
+                "length_continuations": 0,
+                "length_partials": [],
             }
 
         def route_after_model(
             state: _GraphState,
-        ) -> Literal["budget_guard", "finalize"]:
-            if state.get("finish_reason") == "stop":
+        ) -> Literal["budget_guard", "call_model", "finalize"]:
+            finish = state.get("finish_reason")
+            if finish == "stop":
                 return "finalize"
+            if finish == "length_continue":
+                return "call_model"
             return "budget_guard"
 
         async def budget_guard(state: _GraphState) -> dict[str, Any]:
@@ -244,6 +313,7 @@ class LangGraphAgentService:
                 else "Отклонено оператором"
             )
             messages = list(state["messages"])
+            appended = list(state.get("appended_messages") or [])
             tool_calls = state.get("tool_calls", 0)
             track_taint = taint_tracking_enabled(envelope)
             taint_sources = initial_taint_sources(envelope)
@@ -284,13 +354,13 @@ class LangGraphAgentService:
                     ):
                         taint_sources.append(name)
                 tool_calls += 1
-                messages.append(
-                    {
-                        "role": "tool",
-                        "tool_call_id": cast(str, item["id"]),
-                        "content": tool_result_json(result),
-                    }
-                )
+                tool_msg: JsonObject = {
+                    "role": "tool",
+                    "tool_call_id": cast(str, item["id"]),
+                    "content": tool_result_json(result),
+                }
+                messages.append(tool_msg)
+                appended.append(tool_msg)
             next_envelope = (
                 with_taint(envelope, taint_sources)
                 if track_taint and taint_sources
@@ -298,6 +368,7 @@ class LangGraphAgentService:
             )
             return {
                 "messages": messages,
+                "appended_messages": appended,
                 "tool_calls": tool_calls,
                 "invocation_context": next_envelope,
                 "pending_batch": [],
@@ -305,7 +376,13 @@ class LangGraphAgentService:
             }
 
         async def finalize(state: _GraphState) -> dict[str, Any]:
-            return {"output_text": cast(str, state["messages"][-1]["content"])}
+            appended = state.get("appended_messages") or []
+            fallback_text = (
+                cast(str, appended[-1]["content"])
+                if appended
+                else cast(str, state["messages"][-1]["content"])
+            )
+            return {"output_text": state.get("output_text") or fallback_text}
 
         builder.add_node("prepare_context", prepare_context)
         builder.add_node("call_model", call_model)
@@ -319,7 +396,11 @@ class LangGraphAgentService:
         builder.add_conditional_edges(
             "call_model",
             route_after_model,
-            {"budget_guard": "budget_guard", "finalize": "finalize"},
+            {
+                "budget_guard": "budget_guard",
+                "call_model": "call_model",
+                "finalize": "finalize",
+            },
         )
         builder.add_edge("budget_guard", "hitl_gate")
         builder.add_edge("hitl_gate", "execute_tools")
@@ -329,11 +410,13 @@ class LangGraphAgentService:
         return builder.compile(checkpointer=checkpointer)
 
     def _to_execute_output(self, final_state: _GraphState) -> JsonObject:
-        base = final_state["base_index"]
         input_ids = set(final_state["input_ids"])
+        appended = final_state.get("appended_messages")
+        if appended is None:
+            appended = final_state["messages"][final_state["base_index"] :]
         output: JsonObject = {
             "text": final_state["output_text"],
-            "appended_messages": final_state["messages"][base:],
+            "appended_messages": appended,
             "model_calls": final_state["model_calls"],
             "tool_calls": final_state["tool_calls"],
         }
