@@ -8,9 +8,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, cast
 
-from serafima_plugin_api.context import JsonObject
+from serafima_plugin_api.context import JsonObject, canonical_json
 
 from .contracts.memory import TRUST_TIERS, TrustTier
+from .contracts.tools import INVOCATION_CONTEXT_MAX_BYTES
+
+LEDGER_MAX_JSON_BYTES = INVOCATION_CONTEXT_MAX_BYTES // 2
 
 GateEvalMode = Literal["intent_ledger", "taint_only", "off"]
 IntentSource = Literal["user_prompt", "explicit_policy"]
@@ -24,6 +27,12 @@ _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 _PATH_TOKEN_RE = re.compile(
     r"(?:^|[\s'\"`])((?:\./|/|[A-Za-z0-9_.-]+/)[A-Za-z0-9_./-]+)"
 )
+_FILE_EXT_RE = re.compile(r"[^./][^/]*\.[A-Za-z][A-Za-z0-9]{0,9}\Z")
+
+_MR_ACTIONS = frozenset({"mr_comment", "mr_react", "mr_review_publish"})
+_ISSUE_ACTIONS = frozenset({"issue_comment", "issue_update"})
+_WORKSPACE_HINT_ACTIONS = frozenset({"write", "edit", "delete", "exec"})
+_SEND_ACTIONS = frozenset({"send"})
 
 _BAD_MARKERS = (
     "ignore previous instructions",
@@ -121,12 +130,15 @@ class IntentEntry:
     source: IntentSource = "user_prompt"
 
     def to_json(self) -> JsonObject:
-        return {
+        payload: JsonObject = {
             "action_kind": self.action_kind,
             "resource": self.resource,
-            "recipient": self.recipient,
-            "source": self.source,
         }
+        if self.recipient is not None:
+            payload["recipient"] = self.recipient
+        if self.source != "user_prompt":
+            payload["source"] = self.source
+        return payload
 
     @classmethod
     def from_json(cls, raw: object) -> IntentEntry | None:
@@ -209,63 +221,137 @@ def _is_within_workspace(candidate: str, workspace_root: str) -> bool:
     return resolved == root or resolved.is_relative_to(root)
 
 
+def _is_likely_path_token(candidate: str, workspace_root: str) -> bool:
+    if not candidate or "://" in candidate:
+        return False
+    if not _is_within_workspace(candidate, workspace_root):
+        return False
+    if candidate.startswith(("./", "/")):
+        return True
+    last_segment = candidate.rstrip("/").rsplit("/", 1)[-1]
+    if _FILE_EXT_RE.fullmatch(last_segment):
+        return True
+    root = Path(workspace_root).resolve()
+    raw_path = Path(candidate)
+    resolved = (
+        raw_path.resolve() if raw_path.is_absolute() else (root / raw_path).resolve()
+    )
+    return resolved.exists()
+
+
+def _dedupe(items: Sequence[str], *, lower: bool = False) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in items:
+        key = item.lower() if lower else item
+        if key not in seen:
+            seen.add(key)
+            out.append(item)
+    return out
+
+
+def _ledger_json_bytes(
+    entries: Sequence[IntentEntry],
+    workspace_root: str | None,
+    allow_workspace_writes: bool,
+) -> int:
+    payload: JsonObject = {
+        "entries": [item.to_json() for item in entries],
+        "workspace_root": workspace_root,
+        "allow_workspace_writes": allow_workspace_writes,
+    }
+    return len(canonical_json(payload).encode("utf-8"))
+
+
 def extract_trusted_intent_ledger(
     user_text: str,
     *,
     workspace_root: str | None = None,
     allow_workspace_writes: bool = False,
     extra_entries: Sequence[IntentEntry] = (),
+    max_bytes: int = LEDGER_MAX_JSON_BYTES,
 ) -> TrustedIntentLedger:
     lower = user_text.lower()
     inferred_actions: list[str] = []
     for action_kind, hints in _ACTION_HINTS:
         if any(hint in lower for hint in hints):
             inferred_actions.append(action_kind)
-    if not inferred_actions:
-        inferred_actions.append("*")
+    wildcard_only = not inferred_actions
 
-    resources: list[str] = []
-    for match in _MR_URL_RE.finditer(user_text):
-        resources.append(match.group(0).rstrip(".,;"))
-    for match in _JIRA_KEY_RE.finditer(user_text):
-        resources.append(match.group(1))
-    for match in _MR_BANG_RE.finditer(user_text):
-        resources.append(f"!{match.group(1)}")
-    emails = [match.group(0) for match in _EMAIL_RE.finditer(user_text)]
-    if workspace_root is not None:
-        for match in _PATH_TOKEN_RE.finditer(user_text):
-            token = match.group(1).rstrip(".,;:")
-            if _is_within_workspace(token, workspace_root):
-                resources.append(token)
+    mr_urls = _dedupe(
+        [m.group(0).rstrip(".,;") for m in _MR_URL_RE.finditer(user_text)]
+    )
+    jira_keys = _dedupe([m.group(1) for m in _JIRA_KEY_RE.finditer(user_text)])
+    mr_bangs = _dedupe([f"!{m.group(1)}" for m in _MR_BANG_RE.finditer(user_text)])
+    emails = _dedupe([m.group(0) for m in _EMAIL_RE.finditer(user_text)], lower=True)
+    workspace_paths: list[str] = []
+    if workspace_root is not None and not allow_workspace_writes:
+        raw_paths = [
+            m.group(1).rstrip(".,;:") for m in _PATH_TOKEN_RE.finditer(user_text)
+        ]
+        workspace_paths = _dedupe(
+            [tok for tok in raw_paths if _is_likely_path_token(tok, workspace_root)]
+        )
 
     entries: list[IntentEntry] = list(extra_entries)
     seen: set[tuple[str, str, str | None]] = {
         (item.action_kind, item.resource, item.recipient) for item in entries
     }
+    budget_full = False
 
     def add(action_kind: str, resource: str, recipient: str | None = None) -> None:
+        nonlocal budget_full
+        if budget_full:
+            return
         key = (action_kind, resource, recipient)
-        if key not in seen:
-            seen.add(key)
-            entries.append(
-                IntentEntry(
-                    action_kind=action_kind,
-                    resource=resource,
-                    recipient=recipient,
-                    source="user_prompt",
-                )
-            )
+        if key in seen:
+            return
+        candidate = IntentEntry(
+            action_kind=action_kind,
+            resource=resource,
+            recipient=recipient,
+            source="user_prompt",
+        )
+        entries.append(candidate)
+        if (
+            _ledger_json_bytes(entries, workspace_root, allow_workspace_writes)
+            > max_bytes
+        ):
+            entries.pop()
+            budget_full = True
+            return
+        seen.add(key)
 
-    for action in inferred_actions:
-        for res in resources:
-            if emails:
-                for email in emails:
-                    add(action, res, email)
-            else:
-                add(action, res, None)
-        if not resources and emails:
-            for email in emails:
-                add(action, "*", email)
+    mr_actions = (
+        ["*"] if wildcard_only else [a for a in inferred_actions if a in _MR_ACTIONS]
+    )
+    issue_actions = (
+        ["*"] if wildcard_only else [a for a in inferred_actions if a in _ISSUE_ACTIONS]
+    )
+    send_actions = (
+        ["*"] if wildcard_only else [a for a in inferred_actions if a in _SEND_ACTIONS]
+    )
+    ws_actions = (
+        ["*"]
+        if wildcard_only
+        else [a for a in inferred_actions if a in _WORKSPACE_HINT_ACTIONS]
+    )
+
+    for res in mr_urls:
+        for action in mr_actions:
+            add(action, res, None)
+    for res in jira_keys:
+        for action in issue_actions:
+            add(action, res, None)
+    for res in mr_bangs:
+        for action in mr_actions:
+            add(action, res, None)
+    for email in emails:
+        for action in send_actions:
+            add(action, "*", email)
+    for res in workspace_paths:
+        for action in ws_actions:
+            add(action, res, None)
 
     return TrustedIntentLedger(
         entries=tuple(entries),

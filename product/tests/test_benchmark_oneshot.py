@@ -681,3 +681,51 @@ def test_oneshot_length_truncation_auto_continues_and_exits_zero(
         assert res2["status"] == "completed"
         assert res2["exit_code"] == 0
         assert res2["text"]
+
+
+def test_oneshot_long_prompt_with_slash_tokens_fits_invocation_context(
+    tmp_path: Path,
+) -> None:
+    ws = tmp_path / "ws_long"
+    ws.mkdir()
+    trace_dir = tmp_path / "trace_long"
+    slash_tokens = " ".join(
+        [
+            "on-time/within-window/expired-late",
+            "no-publish/no-notification",
+            "rekey/merge",
+            "pass/fail/retry",
+            "open/closed/pending",
+            "source/target/diff",
+        ]
+        * 12
+    )
+    prompt = (
+        "Recover grade passback, comment, publish, update PROJ-101, "
+        "write/edit ./out.json, run python verify, send summary to "
+        "ops@example.org and qa@example.org. "
+        f"Labels: {slash_tokens}"
+    )
+    with ChaosOpenAIProxy() as proxy:
+        proxy.enqueue(_text_resp("Recovered."))
+        code = oneshot_main(
+            [
+                "--prompt",
+                prompt,
+                "--base-url",
+                proxy.base_url,
+                "--workspace",
+                str(ws),
+                "--state-dir",
+                str(tmp_path / "state_long"),
+                "--trace-dir",
+                str(trace_dir),
+                "--workspace-mcp",
+                "--engine",
+                "langgraph",
+            ]
+        )
+    assert code == 0
+    res = json.loads((trace_dir / "result.json").read_text(encoding="utf-8"))
+    assert res["status"] == "completed"
+    assert res["text"] == "Recovered."
